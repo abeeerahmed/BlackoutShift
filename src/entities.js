@@ -289,7 +289,7 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
     tutorialStep: 0,
     tutorialObj: null,
     tutorialHint: map.isTutorial
-      ? 'MOVE: Drag Left Stick (or WASD) to walk toward the door'
+      ? 'WALK & AIM: Drag Left Stick — light aims as you walk!'
       : '',
     prompt: null,
     time: 0,
@@ -1089,13 +1089,13 @@ function updateTutorialHint(state) {
   }
 
   const steps = [
-    { step: 1, total: 6, control: 'move', title: 'MOVE', sub: 'Drag Left Stick (or WASD)', targetX: door.x, targetY: door.y },
-    { step: 2, total: 6, control: 'use', title: 'OPEN DOOR', sub: 'Approach door & tap USE', targetX: door.x, targetY: door.y },
-    { step: 3, total: 6, control: 'crouch', title: 'SNEAK SILENTLY', sub: 'Tap SNEAK over broken glass', targetX: glass.x, targetY: glass.y },
-    { step: 4, total: 6, control: 'use', title: 'GRAB SALVAGE', sub: 'Follow arrows to Fusion Cell ($140)', targetX: cell.x, targetY: cell.y },
-    { step: 5, total: 6, control: 'bolt', title: 'LURE STALKER', sub: 'Tap BOLT to distract blind Stalker', targetX: lift.consoleX, targetY: lift.consoleY },
-    { step: 6, total: 6, control: 'use', title: 'CALL LIFT', sub: 'Return to Lift & tap USE', targetX: lift.consoleX, targetY: lift.consoleY },
-    { step: 6, total: 6, control: 'pack', title: 'HOLD LIFT BAY', sub: 'Stay inside yellow bay! Tap PACK for EMP', targetX: lift.x, targetY: lift.y },
+    { step: 1, total: 6, control: 'move', title: 'WALK & AIM', sub: 'Drag Left Stick — light aims automatically!', targetX: door.x, targetY: door.y },
+    { step: 2, total: 6, control: 'use', title: 'OPEN DOOR', sub: 'Walk to door & tap USE', targetX: door.x, targetY: door.y },
+    { step: 3, total: 6, control: 'crouch', title: 'SNEAK SILENTLY', sub: 'Tap SNEAK to cross broken glass quietly', targetX: glass.x, targetY: glass.y },
+    { step: 4, total: 6, control: 'use', title: 'GRAB SALVAGE', sub: 'Follow golden arrows to Fusion Cell ($140)', targetX: cell.x, targetY: cell.y },
+    { step: 5, total: 6, control: 'bolt', title: 'LURE STALKER', sub: 'Tap BOLT to distract the blind Stalker', targetX: lift.consoleX, targetY: lift.consoleY },
+    { step: 6, total: 6, control: 'use', title: 'CALL LIFT', sub: 'Return to Lift Console & tap LIFT', targetX: lift.consoleX, targetY: lift.consoleY },
+    { step: 6, total: 6, control: 'pack', title: 'HOLD LIFT BAY', sub: 'Stay inside bay! Tap PACK for EMP Blast', targetX: lift.x, targetY: lift.y },
   ];
   state.tutorialObj = steps[Math.min(step, steps.length - 1)];
   state.tutorialHint = `${state.tutorialObj.title}: ${state.tutorialObj.sub}`;

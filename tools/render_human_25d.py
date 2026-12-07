@@ -29,6 +29,8 @@ MAT_METAL = 8
 MAT_LENS = 9
 MAT_EYES = 10
 MAT_STRAP = 11
+MAT_SCARF = 12
+MAT_ACCENT = 13
 
 
 def smin(a, b, k):
@@ -208,8 +210,8 @@ def get_pose(col: int):
     }
 
 
-def scene_sdf(px, py, pz, pose, need_mat=False):
-    """Evaluate signed distance (and optional material ID) for human at local coords."""
+def scene_sdf(px, py, pz, pose, need_mat=False, suit="scavenger"):
+    """Evaluate signed distance (and optional material ID) for stylized AAA 3D operator."""
     hy = pose["hip_y"]
     pz0 = pose["pelvis_z"]
     sy = pose["shoulder_y"]
@@ -217,131 +219,196 @@ def scene_sdf(px, py, pz, pose, need_mat=False):
     hdy = pose["head_y"]
     hdz = pose["head_z"]
 
-    # 1. Torso & Survival Jacket (sculpted chest + waist + hood collar)
-    chest_cy = (hy + sy) * 0.56
-    chest_cz = (pz0 + tle) * 0.65
-    d_torso = sd_ellipsoid(px, py, pz, 0.0, chest_cy, chest_cz, 0.225, (sy - hy) * 0.52 + 0.06, 0.145)
-    d_pelvis = sd_ellipsoid(px, py, pz, 0.0, hy - 0.01, pz0, 0.175, 0.11, 0.125)
-    d_jacket = smin(d_torso, d_pelvis, 0.08)
+    # 1. Athletic V-Tapered Torso & Layered Tactical Jacket
+    chest_cy = (hy + sy) * 0.57
+    chest_cz = (pz0 + tle) * 0.62
+    d_chest = sd_ellipsoid(px, py, pz, 0.0, chest_cy + 0.05, chest_cz + 0.01, 0.195, (sy - hy) * 0.38, 0.122)
+    d_waist = sd_ellipsoid(px, py, pz, 0.0, hy + 0.06, pz0, 0.148, 0.125, 0.106)
+    d_jacket = smin(d_chest, d_waist, 0.075)
 
-    # Shoulders & deltoids blended cleanly into jacket
-    r_sh = pose["r_sh"]
-    l_sh = pose["l_sh"]
-    r_el = pose["r_elbow"]
-    l_el = pose["l_elbow"]
-    r_hd = pose["r_hand"]
-    l_hd = pose["l_hand"]
+    # Crisp articulated arms (sleeker, athletic, not balloon-like)
+    r_sh, l_sh = pose["r_sh"], pose["l_sh"]
+    r_el, l_el = pose["r_elbow"], pose["l_elbow"]
+    r_hd, l_hd = pose["r_hand"], pose["l_hand"]
 
     d_r_arm = smin(
-        sd_capsule(px, py, pz, r_sh[0], r_sh[1], r_sh[2], r_el[0], r_el[1], r_el[2], 0.068),
-        sd_capsule(px, py, pz, r_el[0], r_el[1], r_el[2], r_hd[0], r_hd[1], r_hd[2], 0.056),
-        0.03,
+        sd_capsule(px, py, pz, r_sh[0] * 0.92, r_sh[1], r_sh[2], r_el[0] * 0.94, r_el[1], r_el[2], 0.056),
+        sd_capsule(px, py, pz, r_el[0] * 0.94, r_el[1], r_el[2], r_hd[0], r_hd[1], r_hd[2], 0.046),
+        0.024,
     )
     d_l_arm = smin(
-        sd_capsule(px, py, pz, l_sh[0], l_sh[1], l_sh[2], l_el[0], l_el[1], l_el[2], 0.068),
-        sd_capsule(px, py, pz, l_el[0], l_el[1], l_el[2], l_hd[0], l_hd[1], l_hd[2], 0.056),
-        0.03,
+        sd_capsule(px, py, pz, l_sh[0] * 0.92, l_sh[1], l_sh[2], l_el[0] * 0.94, l_el[1], l_el[2], 0.056),
+        sd_capsule(px, py, pz, l_el[0] * 0.94, l_el[1], l_el[2], l_hd[0], l_hd[1], l_hd[2], 0.046),
+        0.024,
     )
-    d_jacket = smin(d_jacket, smin(d_r_arm, d_l_arm, 0.01), 0.045)
+    d_jacket = smin(d_jacket, np.minimum(d_r_arm, d_l_arm), 0.032)
 
-    # Upturned jacket hood/collar around neck
-    d_collar = sd_capsule(px, py, pz, -0.10, sy + 0.05, tle - 0.04, 0.10, sy + 0.05, tle - 0.04, 0.085)
-    d_jacket = smin(d_jacket, d_collar, 0.03)
-
-    # Shoulder pads & chest utility pouches for higher-definition tactical silhouette
-    d_pads = np.minimum(
-        sd_ellipsoid(px, py, pz, r_sh[0] + 0.02, r_sh[1] + 0.01, r_sh[2], 0.075, 0.055, 0.085),
-        sd_ellipsoid(px, py, pz, l_sh[0] - 0.02, l_sh[1] + 0.01, l_sh[2], 0.075, 0.055, 0.085),
+    # Sculpted neck scarf / high tactical collar (distinct material!)
+    d_scarf = smin(
+        sd_capsule(px, py, pz, -0.095, sy + 0.055, tle - 0.015, 0.095, sy + 0.055, tle - 0.015, 0.072),
+        sd_ellipsoid(px, py, pz, 0.0, sy + 0.02, tle + 0.078, 0.115, 0.068, 0.055),
+        0.025,
     )
-    d_jacket = smin(d_jacket, d_pads, 0.025)
 
-    # Tactical belt (snug around waist) + chest pouches + harness straps
-    d_belt = sd_box(px, py, pz, 0.0, hy + 0.02, pz0, 0.162, 0.026, 0.118, 0.016)
+    # Sculpted angular armor shoulder pauldrons & chest armor plate (MAT_ACCENT)
+    d_pauldron_r = sd_box(px, py, pz, r_sh[0] * 0.95 + 0.015, r_sh[1] + 0.012, r_sh[2], 0.055, 0.036, 0.068, 0.022)
+    d_pauldron_l = sd_box(px, py, pz, l_sh[0] * 0.95 - 0.015, l_sh[1] + 0.012, l_sh[2], 0.055, 0.036, 0.068, 0.022)
+    d_chest_plate = sd_box(px, py, pz, 0.0, chest_cy + 0.05, chest_cz + 0.11, 0.125, 0.10, 0.026, 0.018)
+    d_accent = np.minimum(np.minimum(d_pauldron_r, d_pauldron_l), d_chest_plate)
+
+    # Tactical belt, pouches, harness straps & fingerless gloves
+    d_belt = sd_box(px, py, pz, 0.0, hy + 0.02, pz0, 0.156, 0.026, 0.112, 0.014)
     d_pouches = np.minimum(
-        sd_box(px, py, pz, 0.105, hy + 0.02, pz0 + 0.105, 0.036, 0.042, 0.028, 0.01),
-        sd_box(px, py, pz, -0.105, hy + 0.02, pz0 + 0.105, 0.036, 0.042, 0.028, 0.01),
+        sd_box(px, py, pz, 0.105, hy + 0.01, pz0 + 0.095, 0.032, 0.042, 0.025, 0.008),
+        sd_box(px, py, pz, -0.105, hy + 0.01, pz0 + 0.095, 0.032, 0.042, 0.025, 0.008),
     )
-    d_strap_r = sd_capsule(px, py, pz, 0.11, sy + 0.03, tle - 0.03, 0.09, hy + 0.04, pz0 + 0.11, 0.022)
-    d_strap_l = sd_capsule(px, py, pz, -0.11, sy + 0.03, tle - 0.03, -0.09, hy + 0.04, pz0 + 0.11, 0.022)
+    d_strap_r = sd_capsule(px, py, pz, 0.095, sy + 0.03, tle - 0.02, 0.085, hy + 0.04, pz0 + 0.105, 0.018)
+    d_strap_l = sd_capsule(px, py, pz, -0.095, sy + 0.03, tle - 0.02, -0.085, hy + 0.04, pz0 + 0.105, 0.018)
     d_gloves = np.minimum(
-        sd_ellipsoid(px, py, pz, r_hd[0], r_hd[1], r_hd[2], 0.048, 0.045, 0.052),
-        sd_ellipsoid(px, py, pz, l_hd[0], l_hd[1], l_hd[2], 0.046, 0.046, 0.046),
+        sd_ellipsoid(px, py, pz, r_hd[0], r_hd[1], r_hd[2], 0.044, 0.042, 0.048),
+        sd_ellipsoid(px, py, pz, l_hd[0], l_hd[1], l_hd[2], 0.042, 0.042, 0.042),
     )
     d_strap = np.minimum(np.minimum(np.minimum(d_belt, d_pouches), np.minimum(d_strap_r, d_strap_l)), d_gloves)
 
-    # 2. Backpack mounted on -Z back
-    pack_cy = chest_cy + 0.02
-    pack_cz = chest_cz - 0.18
-    d_pack_main = sd_box(px, py, pz, 0.0, pack_cy, pack_cz, 0.145, 0.17, 0.075, 0.032)
-    d_pack_roll = sd_capsule(px, py, pz, -0.13, pack_cy + 0.17, pack_cz, 0.13, pack_cy + 0.17, pack_cz, 0.052)
+    # 2. Tactical Backpack & Glowing Rig Status Core
+    pack_cy = chest_cy + 0.03
+    pack_cz = chest_cz - 0.165
+    d_pack_main = sd_box(px, py, pz, 0.0, pack_cy, pack_cz, 0.132, 0.165, 0.068, 0.026)
+    d_pack_roll = sd_capsule(px, py, pz, -0.11, pack_cy + 0.16, pack_cz, 0.11, pack_cy + 0.16, pack_cz, 0.042)
     d_pack = smin(d_pack_main, d_pack_roll, 0.02)
-    d_beacon = sd_box(px, py, pz, 0.0, pack_cy + 0.02, pack_cz - 0.088, 0.036, 0.082, 0.014, 0.008)
+    d_beacon = sd_box(px, py, pz, 0.0, pack_cy + 0.02, pack_cz - 0.078, 0.034, 0.085, 0.014, 0.008)
 
-    # 3. Neck, Head, Face features & Tactical Beanie/Hair
-    d_neck = sd_capsule(px, py, pz, 0.0, sy, tle, 0.0, hdy - 0.06, hdz, 0.065)
-    d_skull = sd_ellipsoid(px, py, pz, 0.0, hdy + 0.01, hdz, 0.115, 0.138, 0.125)
-    d_jaw = sd_ellipsoid(px, py, pz, 0.0, hdy - 0.065, hdz + 0.032, 0.082, 0.078, 0.088)
-    d_nose = sd_capsule(px, py, pz, 0.0, hdy - 0.01, hdz + 0.12, 0.0, hdy - 0.035, hdz + 0.135, 0.018)
-    d_ears = np.minimum(
-        sd_ellipsoid(px, py, pz, 0.115, hdy - 0.01, hdz - 0.005, 0.022, 0.036, 0.025),
-        sd_ellipsoid(px, py, pz, -0.115, hdy - 0.01, hdz - 0.005, 0.022, 0.036, 0.025),
-    )
-    d_skin = smin(smin(d_neck, smin(d_skull, d_jaw, 0.04), 0.03), np.minimum(d_nose, d_ears), 0.015)
+    # 3. Stylized Heroic Head & Per-Operator Sculpted Hair / Helmet / Goggles!
+    d_neck = sd_capsule(px, py, pz, 0.0, sy, tle, 0.0, hdy - 0.05, hdz, 0.056)
+    d_skull = sd_ellipsoid(px, py, pz, 0.0, hdy + 0.015, hdz, 0.112, 0.132, 0.120)
+    d_jaw = sd_ellipsoid(px, py, pz, 0.0, hdy - 0.058, hdz + 0.030, 0.074, 0.072, 0.082)
+    d_skin = smin(d_neck, smin(d_skull, d_jaw, 0.035), 0.025)
 
-    # Subtle dark brow/eyes recessed cleanly
+    # Expressive eyes / glowing optics
     d_eyes = np.minimum(
-        sd_ellipsoid(px, py, pz, 0.042, hdy + 0.004, hdz + 0.106, 0.019, 0.013, 0.016),
-        sd_ellipsoid(px, py, pz, -0.042, hdy + 0.004, hdz + 0.106, 0.019, 0.013, 0.016),
+        sd_ellipsoid(px, py, pz, 0.040, hdy + 0.008, hdz + 0.104, 0.020, 0.013, 0.014),
+        sd_ellipsoid(px, py, pz, -0.040, hdy + 0.008, hdz + 0.104, 0.020, 0.013, 0.014),
     )
 
-    # Dark textured knit cap / hair cap + cuffed rim
-    d_hair = smin(
-        sd_ellipsoid(px, py, pz, 0.0, hdy + 0.055, hdz - 0.018, 0.122, 0.112, 0.130),
-        sd_ellipsoid(px, py, pz, 0.0, hdy + 0.035, hdz - 0.01, 0.126, 0.048, 0.132),
-        0.02,
-    )
-    # Trim lower front of beanie above brow so face stays visible!
-    d_cut_plane = (hdy + 0.028 - py) + 0.12 * (pz - hdz)
-    d_hair = np.maximum(d_hair, d_cut_plane * 0.7)
+    # Operator-specific 3D headgear / hair silhouette!
+    d_hair_base = sd_ellipsoid(px, py, pz, 0.0, hdy + 0.058, hdz - 0.016, 0.122, 0.110, 0.128)
+    if suit == "scavenger":
+        # VEX: Swept spiky windswept hair locks
+        s1 = sd_capsule(px, py, pz, -0.02, hdy + 0.12, hdz + 0.02, 0.09, hdy + 0.165, hdz - 0.05, 0.048)
+        s2 = sd_capsule(px, py, pz, 0.04, hdy + 0.10, hdz + 0.04, 0.13, hdy + 0.12, hdz - 0.04, 0.042)
+        s3 = sd_capsule(px, py, pz, -0.07, hdy + 0.10, hdz + 0.01, -0.12, hdy + 0.13, hdz - 0.06, 0.042)
+        d_hair = smin(d_hair_base, np.minimum(s1, np.minimum(s2, s3)), 0.025)
+        d_cut = (hdy + 0.032 - py) + 0.14 * (pz - hdz)
+        d_hair = np.maximum(d_hair, d_cut * 0.7)
+    elif suit == "medic":
+        # DR. KIRA: Sleek dark high ponytail + glowing cyan forehead goggles
+        d_pony = smin(
+            sd_capsule(px, py, pz, 0.0, hdy + 0.09, hdz - 0.10, 0.0, hdy + 0.02, hdz - 0.22, 0.056),
+            sd_capsule(px, py, pz, 0.0, hdy + 0.02, hdz - 0.22, 0.0, hdy - 0.10, hdz - 0.24, 0.036),
+            0.025,
+        )
+        d_hair = smin(d_hair_base, d_pony, 0.025)
+        d_cut = (hdy + 0.035 - py) + 0.14 * (pz - hdz)
+        d_hair = np.maximum(d_hair, d_cut * 0.7)
+        d_gog = sd_box(px, py, pz, 0.0, hdy + 0.075, hdz + 0.095, 0.088, 0.032, 0.032, 0.014)
+        d_accent = np.minimum(d_accent, d_gog)
+        d_eyes = np.minimum(d_eyes, sd_box(px, py, pz, 0.0, hdy + 0.075, hdz + 0.118, 0.068, 0.020, 0.012, 0.006))
+    elif suit == "engineer":
+        # JAX: Spiky hair + chunky amber brass goggles + glowing shoulder holo-module
+        s1 = sd_capsule(px, py, pz, 0.0, hdy + 0.12, hdz, 0.05, hdy + 0.20, hdz - 0.04, 0.046)
+        s2 = sd_capsule(px, py, pz, -0.06, hdy + 0.11, hdz, -0.11, hdy + 0.17, hdz - 0.05, 0.040)
+        s3 = sd_capsule(px, py, pz, 0.06, hdy + 0.10, hdz, 0.12, hdy + 0.15, hdz - 0.04, 0.040)
+        d_hair = smin(d_hair_base, np.minimum(s1, np.minimum(s2, s3)), 0.025)
+        d_cut = (hdy + 0.032 - py) + 0.14 * (pz - hdz)
+        d_hair = np.maximum(d_hair, d_cut * 0.7)
+        g_l = sd_ellipsoid(px, py, pz, -0.048, hdy + 0.078, hdz + 0.108, 0.036, 0.032, 0.028)
+        g_r = sd_ellipsoid(px, py, pz, 0.048, hdy + 0.078, hdz + 0.108, 0.036, 0.032, 0.028)
+        d_accent = np.minimum(d_accent, np.minimum(g_l, g_r))
+        d_beacon = np.minimum(d_beacon, sd_box(px, py, pz, -0.13, sy + 0.09, tle - 0.11, 0.036, 0.052, 0.016, 0.008))
+    elif suit == "hazmat":
+        # DR. SATO: Sealed domed bio-helmet + glowing twin emerald chest canisters
+        d_hair = sd_ellipsoid(px, py, pz, 0.0, hdy + 0.02, hdz - 0.01, 0.138, 0.148, 0.142)
+        d_visor = sd_ellipsoid(px, py, pz, 0.0, hdy + 0.018, hdz + 0.088, 0.095, 0.082, 0.065)
+        d_eyes = np.minimum(d_eyes, d_visor)
+        c_l = sd_capsule(px, py, pz, -0.065, chest_cy + 0.08, chest_cz + 0.135, -0.065, chest_cy - 0.03, chest_cz + 0.135, 0.028)
+        c_r = sd_capsule(px, py, pz, 0.065, chest_cy + 0.08, chest_cz + 0.135, 0.065, chest_cy - 0.03, chest_cz + 0.135, 0.028)
+        d_beacon = np.minimum(d_beacon, np.minimum(c_l, c_r))
+    elif suit == "ghost":
+        # NYX: Side-swept cyber dreadlocks + high glowing collar + cyan ear optic
+        dr1 = sd_capsule(px, py, pz, -0.03, hdy + 0.11, hdz, -0.11, hdy - 0.02, hdz + 0.04, 0.045)
+        dr2 = sd_capsule(px, py, pz, 0.02, hdy + 0.12, hdz - 0.02, -0.09, hdy + 0.02, hdz - 0.04, 0.048)
+        d_hair = smin(d_hair_base, np.minimum(dr1, dr2), 0.022)
+        d_cut = (hdy + 0.035 - py) + 0.14 * (pz - hdz)
+        d_hair = np.maximum(d_hair, d_cut * 0.7)
+        d_optic = sd_box(px, py, pz, 0.115, hdy + 0.01, hdz + 0.045, 0.024, 0.022, 0.048, 0.008)
+        d_beacon = np.minimum(d_beacon, d_optic)
+    else:
+        # CMDR. KANE: Matte ballistic tactical helmet + 4 glowing crimson quad-NVG lenses
+        d_hair = smin(
+            sd_ellipsoid(px, py, pz, 0.0, hdy + 0.055, hdz - 0.012, 0.132, 0.118, 0.138),
+            sd_box(px, py, pz, 0.0, hdy + 0.09, hdz + 0.105, 0.108, 0.028, 0.038, 0.010),
+            0.018,
+        )
+        d_cut = (hdy + 0.025 - py) + 0.10 * (pz - hdz)
+        d_hair = np.maximum(d_hair, d_cut * 0.7)
+        nvg = np.minimum(
+            np.minimum(
+                sd_ellipsoid(px, py, pz, -0.072, hdy + 0.088, hdz + 0.138, 0.020, 0.020, 0.018),
+                sd_ellipsoid(px, py, pz, -0.025, hdy + 0.088, hdz + 0.142, 0.020, 0.020, 0.018),
+            ),
+            np.minimum(
+                sd_ellipsoid(px, py, pz, 0.025, hdy + 0.088, hdz + 0.142, 0.020, 0.020, 0.018),
+                sd_ellipsoid(px, py, pz, 0.072, hdy + 0.088, hdz + 0.138, 0.020, 0.020, 0.018),
+            ),
+        )
+        d_beacon = np.minimum(d_beacon, nvg)
 
-    # 4. Legs (cargo pants) & Combat Boots
+    # 4. Athletic Cargo Pants, Armored Kneepads & Chunky Sci-Fi Boots
     rh, rk, rf = pose["r_hip"], pose["r_knee"], pose["r_foot"]
     lh, lk, lf = pose["l_hip"], pose["l_knee"], pose["l_foot"]
 
     d_r_leg = smin(
-        sd_capsule(px, py, pz, rh[0], rh[1], rh[2], rk[0], rk[1], rk[2], 0.078),
-        sd_capsule(px, py, pz, rk[0], rk[1], rk[2], rf[0], rf[1] + 0.05, rf[2], 0.064),
-        0.03,
+        sd_capsule(px, py, pz, rh[0], rh[1], rh[2], rk[0], rk[1], rk[2], 0.068),
+        sd_capsule(px, py, pz, rk[0], rk[1], rk[2], rf[0], rf[1] + 0.05, rf[2], 0.056),
+        0.025,
     )
     d_l_leg = smin(
-        sd_capsule(px, py, pz, lh[0], lh[1], lh[2], lk[0], lk[1], lk[2], 0.078),
-        sd_capsule(px, py, pz, lk[0], lk[1], lk[2], lf[0], lf[1] + 0.05, lf[2], 0.064),
-        0.03,
+        sd_capsule(px, py, pz, lh[0], lh[1], lh[2], lk[0], lk[1], lk[2], 0.068),
+        sd_capsule(px, py, pz, lk[0], lk[1], lk[2], lf[0], lf[1] + 0.05, lf[2], 0.056),
+        0.025,
     )
-    d_pants = smin(d_r_leg, d_l_leg, 0.03)
+    d_pants = smin(d_r_leg, d_l_leg, 0.024)
 
-    # Combat boots
+    # Armored kneepads
+    d_knees = np.minimum(
+        sd_box(px, py, pz, rk[0], rk[1], rk[2] + 0.055, 0.042, 0.048, 0.022, 0.012),
+        sd_box(px, py, pz, lk[0], lk[1], lk[2] + 0.055, 0.042, 0.048, 0.022, 0.012),
+    )
+    d_accent = np.minimum(d_accent, d_knees)
+
+    # Chunky tactical combat boots
     d_r_boot = smin(
-        sd_box(px, py, pz, rf[0], rf[1], rf[2] + 0.045, 0.056, 0.052, 0.095, 0.022),
-        sd_capsule(px, py, pz, rf[0], rf[1] + 0.02, rf[2], rf[0], rf[1] + 0.11, rf[2], 0.058),
-        0.02,
+        sd_box(px, py, pz, rf[0], rf[1], rf[2] + 0.045, 0.056, 0.052, 0.095, 0.020),
+        sd_capsule(px, py, pz, rf[0], rf[1] + 0.02, rf[2], rf[0], rf[1] + 0.11, rf[2], 0.055),
+        0.018,
     )
     d_l_boot = smin(
-        sd_box(px, py, pz, lf[0], lf[1], lf[2] + 0.045, 0.056, 0.052, 0.095, 0.022),
-        sd_capsule(px, py, pz, lf[0], lf[1] + 0.02, lf[2], lf[0], lf[1] + 0.11, lf[2], 0.058),
-        0.02,
+        sd_box(px, py, pz, lf[0], lf[1], lf[2] + 0.045, 0.056, 0.052, 0.095, 0.020),
+        sd_capsule(px, py, pz, lf[0], lf[1] + 0.02, lf[2], lf[0], lf[1] + 0.11, lf[2], 0.055),
+        0.018,
     )
     d_boots = np.minimum(d_r_boot, d_l_boot)
 
-    # 5. Flashlight cylinder + warm glowing glass lens
-    lt = pose["light_tip"]
-    lb = pose["light_tail"]
-    d_light_body = sd_capsule(px, py, pz, lb[0], lb[1], lb[2], lt[0], lt[1], lt[2], 0.028)
-    d_light_head = sd_capsule(px, py, pz, lt[0], lt[1] - 0.005, lt[2] - 0.03, lt[0], lt[1], lt[2] + 0.015, 0.040)
+    # 5. Heavy Metallic Tactical Flashlight + Bright Lens
+    lt, lb = pose["light_tip"], pose["light_tail"]
+    d_light_body = sd_capsule(px, py, pz, lb[0], lb[1], lb[2], lt[0], lt[1], lt[2], 0.027)
+    d_light_head = sd_capsule(px, py, pz, lt[0], lt[1] - 0.004, lt[2] - 0.03, lt[0], lt[1], lt[2] + 0.015, 0.042)
     d_metal = np.minimum(d_light_body, d_light_head)
-    d_lens = sd_ellipsoid(px, py, pz, lt[0], lt[1], lt[2] + 0.045, 0.032, 0.032, 0.018)
+    d_lens = sd_ellipsoid(px, py, pz, lt[0], lt[1], lt[2] + 0.046, 0.033, 0.033, 0.018)
 
-    d_min = np.minimum(d_jacket, d_strap)
+    d_min = np.minimum(d_jacket, d_scarf)
+    d_min = np.minimum(d_min, d_accent)
+    d_min = np.minimum(d_min, d_strap)
     d_min = np.minimum(d_min, d_pack)
     d_min = np.minimum(d_min, d_beacon)
     d_min = np.minimum(d_min, d_skin)
@@ -358,6 +425,8 @@ def scene_sdf(px, py, pz, pose, need_mat=False):
     mat = np.zeros_like(d_min, dtype=np.int32)
     pairs = [
         (d_jacket, MAT_JACKET),
+        (d_scarf, MAT_SCARF),
+        (d_accent, MAT_ACCENT),
         (d_strap, MAT_STRAP),
         (d_pack, MAT_PACK),
         (d_beacon, MAT_BEACON),
@@ -378,94 +447,108 @@ def scene_sdf(px, py, pz, pose, need_mat=False):
 
 SUIT_PALETTES = {
     "scavenger": {
-        MAT_SKIN: (0.85, 0.63, 0.48, 22.0, 0.14),
-        MAT_HAIR: (0.14, 0.12, 0.11, 14.0, 0.12),
-        MAT_JACKET: (0.31, 0.37, 0.32, 10.0, 0.10),
-        MAT_PANTS: (0.19, 0.23, 0.29, 12.0, 0.10),
-        MAT_BOOTS: (0.14, 0.10, 0.08, 26.0, 0.22),
-        MAT_PACK: (0.20, 0.24, 0.28, 16.0, 0.14),
-        MAT_STRAP: (0.10, 0.09, 0.09, 28.0, 0.22),
-        MAT_METAL: (0.48, 0.54, 0.60, 48.0, 0.65),
+        MAT_SKIN: (0.86, 0.64, 0.49, 22.0, 0.14),
+        MAT_HAIR: (0.12, 0.10, 0.10, 18.0, 0.18),
+        MAT_JACKET: (0.30, 0.36, 0.29, 14.0, 0.12),   # Weathered olive survival jacket
+        MAT_SCARF: (0.86, 0.38, 0.14, 14.0, 0.12),    # Iconic orange-amber neck scarf!
+        MAT_ACCENT: (0.34, 0.22, 0.15, 24.0, 0.22),   # Rugged brown leather shoulder pads
+        MAT_PANTS: (0.18, 0.21, 0.26, 12.0, 0.10),
+        MAT_BOOTS: (0.14, 0.10, 0.08, 28.0, 0.24),
+        MAT_PACK: (0.20, 0.24, 0.28, 18.0, 0.16),
+        MAT_STRAP: (0.12, 0.11, 0.10, 28.0, 0.22),
+        MAT_METAL: (0.52, 0.58, 0.64, 52.0, 0.72),
         MAT_EYES: (0.06, 0.05, 0.05, 64.0, 0.35),
         MAT_BEACON: (0.98, 0.62, 0.08, 16.0, 0.20),
-        MAT_LENS: (1.00, 0.96, 0.72, 16.0, 0.20),
-        "beacon_emit": (0.95, 0.54, 0.06),
+        MAT_LENS: (1.00, 0.96, 0.74, 16.0, 0.20),
+        "beacon_emit": (0.95, 0.56, 0.08),
+        "rim_tint": (0.98, 0.66, 0.22),
     },
     "medic": {
-        MAT_SKIN: (0.86, 0.65, 0.52, 22.0, 0.14),
-        MAT_HAIR: (0.90, 0.92, 0.95, 30.0, 0.28),    # White ceramic medic helmet
-        MAT_JACKET: (0.86, 0.89, 0.93, 18.0, 0.20),  # White armored bio-medic coat
-        MAT_PANTS: (0.20, 0.24, 0.30, 14.0, 0.12),
-        MAT_BOOTS: (0.14, 0.14, 0.16, 30.0, 0.26),
-        MAT_PACK: (0.82, 0.14, 0.18, 22.0, 0.24),    # Crimson trauma med-pack
-        MAT_STRAP: (0.72, 0.12, 0.16, 26.0, 0.24),   # Crimson tactical harness
-        MAT_METAL: (0.62, 0.68, 0.74, 52.0, 0.70),
-        MAT_EYES: (0.18, 0.92, 0.85, 48.0, 0.40),    # Cyan HUD lens
-        MAT_BEACON: (0.98, 0.18, 0.24, 18.0, 0.24),
-        MAT_LENS: (1.00, 0.96, 0.76, 16.0, 0.20),
-        "beacon_emit": (0.98, 0.18, 0.24),
-        "eye_emit": (0.16, 0.88, 0.82),
-        "accent": (239, 68, 68),
+        MAT_SKIN: (0.88, 0.67, 0.54, 22.0, 0.14),
+        MAT_HAIR: (0.16, 0.10, 0.08, 22.0, 0.20),     # Dark chestnut high ponytail
+        MAT_JACKET: (0.86, 0.89, 0.94, 24.0, 0.24),   # Matte ceramic white armor
+        MAT_SCARF: (0.16, 0.18, 0.22, 18.0, 0.16),    # Dark undersuit collar
+        MAT_ACCENT: (0.80, 0.14, 0.18, 32.0, 0.30),   # Crimson trauma chest & shoulder plates
+        MAT_PANTS: (0.16, 0.20, 0.26, 14.0, 0.12),
+        MAT_BOOTS: (0.16, 0.16, 0.20, 32.0, 0.26),
+        MAT_PACK: (0.82, 0.14, 0.18, 24.0, 0.26),
+        MAT_STRAP: (0.16, 0.16, 0.18, 28.0, 0.24),
+        MAT_METAL: (0.64, 0.70, 0.76, 56.0, 0.75),
+        MAT_EYES: (0.14, 0.95, 0.92, 52.0, 0.45),     # Cyan glowing goggles
+        MAT_BEACON: (0.18, 0.94, 0.92, 18.0, 0.24),
+        MAT_LENS: (1.00, 0.96, 0.78, 16.0, 0.20),
+        "beacon_emit": (0.18, 0.94, 0.92),
+        "eye_emit": (0.16, 0.92, 0.88),
+        "rim_tint": (0.95, 0.26, 0.34),
     },
     "engineer": {
-        MAT_SKIN: (0.80, 0.58, 0.44, 20.0, 0.14),
-        MAT_HAIR: (0.92, 0.58, 0.10, 32.0, 0.30),    # Industrial safety hardhat
-        MAT_JACKET: (0.84, 0.42, 0.10, 16.0, 0.16),  # Safety-orange rig jacket
-        MAT_PANTS: (0.22, 0.24, 0.28, 14.0, 0.12),
-        MAT_BOOTS: (0.16, 0.12, 0.08, 28.0, 0.24),
-        MAT_PACK: (0.34, 0.38, 0.44, 28.0, 0.32),    # Heavy steel tool pack
-        MAT_STRAP: (0.14, 0.15, 0.18, 30.0, 0.24),
-        MAT_METAL: (0.66, 0.70, 0.74, 58.0, 0.75),
-        MAT_EYES: (0.98, 0.78, 0.18, 48.0, 0.42),    # Amber welding visor
-        MAT_BEACON: (0.98, 0.72, 0.12, 18.0, 0.22),
-        MAT_LENS: (1.00, 0.96, 0.72, 16.0, 0.20),
-        "beacon_emit": (0.98, 0.70, 0.10),
-        "eye_emit": (0.95, 0.68, 0.12),
-        "accent": (245, 158, 11),
+        MAT_SKIN: (0.86, 0.64, 0.50, 20.0, 0.14),
+        MAT_HAIR: (0.10, 0.10, 0.12, 20.0, 0.18),     # Messy spiky dark hair
+        MAT_JACKET: (0.94, 0.44, 0.08, 18.0, 0.16),   # Vivid safety-orange adventure jacket!
+        MAT_SCARF: (0.20, 0.22, 0.24, 14.0, 0.12),    # Dark charcoal neck scarf
+        MAT_ACCENT: (0.82, 0.62, 0.22, 42.0, 0.45),   # Brass goggles & tactical kneepads
+        MAT_PANTS: (0.24, 0.20, 0.18, 14.0, 0.12),
+        MAT_BOOTS: (0.18, 0.14, 0.12, 30.0, 0.24),
+        MAT_PACK: (0.28, 0.32, 0.38, 28.0, 0.34),
+        MAT_STRAP: (0.15, 0.15, 0.16, 30.0, 0.24),
+        MAT_METAL: (0.68, 0.72, 0.76, 58.0, 0.76),
+        MAT_EYES: (0.10, 0.10, 0.10, 64.0, 0.38),
+        MAT_BEACON: (0.18, 0.88, 1.00, 18.0, 0.24),   # Cyan glowing holo-scanner!
+        MAT_LENS: (1.00, 0.96, 0.74, 16.0, 0.20),
+        "beacon_emit": (0.18, 0.88, 1.05),
+        "rim_tint": (0.98, 0.58, 0.18),
     },
     "ghost": {
-        MAT_SKIN: (0.14, 0.16, 0.22, 26.0, 0.22),    # Stealth balaclava mask
-        MAT_HAIR: (0.08, 0.10, 0.16, 22.0, 0.20),    # Deep obsidian recon hood
-        MAT_JACKET: (0.10, 0.14, 0.22, 18.0, 0.18),  # Shadow-indigo stealth weave
-        MAT_PANTS: (0.08, 0.10, 0.16, 14.0, 0.12),
-        MAT_BOOTS: (0.06, 0.07, 0.10, 32.0, 0.28),
-        MAT_PACK: (0.11, 0.16, 0.26, 22.0, 0.22),
-        MAT_STRAP: (0.08, 0.28, 0.38, 32.0, 0.28),   # Cyan-edged stealth harness
-        MAT_METAL: (0.38, 0.48, 0.58, 56.0, 0.72),
-        MAT_EYES: (0.15, 0.94, 1.00, 56.0, 0.45),    # Electric cyan twin NVG
-        MAT_BEACON: (0.12, 0.90, 1.00, 18.0, 0.24),
-        MAT_LENS: (0.85, 0.98, 1.00, 16.0, 0.20),
-        "beacon_emit": (0.12, 0.88, 1.00),
-        "eye_emit": (0.16, 0.95, 1.05),
-        "accent": (56, 189, 248),
+        MAT_SKIN: (0.68, 0.48, 0.36, 22.0, 0.16),     # Stylized warm skin tone
+        MAT_HAIR: (0.10, 0.09, 0.12, 22.0, 0.18),     # Side-swept dark dreadlocks
+        MAT_JACKET: (0.12, 0.16, 0.28, 24.0, 0.24),   # Midnight navy cyber coat
+        MAT_SCARF: (0.10, 0.78, 0.96, 32.0, 0.35),    # Neon cyan glowing high collar!
+        MAT_ACCENT: (0.44, 0.28, 0.62, 34.0, 0.34),   # Matte violet armor pauldrons
+        MAT_PANTS: (0.10, 0.12, 0.20, 16.0, 0.14),
+        MAT_BOOTS: (0.14, 0.12, 0.24, 34.0, 0.30),
+        MAT_PACK: (0.12, 0.16, 0.28, 24.0, 0.24),
+        MAT_STRAP: (0.08, 0.26, 0.38, 32.0, 0.28),
+        MAT_METAL: (0.42, 0.52, 0.62, 56.0, 0.74),
+        MAT_EYES: (0.12, 0.10, 0.10, 64.0, 0.40),
+        MAT_BEACON: (0.14, 0.94, 1.00, 18.0, 0.26),
+        MAT_LENS: (0.86, 0.98, 1.00, 16.0, 0.20),
+        "beacon_emit": (0.14, 0.94, 1.08),
+        "rim_tint": (0.22, 0.86, 1.00),
     },
     "hazmat": {
-        MAT_SKIN: (0.92, 0.68, 0.16, 48.0, 0.48),    # Sealed bio-visor amber face shield
-        MAT_HAIR: (0.88, 0.68, 0.12, 24.0, 0.22),    # Yellow hazmat hood
-        MAT_JACKET: (0.84, 0.62, 0.11, 18.0, 0.18),  # Yellow hazmat suit upper
-        MAT_PANTS: (0.74, 0.54, 0.10, 18.0, 0.16),   # Yellow hazmat suit lower
-        MAT_BOOTS: (0.12, 0.12, 0.13, 30.0, 0.28),
-        MAT_PACK: (0.84, 0.86, 0.90, 26.0, 0.24),    # White-silver oxygen pack
-        MAT_STRAP: (0.15, 0.16, 0.18, 28.0, 0.24),
-        MAT_METAL: (0.52, 0.58, 0.64, 48.0, 0.65),
-        MAT_EYES: (0.12, 0.86, 0.72, 40.0, 0.35),    # Bio respirator ports
-        MAT_BEACON: (0.20, 0.95, 0.72, 16.0, 0.20),
-        MAT_LENS: (1.00, 0.96, 0.72, 16.0, 0.20),
-        "beacon_emit": (0.18, 0.92, 0.68),
+        MAT_SKIN: (0.80, 0.62, 0.48, 20.0, 0.14),
+        MAT_HAIR: (0.82, 0.62, 0.16, 36.0, 0.36),     # Yellow-ochre titanium bio-helmet
+        MAT_JACKET: (0.78, 0.58, 0.14, 24.0, 0.24),   # Yellow-ochre exosuit
+        MAT_SCARF: (0.16, 0.18, 0.20, 32.0, 0.30),    # Dark ribbed pressure hoses
+        MAT_ACCENT: (0.26, 0.30, 0.32, 40.0, 0.40),   # Dark titanium chest armor
+        MAT_PANTS: (0.62, 0.46, 0.12, 20.0, 0.18),
+        MAT_BOOTS: (0.14, 0.15, 0.16, 34.0, 0.30),
+        MAT_PACK: (0.28, 0.32, 0.34, 34.0, 0.32),
+        MAT_STRAP: (0.14, 0.15, 0.16, 30.0, 0.24),
+        MAT_METAL: (0.54, 0.60, 0.66, 52.0, 0.68),
+        MAT_EYES: (0.10, 0.82, 0.58, 56.0, 0.55),     # Glossy emerald HUD visor!
+        MAT_BEACON: (0.14, 0.98, 0.58, 18.0, 0.26),   # Glowing emerald bio-canisters
+        MAT_LENS: (1.00, 0.96, 0.74, 16.0, 0.20),
+        "beacon_emit": (0.14, 0.98, 0.58),
+        "eye_emit": (0.10, 0.72, 0.46),
+        "rim_tint": (0.20, 0.95, 0.58),
     },
     "specops": {
-        MAT_SKIN: (0.78, 0.58, 0.44, 18.0, 0.12),
-        MAT_HAIR: (0.09, 0.11, 0.15, 28.0, 0.26),    # Matte ballistic helmet
-        MAT_JACKET: (0.13, 0.16, 0.22, 16.0, 0.16),  # Stealth tactical rig
-        MAT_PANTS: (0.10, 0.12, 0.17, 14.0, 0.12),
-        MAT_BOOTS: (0.07, 0.08, 0.10, 32.0, 0.28),
-        MAT_PACK: (0.12, 0.14, 0.18, 20.0, 0.18),
-        MAT_STRAP: (0.07, 0.08, 0.10, 32.0, 0.24),
-        MAT_METAL: (0.36, 0.42, 0.50, 56.0, 0.72),
-        MAT_EYES: (0.22, 0.88, 1.00, 48.0, 0.40),    # Twin glowing cyan NVG optics
-        MAT_BEACON: (0.22, 0.80, 1.00, 16.0, 0.20),
-        MAT_LENS: (1.00, 0.96, 0.72, 16.0, 0.20),
-        "beacon_emit": (0.20, 0.78, 1.00),
+        MAT_SKIN: (0.80, 0.58, 0.45, 20.0, 0.14),
+        MAT_HAIR: (0.10, 0.11, 0.14, 34.0, 0.32),     # Matte carbon tactical helmet
+        MAT_JACKET: (0.13, 0.15, 0.19, 22.0, 0.22),   # Carbon ballistic vest
+        MAT_SCARF: (0.16, 0.17, 0.20, 14.0, 0.12),    # Dark tactical scarf
+        MAT_ACCENT: (0.18, 0.19, 0.23, 44.0, 0.42),   # Heavy carbon armor plates
+        MAT_PANTS: (0.10, 0.12, 0.16, 14.0, 0.12),
+        MAT_BOOTS: (0.08, 0.09, 0.11, 34.0, 0.30),
+        MAT_PACK: (0.12, 0.14, 0.18, 22.0, 0.20),
+        MAT_STRAP: (0.08, 0.09, 0.10, 32.0, 0.26),
+        MAT_METAL: (0.42, 0.48, 0.56, 58.0, 0.76),
+        MAT_EYES: (0.08, 0.08, 0.08, 64.0, 0.38),
+        MAT_BEACON: (0.98, 0.16, 0.22, 18.0, 0.26),   # Glowing crimson quad-NVG optics!
+        MAT_LENS: (1.00, 0.96, 0.74, 16.0, 0.20),
+        "beacon_emit": (1.05, 0.16, 0.24),
+        "rim_tint": (0.98, 0.22, 0.32),
     },
 }
 
@@ -533,22 +616,22 @@ def render_cell(aim_deg: float, col: int, size: int = 144, suit: str = "scavenge
     hit = np.zeros(len(idx_y), dtype=bool)
     min_d_ever = np.full(len(idx_y), 999.0, dtype=np.float32)
 
-    for _ in range(34):
+    for _ in range(36):
         wx = ax_ox + ax_dx * t
         wy = ax_oy + ax_dy * t
         wz = ax_oz + ax_dz * t
         lx, ly, lz = to_local(wx, wy, wz)
-        d = scene_sdf(lx, ly, lz, pose, need_mat=False)
+        d = scene_sdf(lx, ly, lz, pose, need_mat=False, suit=suit)
         min_d_ever = np.minimum(min_d_ever, d)
-        newly = (~hit) & (d < 0.0024)
+        newly = (~hit) & (d < 0.0022)
         hit |= newly
-        step = np.where(hit | (t > t_max), 0.0, d * 0.96)
+        step = np.where(hit | (t > t_max), 0.0, d * 0.94)
         t += step
         if np.all(hit | (t > t_max)):
             break
 
     # Anti-aliased silhouette alpha from min_d_ever near grazing edge
-    edge_aa = np.clip(1.0 - min_d_ever / 0.014, 0.0, 1.0)
+    edge_aa = np.clip(1.0 - min_d_ever / 0.013, 0.0, 1.0)
     mask_keep = hit | (edge_aa > 0.04)
     if not np.any(mask_keep):
         return Image.fromarray(img_rgba, "RGBA")
@@ -564,13 +647,13 @@ def render_cell(aim_deg: float, col: int, size: int = 144, suit: str = "scavenge
     wz = ax_oz[mask_keep] + ax_dz[mask_keep] * kt
     lx, ly, lz = to_local(wx, wy, wz)
 
-    _, mat = scene_sdf(lx, ly, lz, pose, need_mat=True)
+    _, mat = scene_sdf(lx, ly, lz, pose, need_mat=True, suit=suit)
 
     # Central-difference normals in local space
-    e = 0.004
-    nx_l = scene_sdf(lx + e, ly, lz, pose) - scene_sdf(lx - e, ly, lz, pose)
-    ny_l = scene_sdf(lx, ly + e, lz, pose) - scene_sdf(lx, ly - e, lz, pose)
-    nz_l = scene_sdf(lx, ly, lz + e, pose) - scene_sdf(lx, ly, lz - e, pose)
+    e = 0.0035
+    nx_l = scene_sdf(lx + e, ly, lz, pose, False, suit) - scene_sdf(lx - e, ly, lz, pose, False, suit)
+    ny_l = scene_sdf(lx, ly + e, lz, pose, False, suit) - scene_sdf(lx, ly - e, lz, pose, False, suit)
+    nz_l = scene_sdf(lx, ly, lz + e, pose, False, suit) - scene_sdf(lx, ly, lz - e, pose, False, suit)
     nlen = np.sqrt(nx_l * nx_l + ny_l * ny_l + nz_l * nz_l + 1e-10)
     nx_l /= nlen
     ny_l /= nlen
@@ -582,12 +665,12 @@ def render_cell(aim_deg: float, col: int, size: int = 144, suit: str = "scavenge
     nwz = nx_l * fx + nz_l * fz
 
     # Fast 2-step SDF Ambient Occlusion
-    ao_d1 = scene_sdf(lx + nx_l * 0.045, ly + ny_l * 0.045, lz + nz_l * 0.045, pose) / 0.045
-    ao_d2 = scene_sdf(lx + nx_l * 0.11, ly + ny_l * 0.11, lz + nz_l * 0.11, pose) / 0.11
-    ao = np.clip(0.28 + 0.72 * (0.55 * ao_d1 + 0.45 * ao_d2), 0.25, 1.0)
+    ao_d1 = scene_sdf(lx + nx_l * 0.042, ly + ny_l * 0.042, lz + nz_l * 0.042, pose, False, suit) / 0.042
+    ao_d2 = scene_sdf(lx + nx_l * 0.10, ly + ny_l * 0.10, lz + nz_l * 0.10, pose, False, suit) / 0.10
+    ao = np.clip(0.32 + 0.68 * (0.55 * ao_d1 + 0.45 * ao_d2), 0.28, 1.0)
 
-    # Non-grid organic cloth/leather micro-texture grain
-    grain = np.sin(lx * 97.0 + np.sin(ly * 53.0) * 2.1) * np.cos(lz * 83.0 + np.sin(lx * 41.0) * 1.7) * 0.022
+    # Clean smooth stylized PBR surface (zero wavy artifacts)
+    grain = np.zeros_like(lx)
 
     # Material base colors + roughness/spec
     col_r = np.zeros_like(lx)
@@ -627,7 +710,7 @@ def render_cell(aim_deg: float, col: int, size: int = 144, suit: str = "scavenge
     k1lz = k1[0] * fx + k1[2] * fz
     sh = np.ones_like(lx)
     for step_t in (0.04, 0.08, 0.14, 0.22, 0.32, 0.44):
-        sd_s = scene_sdf(lx + k1lx * step_t, ly + k1ly * step_t, lz + k1lz * step_t, pose, False)
+        sd_s = scene_sdf(lx + k1lx * step_t, ly + k1ly * step_t, lz + k1lz * step_t, pose, False, suit)
         sh = np.minimum(sh, np.clip(8.0 * sd_s / step_t, 0.0, 1.0))
     sh = 0.35 + 0.65 * sh
 
@@ -659,11 +742,12 @@ def render_cell(aim_deg: float, col: int, size: int = 144, suit: str = "scavenge
     ndotv = np.clip(nwx * vx + nwy * vy + nwz * vz, 0.0, 1.0)
     fresnel = np.power(1.0 - ndotv, 2.8)
 
-    # Combine lighting
-    amb = 0.24 * ao
-    lr = col_r * (amb + wrap1 * 0.86 + wrap2 * 0.18 + flash_atten * 0.55) + spec1 * 1.0 + fresnel * 0.14 * ao + emit[:, 0]
-    lg = col_g * (amb + wrap1 * 0.80 + wrap2 * 0.28 + flash_atten * 0.44) + spec1 * 0.92 + fresnel * 0.20 * ao + emit[:, 1]
-    lb = col_b * (amb + wrap1 * 0.72 + wrap2 * 0.40 + flash_atten * 0.20) + spec1 * 0.80 + fresnel * 0.26 * ao + emit[:, 2]
+    # Combine lighting with operator accent Fresnel rim for AAA mobile readability
+    rt = palette.get("rim_tint", (0.5, 0.75, 1.0))
+    amb = 0.27 * ao
+    lr = col_r * (amb + wrap1 * 0.90 + wrap2 * 0.20 + flash_atten * 0.55) + spec1 * 1.05 + fresnel * (0.28 * rt[0]) * ao + emit[:, 0]
+    lg = col_g * (amb + wrap1 * 0.84 + wrap2 * 0.28 + flash_atten * 0.44) + spec1 * 0.96 + fresnel * (0.28 * rt[1]) * ao + emit[:, 1]
+    lb = col_b * (amb + wrap1 * 0.78 + wrap2 * 0.38 + flash_atten * 0.20) + spec1 * 0.86 + fresnel * (0.28 * rt[2]) * ao + emit[:, 2]
 
     # Subtle ground bounce near boots
     bounce = np.clip(1.0 - ly / 0.5, 0.0, 1.0) * 0.06
@@ -905,10 +989,14 @@ if __name__ == "__main__":
     parser.add_argument("--preview", action="store_true")
     parser.add_argument("--suit", choices=ALL_SUITS, default="scavenger")
     parser.add_argument("--all-suits", action="store_true")
+    parser.add_argument("--all-sheets-only", action="store_true")
     parser.add_argument("--new-roster", action="store_true")
     args = parser.parse_args()
     if args.preview:
         bake_preview()
+    elif args.all_sheets_only:
+        for s in ALL_SUITS:
+            bake_full_sheet(s)
     elif args.all_suits:
         for s in ALL_SUITS:
             bake_full_sheet(s)

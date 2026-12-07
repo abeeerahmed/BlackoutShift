@@ -239,15 +239,16 @@ html, body {
 
 .hud-center {
   position: fixed;
-  top: 66px;
+  top: max(6px, env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   pointer-events: none;
-  width: min(92vw, 480px);
+  width: min(370px, calc(100vw - 360px));
+  z-index: 22;
 }
 
 .tutorial-banner {
@@ -317,44 +318,62 @@ body.touch-mode kbd {
 
 .pack-toggle {
   pointer-events: auto;
-  background: rgba(10, 14, 21, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: linear-gradient(180deg, rgba(24, 34, 52, 0.94), rgba(10, 15, 24, 0.96));
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
   color: var(--text);
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 800;
-  padding: 6px 16px;
+  padding: 7px 18px;
   border-radius: 999px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.22);
   cursor: pointer;
+  transition: transform 80ms ease, border-color 120ms ease;
 }
+.pack-toggle:active { transform: scale(0.92); }
 
 .quick-bar {
   pointer-events: auto;
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-start;
+  justify-content: center;
   gap: 5px;
-  max-width: min(216px, 48vw);
-  background: rgba(8, 12, 18, 0.94);
-  border: 1px solid var(--border);
+  max-width: min(340px, 50vw);
+  background: rgba(7, 11, 18, 0.95);
+  border: 1.5px solid rgba(255, 255, 255, 0.18);
   padding: 7px;
-  border-radius: 12px;
-  backdrop-filter: blur(8px);
+  border-radius: 13px;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.72);
 }
 
 .q-slot {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(30, 41, 59, 0.88), rgba(15, 23, 42, 0.94));
+  border: 1px solid rgba(255, 255, 255, 0.18);
   color: var(--text);
-  border-radius: 8px;
-  padding: 6px 9px;
+  border-radius: 9px;
+  padding: 5px 8px;
   font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 10px;
+  font-weight: 800;
   cursor: pointer;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition: transform 80ms ease;
+}
+.q-slot:active { transform: scale(0.92); }
+.q-slot.q-drop {
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+.sprite-ico-xs {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  border: none;
+  background-color: transparent;
 }
 
 .q-slot span {
@@ -384,20 +403,23 @@ body.touch-mode kbd {
 
 .toast {
   position: fixed;
-  bottom: 188px;
+  bottom: 58px;
+  top: auto;
   left: 50%;
   transform: translateX(-50%);
-  background: rgba(15, 23, 42, 0.94);
-  border: 1px solid var(--border);
-  color: var(--text);
+  background: rgba(11, 17, 29, 0.94);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #f8fafc;
   font-family: var(--font-mono);
-  font-size: 11px;
-  padding: 7px 14px;
-  border-radius: 8px;
-  z-index: 19;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 6px 13px;
+  border-radius: 999px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.65);
+  z-index: 21;
   pointer-events: none;
   text-align: center;
-  max-width: 88vw;
+  max-width: min(330px, 44vw);
 }
 
 /* Ergonomic Play-Store Touch Controls */
@@ -448,55 +470,75 @@ body.left-handed .joy-move:not(.floating) {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(15, 23, 42, 0.25) 0%, rgba(15, 23, 42, 0.56) 100%);
-  border: 2px solid rgba(255, 255, 255, 0.28);
-  box-shadow: inset 0 0 14px rgba(0, 0, 0, 0.45);
+  background: radial-gradient(circle, rgba(15, 23, 42, 0.22) 0%, rgba(8, 13, 24, 0.68) 72%, rgba(255, 255, 255, 0.06) 100%);
+  border: 2px solid rgba(255, 255, 255, 0.34);
+  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.6), 0 6px 20px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+.joy-ring-inner {
+  position: absolute;
+  inset: 22px;
+  border-radius: 50%;
+  border: 1px dashed rgba(255, 255, 255, 0.16);
+}
+
+/* Rotating Glowing Auto-Aim Beam Wedge on Joystick Rim */
+.joy-aim-cone {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: conic-gradient(from -22deg, rgba(251, 191, 36, 0.55) 0deg, rgba(251, 191, 36, 0.55) 44deg, transparent 48deg, transparent 360deg);
+  opacity: 0.75;
+  pointer-events: none;
 }
 
 .joy-knob {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 50px;
-  height: 50px;
-  margin: -25px 0 0 -25px;
+  width: 52px;
+  height: 52px;
+  margin: -26px 0 0 -26px;
   border-radius: 50%;
-  background: rgba(241, 245, 249, 0.78);
-  border: 2px solid #ffffff;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+  background: radial-gradient(circle at 35% 30%, #ffffff 0%, #cbd5e1 48%, #64748b 100%);
+  border: 2.5px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.65), inset 0 -3px 6px rgba(0, 0, 0, 0.35);
 }
 
 .joystick.mode-sneak .joy-knob {
-  background: rgba(56, 189, 248, 0.82);
+  background: radial-gradient(circle at 35% 30%, #e0f2fe 0%, #38bdf8 55%, #0369a1 100%);
   border-color: #bae6fd;
 }
 
 .joystick.mode-run .joy-knob {
-  background: rgba(245, 158, 11, 0.88);
+  background: radial-gradient(circle at 35% 30%, #fef9c3 0%, #f59e0b 55%, #b45309 100%);
   border-color: #fef08a;
 }
 
 .joy-mode {
   position: absolute;
-  top: -16px;
+  top: -17px;
   left: 50%;
   transform: translateX(-50%);
   font-family: var(--font-mono);
   font-size: 9px;
   font-weight: 800;
-  color: var(--text);
-  background: rgba(0, 0, 0, 0.72);
-  padding: 1px 7px;
+  letter-spacing: 0.08em;
+  color: #fde68a;
+  background: rgba(6, 10, 18, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  padding: 2px 8px;
   border-radius: 999px;
 }
 
-/* Pro Mobile Landscape Action Cluster */
+/* Pro Mobile Landscape Action Cluster (AAA 3D Glass-Metal Tactile Buttons) */
 .thumb-arc {
   position: fixed;
-  right: max(14px, env(safe-area-inset-right));
-  bottom: max(12px, env(safe-area-inset-bottom));
-  width: 232px;
-  height: 184px;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(10px, env(safe-area-inset-bottom));
+  width: 222px;
+  height: 158px;
   pointer-events: none;
 }
 
@@ -504,7 +546,8 @@ body.left-handed .joy-move:not(.floating) {
   position: absolute;
   border-radius: 50%;
   font-family: var(--font-mono);
-  font-weight: 800;
+  font-weight: 900;
+  letter-spacing: 0.04em;
   pointer-events: auto;
   touch-action: none;
   display: flex;
@@ -512,6 +555,8 @@ body.left-handed .joy-move:not(.floating) {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65), inset 0 2px 1px rgba(255, 255, 255, 0.22);
+  transition: transform 75ms ease, box-shadow 120ms ease, border-color 120ms ease;
 }
 
 .arc-primary {
@@ -519,60 +564,67 @@ body.left-handed .joy-move:not(.floating) {
   bottom: 4px;
   width: 74px;
   height: 74px;
-  border: 2px solid rgba(255, 255, 255, 0.28);
-  background: rgba(15, 23, 42, 0.8);
-  color: var(--muted);
+  border: 2px solid rgba(255, 255, 255, 0.34);
+  background: radial-gradient(circle at 32% 24%, rgba(51, 65, 85, 0.92), rgba(15, 23, 42, 0.96));
+  color: #cbd5e1;
   font-size: 12px;
-  opacity: 0.74;
-  transition: transform 80ms ease, opacity 120ms ease;
+  opacity: 0.84;
 }
 
 .arc-primary.active {
   opacity: 1;
-  border-color: #fde047;
-  background: rgba(245, 158, 11, 0.92);
+  border-color: #fef08a;
+  background: radial-gradient(circle at 32% 24%, #fde047 0%, #f59e0b 55%, #b45309 100%);
   color: #090b0f;
-  box-shadow: 0 0 22px rgba(245, 158, 11, 0.6);
+  box-shadow: 0 0 24px rgba(245, 158, 11, 0.72), 0 6px 18px rgba(0, 0, 0, 0.6), inset 0 2px 2px rgba(255, 255, 255, 0.55);
 }
 
 .arc-primary.blocked {
-  opacity: 0.85;
-  border-color: rgba(239, 68, 68, 0.75);
-  background: rgba(69, 10, 10, 0.9);
-  color: #fca5a5;
+  opacity: 0.92;
+  border-color: rgba(248, 113, 113, 0.8);
+  background: radial-gradient(circle at 32% 24%, rgba(153, 27, 27, 0.92), rgba(69, 10, 10, 0.96));
+  color: #fecaca;
 }
 
 .arc-btn {
-  width: 48px;
-  height: 48px;
-  border: 1.5px solid rgba(255, 255, 255, 0.28);
-  background: rgba(10, 15, 24, 0.86);
-  color: var(--text);
+  width: 50px;
+  height: 50px;
+  border: 1.5px solid rgba(255, 255, 255, 0.3);
+  background: radial-gradient(circle at 32% 24%, rgba(36, 48, 70, 0.92), rgba(10, 15, 26, 0.96));
+  color: #f8fafc;
   font-size: 9px;
   line-height: 1.1;
 }
 
 .arc-btn small {
   font-size: 8px;
-  color: var(--amber);
+  font-weight: 800;
+  color: #fbbf24;
+  margin-top: 1px;
 }
 
 .arc-btn.active {
-  border-color: var(--amber);
-  background: rgba(245, 158, 11, 0.3);
+  border-color: #fbbf24;
+  background: radial-gradient(circle at 32% 24%, rgba(217, 119, 6, 0.65), rgba(120, 53, 15, 0.9));
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.45), inset 0 1px 1px rgba(255, 255, 255, 0.32);
 }
 
-.arc-crouch { width: 54px; height: 54px; right: 154px; bottom: 12px; }
+.arc-crouch { width: 54px; height: 54px; right: 156px; bottom: 8px; }
 .arc-crouch.active {
   border-color: #38bdf8;
-  background: rgba(14, 165, 233, 0.34);
+  background: radial-gradient(circle at 32% 24%, rgba(14, 165, 233, 0.72), rgba(12, 74, 110, 0.92));
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.55), inset 0 1px 1px rgba(255, 255, 255, 0.35);
 }
-.arc-crouch.active small { color: #bae6fd; }
+.arc-crouch.active small { color: #e0f2fe; }
 
-.arc-sprint { width: 56px; height: 56px; right: 88px; bottom: 6px; }
-.arc-light  { right: 88px; bottom: 72px; }
-.arc-bolt   { right: 148px; bottom: 76px; }
-.arc-sonar  { right: 14px; bottom: 88px; }
+.arc-sprint { width: 58px; height: 58px; right: 88px; bottom: 6px; }
+.arc-light  { right: 88px; bottom: 76px; }
+.arc-bolt   { right: 150px; bottom: 76px; }
+.arc-sonar  { right: 16px; bottom: 90px; }
+
+.arc-primary:active, .arc-btn:active {
+  transform: scale(0.89);
+}
 
 body.left-handed .thumb-arc {
   right: auto;
@@ -1711,13 +1763,13 @@ body.rig-crit .crt-vignette {
   }
   .coach-bar {
     padding: 4px 8px;
-    max-width: min(330px, 46vw);
+    max-width: min(350px, calc(100vw - 360px));
   }
   .coach-head strong { font-size: 10px; }
   .coach-sub { font-size: 9px; }
   .toast {
-    top: 56px;
-    bottom: auto;
+    bottom: 52px;
+    top: auto;
     font-size: 10px;
     padding: 5px 11px;
   }

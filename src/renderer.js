@@ -339,6 +339,9 @@ export class GameRenderer {
 
     if (!state.prompt || !state.prompt.target) return;
     const pr = state.prompt;
+    if (state.map.isTutorial && pr.kind === 'quota_locked' && (state.tutorialStep || 0) < 5) {
+      return;
+    }
     let tx = pr.target.x;
     let ty = pr.target.y;
     if (pr.kind === 'call_lift' || pr.kind === 'quota_locked') {
@@ -354,7 +357,7 @@ export class GameRenderer {
       shortTag = 'KEYCARD';
       ringCol = '#fbbf24';
     } else if (pr.kind === 'trap') {
-      shortTag = 'DISARM +$45';
+      shortTag = `DISARM +$${state.stats?.trapScrapBonus || 45}`;
       ringCol = '#4ade80';
     } else if (pr.kind === 'terminal') {
       shortTag = 'HACK CCTV';
@@ -416,11 +419,12 @@ export class GameRenderer {
     const map = state.map;
     const gw = map.gridW || GRID_W;
     const gh = map.gridH || GRID_H;
-    const cell = this.viewW < 640 || this.viewH < 480 ? 2.5 : 3.6;
+    const cell = this.viewW < 640 || this.viewH < 480 ? 2.4 : 3.4;
     const w = gw * cell;
     const h = gh * cell;
     const mx = 10;
-    const my = Math.max(88, this.hudSafeTop);
+    const maxSafeY = Math.max(58, this.viewH - 166 - h);
+    const my = Math.min(maxSafeY, Math.max(58, this.hudSafeTop));
 
     ctx.save();
     ctx.fillStyle = 'rgba(6, 9, 14, 0.8)';

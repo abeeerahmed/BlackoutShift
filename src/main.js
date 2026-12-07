@@ -64,8 +64,6 @@ const btnSkipTutorial = document.getElementById('btnSkipTutorial');
 const extractBanner = document.getElementById('extractBanner');
 const extractText = document.getElementById('extractText');
 const hidingBanner = document.getElementById('hidingBanner');
-const promptBar = document.getElementById('promptBar');
-const promptText = document.getElementById('promptText');
 const toastEl = document.getElementById('toast');
 
 // Pack Drawer & Beam Mode
@@ -170,7 +168,7 @@ const btnShareDeath = document.getElementById('btnShareDeath');
 const touchControls = document.getElementById('touchControls');
 const touchPadLayer = document.getElementById('touchPadLayer');
 const btnMapToggle = document.getElementById('btnMapToggle');
-const btnTouchToggle = document.getElementById('btnTouchToggle');
+const btnPauseLeftHand = document.getElementById('btnPauseLeftHand');
 const btnMute = document.getElementById('btnMute');
 const btnPause = document.getElementById('btnPause');
 const btnResume = document.getElementById('btnResume');
@@ -180,6 +178,7 @@ const pauseContractLine = document.getElementById('pauseContractLine');
 const joyMove = document.getElementById('joyMove');
 const joyMoveKnob = document.getElementById('joyMoveKnob');
 const joyMoveMode = document.getElementById('joyMoveMode');
+const joyAimCone = document.getElementById('joyAimCone');
 const joyAim = document.getElementById('joyAim');
 const joyAimKnob = document.getElementById('joyAimKnob');
 
@@ -212,15 +211,9 @@ let shopActiveTab = 'suits';
 let resetConfirmPending = false;
 let transitionTimeout = null;
 
-function detectAutoTouch() {
-  return Boolean(
-    (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
-      (navigator.maxTouchPoints > 0 && window.innerWidth < 1024)
-  );
-}
-
-let touchEnabled = detectAutoTouch();
-document.body.classList.toggle('touch-mode', touchEnabled);
+// 100% Mobile-First Game: Pro Touch Controller is ALWAYS active
+let touchEnabled = true;
+document.body.classList.add('touch-mode');
 
 const keys = new Set();
 const mouse = {
@@ -299,9 +292,8 @@ function clearCoachHighlights() {
 function setGameplayChromeVisible(visible) {
   hud.classList.toggle('hidden', !visible);
   packContainer.classList.toggle('hidden', !visible);
-  touchControls.classList.toggle('hidden', !(visible && touchEnabled));
+  touchControls.classList.toggle('hidden', !visible);
   if (!visible) {
-    promptBar.classList.add('hidden');
     if (coachBar) coachBar.classList.add('hidden');
     clearCoachHighlights();
     packOpen = false;
@@ -321,9 +313,11 @@ function togglePause(forceState = null) {
 }
 
 function syncSettingsLabels() {
-  document.body.classList.toggle('touch-mode', touchEnabled);
+  document.body.classList.add('touch-mode');
   btnMapToggle.textContent = `MINIMAP: ${renderer.showMinimap ? 'ON' : 'OFF'}`;
-  btnTouchToggle.textContent = `TOUCH: ${touchEnabled ? 'ON' : 'OFF'}`;
+  if (btnPauseLeftHand) {
+    btnPauseLeftHand.textContent = `LEFT-HAND: ${save.settings?.leftHanded ? 'ON' : 'OFF'}`;
+  }
   const sfxTxt = audio.muted ? 'SFX: OFF' : 'SFX: ON';
   btnMute.textContent = sfxTxt;
   btnTitleMute.textContent = audio.muted ? 'MUTED' : 'SFX ON';
@@ -440,9 +434,7 @@ function refreshTitleUI() {
   const today = getDailyDateKey();
   const dailyDone = save.dailyBest.dateKey === today && save.dailyBest.score > 0;
   btnDailyRun.textContent = dailyDone ? `DAILY ($${save.dailyBest.score})` : 'DAILY SHIFT';
-  titleStats.textContent = touchEnabled
-    ? `Extractions: ${save.totalExtracts} • Left stick: Walk & Auto-Aim Light • Tap SNEAK • Hold RUN • USE on right`
-    : `Extractions: ${save.totalExtracts} • WASD Move • Mouse Aim • [V] Beam Mode • [E] Use • [G] Bolt • [Q] Sonar`;
+  titleStats.textContent = `Extractions: ${save.totalExtracts} • Left Stick: Walk & Auto-Aim Light • Tap SNEAK • Hold RUN • Tap USE`;
   syncSettingsLabels();
 }
 
@@ -565,7 +557,7 @@ function renderShop(mode, initialTab = null) {
         save.ownedSuits[def.id] = true;
         save.equippedSuit = def.id;
         writeSave(save);
-        audio.playExtractSuccess();
+        audio.playPurchase();
         showToast(`${def.codename} (${def.name}) recruited & equipped!`, 2.6);
         renderShop(mode);
       });
@@ -616,7 +608,7 @@ function renderShop(mode, initialTab = null) {
         save.bankedCash -= cost;
         save.upgrades[def.id] = lvl + 1;
         writeSave(save);
-        audio.playPickup(false);
+        audio.playPurchase();
         renderShop(mode);
       });
     }
@@ -666,7 +658,7 @@ function renderShop(mode, initialTab = null) {
           save.inventory[id] = Math.min(cap, (save.inventory[id] || 0) + qty);
         }
         writeSave(save);
-        audio.playPickup(true);
+        audio.playPurchase();
         showToast(`Purchased ${b.name}!`, 2.2);
         renderShop(mode);
       });
@@ -688,7 +680,7 @@ function renderShop(mode, initialTab = null) {
           <span class="sprite-ico sprite-ico-sm ${ico.sheet}" style="--idx:${ico.idx};"></span>
           <div class="upgrade-head-body">
             <div class="upgrade-top">
-              <span class="upgrade-title">[${def.key}] ${def.name}</span>
+              <span class="upgrade-title">${def.name}</span>
               <span class="upgrade-lvl">${count}/${def.maxCarry}</span>
             </div>
             <p class="upgrade-desc">${def.desc}</p>
@@ -711,7 +703,7 @@ function renderShop(mode, initialTab = null) {
         save.bankedCash -= def.cost;
         save.inventory[def.id] = count + 1;
         writeSave(save);
-        audio.playPickup(true);
+        audio.playPurchase();
         renderShop(mode);
       });
     }
@@ -748,13 +740,13 @@ function renderCodex(activeTab = 'bestiary') {
       id: 'stalker',
       name: 'THE STALKER',
       role: 'Acoustic Hunter (All Sectors)',
-      tip: 'Blind but hears running steps, glass, doors & lift sirens. Throw Bolts [G] away from your path.',
+      tip: 'Blind but hears running steps, glass, doors & lift sirens. Tap BOLT to lure it away from your path.',
     },
     {
       id: 'watcher',
       name: 'THE WATCHER',
       role: 'Optic Sentinel (All Sectors)',
-      tip: 'Scans corridors with violet gaze and jams flashlights. Cut your light [F] or use Smoke Canisters.',
+      tip: 'Scans corridors with violet gaze and jams flashlights. Tap LIGHT off or drop a Smoke Canister.',
     },
     {
       id: 'husk',
@@ -1082,13 +1074,18 @@ function updateHUD() {
   }
   joyMove.classList.toggle('mode-sneak', touchState.crouchToggle);
   joyMove.classList.toggle('mode-run', touchState.sprintHold);
+  if (joyAimCone) {
+    const aimDeg = (p.aimAngle * 180) / Math.PI + 90;
+    joyAimCone.style.transform = `rotate(${aimDeg.toFixed(1)}deg)`;
+    joyAimCone.style.opacity = p.flashlightOn ? '0.82' : '0.18';
+  }
   joyMoveMode.textContent = touchState.sprintHold
     ? 'RUN'
     : touchState.crouchToggle
       ? 'SNEAK'
       : touchState.moveId !== null
         ? 'WALK'
-        : 'MOVE';
+        : 'WALK';
   touchSonarVal.textContent = p.sonarCooldown > 0.05 ? `${Math.ceil(p.sonarCooldown)}s` : 'RDY';
   touchUseLabel.textContent = getShortContextLabel(runState.prompt);
   const promptKind = runState.prompt?.kind;
@@ -1138,13 +1135,6 @@ function updateHUD() {
   }
 
   hidingBanner.classList.toggle('hidden', !p.hidingLocker);
-
-  if (runState.prompt && !touchEnabled) {
-    promptText.textContent = runState.prompt.label;
-    promptBar.classList.remove('hidden');
-  } else {
-    promptBar.classList.add('hidden');
-  }
 }
 
 function recordSeenBestiary() {
@@ -1421,13 +1411,15 @@ function tick(now) {
 // === INPUT LISTENERS ===
 window.addEventListener('resize', () => {
   renderer.resize();
-  if (touchOverride === null) {
-    touchEnabled = detectAutoTouch();
-    if (runState && runState.phase === 'PLAYING') {
-      touchControls.classList.toggle('hidden', !touchEnabled);
-    }
-    syncSettingsLabels();
-  }
+});
+
+// Global Tactile UI Sound Feedback on all menu & tab buttons
+document.addEventListener('click', (e) => {
+  const btn = e.target && e.target.closest ? e.target.closest('button, a.dock-btn') : null;
+  if (!btn || btn.disabled) return;
+  audio.unlock();
+  const isAccent = btn.classList.contains('cta-play') || btn.classList.contains('btn-primary');
+  audio.playUiTap(isAccent);
 });
 
 document.addEventListener('visibilitychange', () => {
@@ -1520,9 +1512,12 @@ window.addEventListener('keyup', (e) => {
 // Pack Drawer & Slots
 btnPackToggle.addEventListener('pointerdown', (e) => {
   e.preventDefault();
+  audio.unlock();
   packOpen = !packOpen;
   quickBar.classList.toggle('hidden', !packOpen);
   btnPackToggle.textContent = packOpen ? 'PACK ▼' : 'PACK ▲';
+  audio.playToggle(packOpen);
+  vibrate(12);
 });
 
 document.querySelectorAll('.q-slot[data-use]').forEach((el) => {
@@ -1690,6 +1685,7 @@ if (btnTouchCrouch) {
     if (!runState || runState.paused) return;
     touchState.crouchToggle = !touchState.crouchToggle;
     if (touchState.crouchToggle) touchState.sprintHold = false;
+    audio.playToggle(touchState.crouchToggle);
     vibrate(14);
   });
 }
@@ -1705,6 +1701,7 @@ if (btnTouchSprint) {
     if (!runState || runState.paused) return;
     touchState.sprintHold = true;
     touchState.crouchToggle = false;
+    audio.playUiTap(true);
     vibrate(14);
   });
   btnTouchSprint.addEventListener('pointerup', stopSprint);
@@ -1727,14 +1724,14 @@ btnMapToggle.addEventListener('click', () => {
   syncSettingsLabels();
 });
 
-btnTouchToggle.addEventListener('click', () => {
-  touchEnabled = !touchEnabled;
-  touchOverride = touchEnabled;
-  if (runState && runState.phase === 'PLAYING') {
-    touchControls.classList.toggle('hidden', !touchEnabled);
-  }
-  syncSettingsLabels();
-});
+if (btnPauseLeftHand) {
+  btnPauseLeftHand.addEventListener('click', () => {
+    save.settings.leftHanded = !save.settings.leftHanded;
+    writeSave(save);
+    applySettings();
+    syncSettingsLabels();
+  });
+}
 
 function toggleMute() {
   audio.unlock();
