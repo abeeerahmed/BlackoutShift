@@ -22,11 +22,13 @@ import {
   BUNDLE_DEFS,
   CONSUMABLE_DEFS,
   DAILY_MISSION_DEFS,
+  SECTOR_MAP_DEFS,
   SHIFT_CONTRACTS,
   SUIT_DEFS,
   UPGRADE_DEFS,
   clearMidRun,
   getCareerRank,
+  getOperatorLevelInfo,
   getPlayerStats,
   getSectorConfig,
   getUpgradeCost,
@@ -63,6 +65,10 @@ const coachSub = document.getElementById('coachSub');
 const btnSkipTutorial = document.getElementById('btnSkipTutorial');
 const extractBanner = document.getElementById('extractBanner');
 const extractText = document.getElementById('extractText');
+const bossBanner = document.getElementById('bossBanner');
+const bossStatusText = document.getElementById('bossStatusText');
+const radioComms = document.getElementById('radioComms');
+const radioText = document.getElementById('radioText');
 const hidingBanner = document.getElementById('hidingBanner');
 const toastEl = document.getElementById('toast');
 
@@ -113,8 +119,10 @@ const btnOpenCodex = document.getElementById('btnOpenCodex');
 const btnOpenSettings = document.getElementById('btnOpenSettings');
 const btnTutorialRun = document.getElementById('btnTutorialRun');
 const lobbyOpPortrait = document.getElementById('lobbyOpPortrait');
+const lobbyOpLevel = document.getElementById('lobbyOpLevel');
 const lobbyOpName = document.getElementById('lobbyOpName');
 const lobbyOpPerk = document.getElementById('lobbyOpPerk');
+const lobbyOpXpBar = document.getElementById('lobbyOpXpBar');
 const btnLobbySwitchOp = document.getElementById('btnLobbySwitchOp');
 const btnOpenMissions = document.getElementById('btnOpenMissions');
 const missionBadge = document.getElementById('missionBadge');
@@ -122,6 +130,11 @@ const missionsOverlay = document.getElementById('missionsOverlay');
 const missionsBank = document.getElementById('missionsBank');
 const missionsGrid = document.getElementById('missionsGrid');
 const btnCloseMissions = document.getElementById('btnCloseMissions');
+const btnOpenSectorMap = document.getElementById('btnOpenSectorMap');
+const sectorMapOverlay = document.getElementById('sectorMapOverlay');
+const sectorStarsTotal = document.getElementById('sectorStarsTotal');
+const sectorMapGrid = document.getElementById('sectorMapGrid');
+const btnCloseSectorMap = document.getElementById('btnCloseSectorMap');
 
 const shopHeadline = document.getElementById('shopHeadline');
 const shopSubhead = document.getElementById('shopSubhead');
@@ -150,6 +163,8 @@ const btnCloseCodex = document.getElementById('btnCloseCodex');
 const setQuality = document.getElementById('setQuality');
 const setSfxVol = document.getElementById('setSfxVol');
 const setAmbVol = document.getElementById('setAmbVol');
+const setMusicVol = document.getElementById('setMusicVol');
+const setRadioComms = document.getElementById('setRadioComms');
 const setLeftHanded = document.getElementById('setLeftHanded');
 const setHaptics = document.getElementById('setHaptics');
 const setFps = document.getElementById('setFps');
@@ -201,6 +216,7 @@ let runState = null;
 let lastReport = null;
 let lastTs = performance.now();
 let toastTimer = 0;
+let radioTimer = 0;
 let autosaveTimer = 0;
 let packOpen = false;
 let touchOverride = null;
@@ -257,16 +273,27 @@ function showToast(msg, duration = 2.8) {
   toastTimer = duration;
 }
 
+function showRadioCallout(text, duration = 3.6) {
+  if (save.settings && save.settings.radioComms === false) return;
+  if (!radioComms || !radioText) return;
+  radioText.textContent = text;
+  radioComms.classList.remove('hidden');
+  radioTimer = duration;
+  audio.playRadioChirp();
+}
+
 function applySettings() {
   const s = save.settings || {};
   renderer.setQuality(s.graphics || 'high');
   renderer.showFps = Boolean(s.showFps);
-  audio.setVolumes(s.sfxVol ?? 0.9, s.ambVol ?? 0.7);
+  audio.setVolumes(s.sfxVol ?? 0.9, s.ambVol ?? 0.7, s.musicVol ?? 0.55);
   document.body.classList.toggle('left-handed', Boolean(s.leftHanded));
 
   setQuality.textContent = (s.graphics || 'high').toUpperCase();
   setSfxVol.value = String(Math.round((s.sfxVol ?? 0.9) * 100));
   setAmbVol.value = String(Math.round((s.ambVol ?? 0.7) * 100));
+  if (setMusicVol) setMusicVol.value = String(Math.round((s.musicVol ?? 0.55) * 100));
+  if (setRadioComms) setRadioComms.textContent = s.radioComms !== false ? 'ON' : 'OFF';
   setLeftHanded.textContent = s.leftHanded ? 'ON' : 'OFF';
   setHaptics.textContent = s.haptics !== false ? 'ON' : 'OFF';
   setFps.textContent = s.showFps ? 'ON' : 'OFF';
@@ -276,6 +303,7 @@ function hideAllOverlays() {
   titleOverlay.classList.add('hidden');
   shopOverlay.classList.add('hidden');
   missionsOverlay.classList.add('hidden');
+  sectorMapOverlay.classList.add('hidden');
   deathOverlay.classList.add('hidden');
   pauseOverlay.classList.add('hidden');
   codexOverlay.classList.add('hidden');
@@ -295,6 +323,9 @@ function setGameplayChromeVisible(visible) {
   touchControls.classList.toggle('hidden', !visible);
   if (!visible) {
     if (coachBar) coachBar.classList.add('hidden');
+    if (bossBanner) bossBanner.classList.add('hidden');
+    if (radioComms) radioComms.classList.add('hidden');
+    radioTimer = 0;
     clearCoachHighlights();
     packOpen = false;
     quickBar.classList.add('hidden');
@@ -397,6 +428,54 @@ function renderMissionsModal() {
   }
 }
 
+function renderSectorMap() {
+  const biomeColors = {
+    bunker: '#f59e0b',
+    hospital: '#38bdf8',
+    subway: '#818cf8',
+    reactor: '#34d399',
+  };
+  let totalStars = 0;
+  for (const def of SECTOR_MAP_DEFS) {
+    totalStars += Math.min(3, save.sectorStars?.[String(def.sector)] || 0);
+  }
+  sectorStarsTotal.textContent = `${totalStars} / ${SECTOR_MAP_DEFS.length * 3} ★`;
+  sectorMapGrid.innerHTML = '';
+
+  for (const def of SECTOR_MAP_DEFS) {
+    const unlocked = def.sector <= Math.max(1, save.bestSector || 1);
+    const stars = Math.min(3, save.sectorStars?.[String(def.sector)] || 0);
+    let starsHtml = '';
+    for (let i = 1; i <= 3; i++) {
+      starsHtml += i <= stars ? '★' : '<span class="star-off">★</span>';
+    }
+    const card = document.createElement('div');
+    card.className = `sector-floor-card${def.boss ? ' boss' : ''}${unlocked ? '' : ' locked'}`;
+    card.style.setProperty('--sec-accent', biomeColors[def.biome] || '#f59e0b');
+    card.innerHTML = `
+      <div>
+        <div class="upgrade-top">
+          <span class="upgrade-title">${def.code} • ${def.name}${def.boss ? '<span class="boss-tag-pill">BOSS</span>' : ''}</span>
+          <span class="sector-stars">${starsHtml}</span>
+        </div>
+        <p class="upgrade-desc">${def.threats}</p>
+      </div>
+    `;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'upgrade-btn';
+    if (unlocked) {
+      btn.textContent = `DEPLOY ${def.code}`;
+      btn.addEventListener('click', () => startSector(def.sector, false));
+    } else {
+      btn.textContent = `LOCKED (CLEAR S0${def.sector - 1})`;
+      btn.disabled = true;
+    }
+    card.appendChild(btn);
+    sectorMapGrid.appendChild(card);
+  }
+}
+
 function refreshTitleUI() {
   ensureDailyMissions();
   titleBank.textContent = `$${save.bankedCash}`;
@@ -404,11 +483,14 @@ function refreshTitleUI() {
   titleRankPill.innerHTML = `RANK <strong>${getCareerRank(save.totalExtracts)}</strong>`;
   titleStreakPill.innerHTML = `STREAK <strong>${save.streak || 0}</strong>`;
 
-  // Update Lobby 3D Operator Showcase Card
+  // Update Lobby 3D Operator Showcase Card + Level & XP bar
   const activeOp = SUIT_DEFS.find((s) => s.id === save.equippedSuit) || SUIT_DEFS[0];
+  const lvInfo = getOperatorLevelInfo(save.operatorXp?.[activeOp.id] || 0);
   if (lobbyOpPortrait) lobbyOpPortrait.src = `./assets/portrait_${activeOp.id}.png`;
+  if (lobbyOpLevel) lobbyOpLevel.textContent = `LV.${lvInfo.level}`;
   if (lobbyOpName) lobbyOpName.textContent = `${activeOp.codename} • ${activeOp.role.toUpperCase()}`;
   if (lobbyOpPerk) lobbyOpPerk.textContent = activeOp.perk;
+  if (lobbyOpXpBar) lobbyOpXpBar.style.width = `${lvInfo.pct}%`;
 
   // Highlight Interactive Tutorial for brand-new players
   if (btnTutorialRun) {
@@ -507,11 +589,12 @@ function renderShop(mode, initialTab = null) {
     btnNextSector.textContent = `PLAY SECTOR ${String(currentSector).padStart(2, '0')}`;
   }
 
-  // Tab 1: 6 Playable 3D Operators with Studio Portraits & Stat Bars
+  // Tab 1: 6 Playable 3D Operators with Studio Portraits, LV/XP & Stat Bars
   suitGrid.innerHTML = '';
   for (const def of SUIT_DEFS) {
     const owned = Boolean(save.ownedSuits?.[def.id]);
     const equipped = save.equippedSuit === def.id;
+    const lvInfo = getOperatorLevelInfo(save.operatorXp?.[def.id] || 0);
     const card = document.createElement('div');
     card.className = `shop-op-card${equipped ? ' equipped' : ''}`;
     card.style.setProperty('--op-accent', def.accent || '#f59e0b');
@@ -519,9 +602,10 @@ function renderShop(mode, initialTab = null) {
       <div class="shop-op-top">
         <img class="op-portrait-lg" src="./assets/portrait_${def.id}.png" alt="${def.name}" />
         <div class="shop-op-meta">
-          <div class="shop-op-code">${def.codename} • ${def.role.toUpperCase()}</div>
+          <div class="op-card-top"><div class="shop-op-code">${def.codename} • ${def.role.toUpperCase()}</div><span class="op-lv-pill">LV.${lvInfo.level}</span></div>
           <div class="shop-op-name">${def.name}</div>
           <span class="op-perk-pill">${def.perk}</span>
+          <div class="op-xp-track"><div class="op-xp-fill" style="width:${lvInfo.pct}%"></div></div>
         </div>
       </div>
       <div class="op-stat-bars">
@@ -760,6 +844,12 @@ function renderCodex(activeTab = 'bestiary') {
       role: 'Camouflaged Pouncer (Sector 03+)',
       tip: 'Curls into a dark shell mimicking salvage. Shocks nearby operators then rushes on all fours. EMP stuns it.',
     },
+    {
+      id: 'warden',
+      name: 'THE WARDEN (BOSS)',
+      role: 'Apex Containment Juggernaut (Sector 04, 08+)',
+      tip: 'Tracks both sound & light, smashes doors in 2 hits, and unleashes crimson roar shockwaves. Stun with EMP for 5.5s & extract for +$350 Bounty!',
+    },
   ];
 
   bestiaryGrid.innerHTML = '';
@@ -834,6 +924,9 @@ function startSector(sectorNum, daily = false) {
       `${cfg.isDaily ? 'DAILY SHIFT' : `SECTOR ${String(currentSector).padStart(2, '0')}`} (${cfg.biome.name}) — Quota $${cfg.quota}${cTag}`,
       3.4
     );
+    if (cfg.isBossSector) {
+      showRadioCallout('HQ: WARNING — APEX WARDEN BOSS DETECTED ON THIS FLOOR!', 4.2);
+    }
   }
 }
 
@@ -1134,6 +1227,21 @@ function updateHUD() {
     extractBanner.classList.add('hidden');
   }
 
+  const bs = runState.bossStatus;
+  if (bossBanner && bs && bs.present && !runState.extraction.active) {
+    bossBanner.classList.remove('hidden');
+    bossBanner.classList.toggle('stunned', Boolean(bs.stunned));
+    bossStatusText.textContent = bs.stunned
+      ? `STUNNED ${bs.stunTimer.toFixed(1)}s`
+      : bs.chasing
+        ? 'PURSUING!'
+        : bs.dist < 260
+          ? 'NEARBY'
+          : 'PATROLLING';
+  } else if (bossBanner) {
+    bossBanner.classList.add('hidden');
+  }
+
   hidingBanner.classList.toggle('hidden', !p.hidingLocker);
 }
 
@@ -1222,6 +1330,11 @@ function handleEvents(events) {
     } else if (ev.type === 'monster_alert') {
       audio.playMonsterAlert(ev.pan, ev.distFactor, ev.occluded);
       vibrate(45);
+    } else if (ev.type === 'warden_roar') {
+      audio.playWardenRoar(ev.pan, ev.distFactor);
+      vibrate([60, 40, 80]);
+    } else if (ev.type === 'radio') {
+      showRadioCallout(ev.callout, 3.8);
     } else if (ev.type === 'consume_item') {
       save.inventory[ev.id] = Math.max(0, (save.inventory[ev.id] || 0) - 1);
       writeSave(save);
@@ -1252,7 +1365,27 @@ function handleEvents(events) {
       }
       const streakBonus = prevSector > 0 ? Math.min(250, save.streak * 25) : 0;
       const closeCallBonus = (runState.closeCalls || 0) * 25;
-      const earned = baseBag + surplusBonus + contractBonus + streakBonus + closeCallBonus;
+      const bossBounty = cfg.isBossSector ? 350 : 0;
+      const earned = baseBag + surplusBonus + contractBonus + streakBonus + closeCallBonus + bossBounty;
+
+      // 1-3★ Sector Mastery Stars & Operator XP Leveling (LV.1 -> LV.5)
+      let earnedStars = 1;
+      if (prevSector > 0) {
+        if (runState.stalkerAlerts === 0 || surplus >= 100) earnedStars += 1;
+        if (runState.player.usedVault || (runState.player.hp ?? 2) >= (runState.player.maxHp ?? 2)) earnedStars += 1;
+        const prevStars = save.sectorStars?.[String(prevSector)] || 0;
+        if (!save.sectorStars) save.sectorStars = {};
+        save.sectorStars[String(prevSector)] = Math.max(prevStars, earnedStars);
+      }
+      const suitKey = runState.suitId || save.equippedSuit || 'scavenger';
+      if (!save.operatorXp) save.operatorXp = {};
+      const oldLv = getOperatorLevelInfo(save.operatorXp[suitKey] || 0).level;
+      const xpGain = prevSector === 0 ? 40 : 50 + prevSector * 18 + earnedStars * 15 + (bossBounty > 0 ? 60 : 0);
+      save.operatorXp[suitKey] = (save.operatorXp[suitKey] || 0) + xpGain;
+      const newLv = getOperatorLevelInfo(save.operatorXp[suitKey]).level;
+      if (newLv > oldLv) {
+        showToast(`OPERATOR LEVEL UP! LV.${newLv} (+Speed, Stealth & Battery)`, 4.2);
+      }
 
       lastReport = {
         status: 'EXTRACTED',
@@ -1264,6 +1397,9 @@ function handleEvents(events) {
         contractBonus,
         streakBonus,
         closeCallBonus,
+        bossBounty,
+        earnedStars,
+        xpGain,
         isDaily: isDailyMode,
         cash: earned,
         closeCalls: runState.closeCalls,
@@ -1333,10 +1469,15 @@ function tick(now) {
     toastTimer -= dt;
     if (toastTimer <= 0) toastEl.classList.add('hidden');
   }
+  if (radioTimer > 0) {
+    radioTimer -= dt;
+    if (radioTimer <= 0 && radioComms) radioComms.classList.add('hidden');
+  }
 
   if (runState && (runState.phase === 'PLAYING' || runState.phase === 'DYING')) {
     if (!runState.paused && runState.phase === 'PLAYING') {
       audio.maybePlayAmbientCreak(dt);
+      audio.updateMusic(dt, runState.chaseIntensity || 0);
     }
     let mx = 0;
     let my = 0;
@@ -1465,6 +1606,12 @@ window.addEventListener('keydown', (e) => {
   if (!runState || runState.phase !== 'PLAYING') return;
 
   if (e.code === 'Escape' || e.code === 'KeyP') {
+    if (!sectorMapOverlay.classList.contains('hidden')) {
+      sectorMapOverlay.classList.add('hidden');
+      refreshTitleUI();
+      titleOverlay.classList.remove('hidden');
+      return;
+    }
     if (!missionsOverlay.classList.contains('hidden')) {
       missionsOverlay.classList.add('hidden');
       refreshTitleUI();
@@ -1798,6 +1945,21 @@ if (btnCloseMissions) {
     titleOverlay.classList.remove('hidden');
   });
 }
+if (btnOpenSectorMap) {
+  btnOpenSectorMap.addEventListener('click', () => {
+    audio.unlock();
+    hideAllOverlays();
+    renderSectorMap();
+    sectorMapOverlay.classList.remove('hidden');
+  });
+}
+if (btnCloseSectorMap) {
+  btnCloseSectorMap.addEventListener('click', () => {
+    hideAllOverlays();
+    refreshTitleUI();
+    titleOverlay.classList.remove('hidden');
+  });
+}
 
 btnOpenCodex.addEventListener('click', () => {
   audio.unlock();
@@ -1880,6 +2042,20 @@ setAmbVol.addEventListener('input', () => {
   writeSave(save);
   applySettings();
 });
+if (setMusicVol) {
+  setMusicVol.addEventListener('input', () => {
+    save.settings.musicVol = Number(setMusicVol.value) / 100;
+    writeSave(save);
+    applySettings();
+  });
+}
+if (setRadioComms) {
+  setRadioComms.addEventListener('click', () => {
+    save.settings.radioComms = save.settings.radioComms === false;
+    writeSave(save);
+    applySettings();
+  });
+}
 setLeftHanded.addEventListener('click', () => {
   save.settings.leftHanded = !save.settings.leftHanded;
   writeSave(save);

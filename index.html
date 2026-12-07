@@ -47,6 +47,15 @@
         <span class="pulse-dot"></span>
         <span id="extractText">ELEVATOR ARRIVING: 12.0s</span>
       </div>
+      <div id="bossBanner" class="boss-banner hidden">
+        <span class="pulse-dot"></span>
+        <strong id="bossTitle">APEX BOSS: THE WARDEN</strong>
+        <span id="bossStatusText">HUNTING</span>
+      </div>
+      <div id="radioComms" class="radio-comms hidden">
+        <span class="radio-dot"></span>
+        <span id="radioText">HQ: COMMS LINK ACTIVE</span>
+      </div>
       <div id="hidingBanner" class="hiding-banner hidden">
         HIDING IN LOCKER — TAP EXIT TO LEAVE
       </div>
@@ -157,9 +166,10 @@
           <div id="lobbyHeroCard" class="operator-card">
             <img id="lobbyOpPortrait" class="op-portrait-sm" src="./assets/portrait_scavenger.png" alt="Active Operator" />
             <div class="op-card-info">
-              <span class="op-card-lbl">ACTIVE OPERATOR</span>
+              <div class="op-card-top"><span class="op-card-lbl">ACTIVE OPERATOR</span><span id="lobbyOpLevel" class="op-lv-pill">LV.1</span></div>
               <strong id="lobbyOpName">VEX • SCAVENGER</strong>
               <small id="lobbyOpPerk">Balanced • Free Flare</small>
+              <div class="op-xp-track"><div id="lobbyOpXpBar" class="op-xp-fill" style="width:0%"></div></div>
             </div>
             <button id="btnLobbySwitchOp" class="op-switch-btn" type="button">SWITCH</button>
           </div>
@@ -171,6 +181,7 @@
         <button id="btnStartRun" class="cta-play" type="button">PLAY SECTOR 01</button>
         <div class="lobby-dock">
           <button id="btnTutorialRun" class="dock-btn dock-accent" type="button">TUTORIAL</button>
+          <button id="btnOpenSectorMap" class="dock-btn" type="button">SECTORS</button>
           <button id="btnOpenShopFromTitle" class="dock-btn" type="button">SHOP &amp; HEROES</button>
           <button id="btnOpenMissions" class="dock-btn" type="button">MISSIONS <span id="missionBadge" class="badge-dot hidden"></span></button>
           <button id="btnDailyRun" class="dock-btn" type="button">DAILY SHIFT</button>
@@ -236,6 +247,22 @@
       <div id="missionsGrid" class="missions-grid"></div>
       <div class="panel-actions">
         <button id="btnCloseMissions" class="btn-primary" type="button">CLOSE MISSIONS</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Visual Underground Elevator Sector Map Overlay -->
+  <section id="sectorMapOverlay" class="overlay hidden">
+    <div class="panel panel-wide">
+      <div class="tag-row">
+        <span class="hazard-tag">ELEVATOR SHAFT MAP</span>
+        <span class="bank-tag">MASTERY: <strong id="sectorStarsTotal">0 / 18 ★</strong></span>
+      </div>
+      <h2>SELECT SECTOR FLOOR</h2>
+      <p class="subtitle">Earn 3★ per floor: ★1 Extract • ★2 Ghost Stealth / Over-Quota • ★3 Vault Cracked / Flawless Rig. Boss on S04!</p>
+      <div id="sectorMapGrid" class="sector-shaft-grid"></div>
+      <div class="panel-actions">
+        <button id="btnCloseSectorMap" class="btn-primary" type="button">BACK TO LOBBY</button>
       </div>
     </div>
   </section>
@@ -448,6 +475,14 @@
               <div class="guide-chips"><span>WIDE SNEAK</span><span>EMP STUN</span></div>
             </div>
           </div>
+          <div class="codex-card">
+            <img class="codex-thumb" src="./assets/jumpscare_warden.png" alt="The Warden Boss" />
+            <div class="codex-body">
+              <div class="codex-title">THE WARDEN (BOSS S04)</div>
+              <div class="codex-meta">CRIMSON ROAR • BREACHES DOORS</div>
+              <div class="guide-chips"><span>EMP STUN 5.5s</span><span>+$350 BOUNTY</span></div>
+            </div>
+          </div>
         </div>
         <h3 class="section-lbl">6 PLAYABLE 3D OPERATORS (SHOP)</h3>
         <div class="guide-grid">
@@ -506,7 +541,15 @@
         </div>
         <div class="setting-row">
           <div><strong>Ambient Drone</strong><small>Industrial hum &amp; proximity tension</small></div>
-          <input id="setAmbVol" type="range" min="0" max="100" value="65" />
+          <input id="setAmbVol" type="range" min="0" max="100" value="70" />
+        </div>
+        <div class="setting-row">
+          <div><strong>Horror Music</strong><small>Adaptive stealth-to-chase synth score</small></div>
+          <input id="setMusicVol" type="range" min="0" max="100" value="55" />
+        </div>
+        <div class="setting-row">
+          <div><strong>HQ Radio Comms</strong><small>Walkie-talkie alerts on boss, shield &amp; lift</small></div>
+          <button id="setRadioComms" class="hud-btn" type="button">ON</button>
         </div>
         <div class="setting-row">
           <div><strong>Left-Handed Touch</strong><small>Mirrors mobile thumb arc &amp; pack drawer</small></div>

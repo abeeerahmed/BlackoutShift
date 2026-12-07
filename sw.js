@@ -1,4 +1,4 @@
-const CACHE_NAME = 'blackout-shift-v3';
+const CACHE_NAME = 'blackout-shift-v4';
 
 const PRECACHE_URLS = [
   './',
@@ -24,6 +24,7 @@ const PRECACHE_URLS = [
   './assets/jumpscare_watcher.png',
   './assets/jumpscare_husk.png',
   './assets/jumpscare_lurker.png',
+  './assets/jumpscare_warden.png',
   './assets/floor_bunker.png',
   './assets/floor_hospital.png',
   './assets/floor_subway.png',
@@ -48,6 +49,7 @@ const PRECACHE_URLS = [
   './assets/watcher_sheet.png',
   './assets/husk_sheet.png',
   './assets/lurker_sheet.png',
+  './assets/warden_sheet.png',
   './assets/fx_sheet.png',
 ];
 

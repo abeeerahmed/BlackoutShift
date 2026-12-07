@@ -160,15 +160,17 @@ export class GameRenderer {
     const sheet = assets.sheets[m.type];
     const frame = getMonsterFrame(m, time);
     const drawSize =
-      m.type === 'stalker'
-        ? 74
-        : m.type === 'watcher'
-          ? 70
-          : m.type === 'lurker'
-            ? m.disguised
-              ? 56
-              : 70
-            : 68;
+      m.type === 'warden'
+        ? 88
+        : m.type === 'stalker'
+          ? 74
+          : m.type === 'watcher'
+            ? 70
+            : m.type === 'lurker'
+              ? m.disguised
+                ? 56
+                : 70
+              : 68;
     const hoverBob = m.type === 'watcher' ? Math.sin(time * 3.5 + m.x) * 3.5 : 0;
     const shakeX =
       (m.type === 'husk' || m.type === 'lurker') && m.wakeTimer > 0
@@ -203,7 +205,14 @@ export class GameRenderer {
     ctx.ellipse(m.x, m.y + 7, m.radius + 4, (m.radius + 2) * 0.55, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    if (m.type === 'stalker' && m.state === 'CHASE') {
+    if (m.type === 'warden') {
+      const wPulse = 0.5 + 0.5 * Math.sin(time * 8);
+      ctx.strokeStyle = `rgba(244, 63, 94, ${0.45 + 0.45 * wPulse})`;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(m.x, m.y + 5, m.radius + 11 + wPulse * 4, (m.radius + 8) * 0.62, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (m.type === 'stalker' && m.state === 'CHASE') {
       ctx.fillStyle = 'rgba(239, 68, 68, 0.24)';
       ctx.beginPath();
       ctx.ellipse(m.x, m.y + 4, m.radius + 11, (m.radius + 8) * 0.65, 0, 0, Math.PI * 2);
@@ -771,11 +780,23 @@ export class GameRenderer {
     ctx.lineWidth = 2.5;
     ctx.strokeRect(lx, ly, lSize, lSize);
 
-    // Smoothly Animated Blast Doors on Extraction
+    // Smoothly Animated Blast Doors + Living Facility Pressurized Lift Steam Mist
     const doorOpenGap = (state.extraction.doorAnim || 0) * 22;
     ctx.fillStyle = 'rgba(51, 65, 85, 0.72)';
     ctx.fillRect(lx + 8, ly + 8, Math.max(4, lSize * 0.5 - 10 - doorOpenGap), 6);
     ctx.fillRect(lift.x + 2 + doorOpenGap, ly + 8, Math.max(4, lSize * 0.5 - 10 - doorOpenGap), 6);
+    if (doorOpenGap > 3 && this.quality !== 'low') {
+      ctx.save();
+      for (let i = 0; i < 4; i++) {
+        const drift = ((state.time * 22 + i * 17) % 36);
+        const a = Math.max(0, 1 - drift / 36) * 0.28;
+        ctx.fillStyle = `rgba(186, 230, 253, ${a})`;
+        ctx.beginPath();
+        ctx.arc(lift.x + Math.sin(state.time * 3 + i * 2) * 18, ly + 14 + drift * 0.6, 8 + drift * 0.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
 
     ctx.fillStyle = 'rgba(255,255,255,0.72)';
     ctx.font = '700 10px Consolas, monospace';
@@ -1431,7 +1452,42 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // Biome-Tinted Floating Ambient Embers / Spores
+      // Living Facility FX: Flickering Electrical Conduit Sparks & Wet-Floor Flashlight Sheen
+      if (this.quality !== 'low') {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        if (map.breaker && !map.breaker.activated) {
+          const sparkPhase = (state.time * 2.6) % 1;
+          if (sparkPhase < 0.28) {
+            for (let s = 0; s < 3; s++) {
+              const ang = s * 2.2 + Math.floor(state.time * 2.6) * 1.7;
+              const dist = sparkPhase * 42;
+              const sx = map.breaker.x + Math.cos(ang) * dist;
+              const sy = map.breaker.y + Math.sin(ang) * dist + sparkPhase * 18;
+              ctx.fillStyle = `rgba(253, 224, 71, ${1 - sparkPhase / 0.28})`;
+              ctx.beginPath();
+              ctx.arc(sx, sy, 1.8, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        }
+        if (map.hazards && beamActive) {
+          for (const h of map.hazards) {
+            if (h.type !== 'water' && h.type !== 'electric') continue;
+            if (Math.hypot(h.x - p.x, h.y - p.y) > effectiveRange) continue;
+            const sg = ctx.createRadialGradient(h.x, h.y, 2, h.x, h.y, h.r * 0.9);
+            sg.addColorStop(0, h.type === 'electric' ? 'rgba(52, 211, 153, 0.34)' : 'rgba(254, 243, 199, 0.22)');
+            sg.addColorStop(1, 'rgba(255, 255, 255, 0)');
+            ctx.fillStyle = sg;
+            ctx.beginPath();
+            ctx.arc(h.x, h.y, h.r * 0.9, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+
+      // Biome-Tinted Floating Ambient Embers / Spores
     if (this.quality !== 'low') {
       const biomeId = state.sectorConfig?.biome?.id || 'bunker';
       const sporeCol =
@@ -1500,13 +1556,15 @@ export class GameRenderer {
       ctx.save();
       ctx.globalAlpha = Math.min(1, m.pingTimer / 1.5);
       const col =
-        m.type === 'stalker'
-          ? '#ef4444'
-          : m.type === 'husk'
-            ? '#e2e8f0'
-            : m.type === 'lurker'
-              ? '#f59e0b'
-              : '#c084fc';
+        m.type === 'warden'
+          ? '#f43f5e'
+          : m.type === 'stalker'
+            ? '#ef4444'
+            : m.type === 'husk'
+              ? '#e2e8f0'
+              : m.type === 'lurker'
+                ? '#f59e0b'
+                : '#c084fc';
       ctx.strokeStyle = col;
       ctx.lineWidth = 2;
       ctx.beginPath();

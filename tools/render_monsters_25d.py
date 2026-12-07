@@ -294,11 +294,82 @@ def lurker_sdf(px, py, pz, col: int, need_mat: bool = False):
     return d_min, mat
 
 
+# =========================================================================
+# 5. THE WARDEN (Sector Boss Juggernaut: Hulking Black Titanium + Crimson Cyclops)
+# =========================================================================
+def warden_sdf(px, py, pz, col: int, need_mat: bool = False):
+    chase = col >= 3
+    phase = col * 1.15
+    stomp = math.sin(phase) * (0.24 if chase else 0.14)
+    bob = abs(math.cos(phase)) * (0.04 if chase else 0.02)
+
+    # Massive armored chest & waist
+    d_body = smin(
+        sd_ellipsoid(px, py, pz, 0.0, 1.18 + bob, 0.02, 0.34, 0.36, 0.24),
+        sd_ellipsoid(px, py, pz, 0.0, 0.78 + bob, 0.0, 0.24, 0.22, 0.18),
+        0.08,
+    )
+    # Huge angular riot shoulder pauldrons + steel spikes
+    d_p_r = sd_ellipsoid(px, py, pz, 0.36, 1.44 + bob, 0.02, 0.17, 0.15, 0.18)
+    d_p_l = sd_ellipsoid(px, py, pz, -0.36, 1.44 + bob, 0.02, 0.17, 0.15, 0.18)
+    d_body = smin(d_body, np.minimum(d_p_r, d_p_l), 0.04)
+
+    # Spikes on pauldrons & back containment pack
+    d_spikes = np.minimum(
+        sd_capsule(px, py, pz, 0.38, 1.54 + bob, 0.0, 0.48, 1.72 + bob, -0.05, 0.032),
+        sd_capsule(px, py, pz, -0.38, 1.54 + bob, 0.0, -0.48, 1.72 + bob, -0.05, 0.032),
+    )
+    # Armored riot helmet + heavy chin guard
+    d_helm = sd_ellipsoid(px, py, pz, 0.0, 1.66 + bob, 0.05, 0.18, 0.20, 0.19)
+    d_body = smin(d_body, d_helm, 0.03)
+
+    # Blazing Crimson Cyclops Visor + Glowing Reactor Chest Core
+    d_visor = sd_capsule(px, py, pz, -0.10, 1.67 + bob, 0.21, 0.10, 1.67 + bob, 0.21, 0.042)
+    d_core = sd_ellipsoid(px, py, pz, 0.0, 1.18 + bob, 0.24, 0.095, 0.095, 0.045)
+    d_glow = np.minimum(d_visor, d_core)
+
+    # Heavy piston arms & claws reaching forward
+    arm_reach = 0.38 if chase else 0.18
+    r_arm = smin(
+        sd_capsule(px, py, pz, 0.36, 1.38 + bob, 0.02, 0.42, 1.02 + bob, 0.16 + stomp * 0.4, 0.095),
+        sd_capsule(px, py, pz, 0.42, 1.02 + bob, 0.16 + stomp * 0.4, 0.34, 0.72 + bob, arm_reach + stomp * 0.6, 0.085),
+        0.035,
+    )
+    l_arm = smin(
+        sd_capsule(px, py, pz, -0.36, 1.38 + bob, 0.02, -0.42, 1.02 + bob, 0.16 - stomp * 0.4, 0.095),
+        sd_capsule(px, py, pz, -0.42, 1.02 + bob, 0.16 - stomp * 0.4, -0.34, 0.72 + bob, arm_reach - stomp * 0.6, 0.085),
+        0.035,
+    )
+    d_body = smin(d_body, np.minimum(r_arm, l_arm), 0.03)
+
+    # Heavy armored legs
+    r_leg = smin(
+        sd_capsule(px, py, pz, 0.17, 0.76 + bob, 0.0, 0.19, 0.40, stomp * 0.5 + 0.06, 0.105),
+        sd_capsule(px, py, pz, 0.19, 0.40, stomp * 0.5 + 0.06, 0.20, 0.08, stomp, 0.098),
+        0.03,
+    )
+    l_leg = smin(
+        sd_capsule(px, py, pz, -0.17, 0.76 + bob, 0.0, -0.19, 0.40, -stomp * 0.5 + 0.06, 0.105),
+        sd_capsule(px, py, pz, -0.19, 0.40, -stomp * 0.5 + 0.06, -0.20, 0.08, -stomp, 0.098),
+        0.03,
+    )
+    d_body = smin(d_body, np.minimum(r_leg, l_leg), 0.035)
+
+    d_min = np.minimum(np.minimum(d_body, d_spikes), d_glow)
+    if not need_mat:
+        return d_min
+    mat = np.where(d_body <= d_min + 1e-4, 11, 0)    # 11=black rusted titanium riot armor
+    mat = np.where(d_spikes <= d_min + 1e-4, 2, mat) # 2=pale bone/steel spikes
+    mat = np.where(d_glow <= d_min + 1e-4, 3, mat)   # 3=blazing crimson optic & core
+    return d_min, mat
+
+
 SDF_FUNCS = {
     "stalker": stalker_sdf,
     "watcher": watcher_sdf,
     "husk": husk_sdf,
     "lurker": lurker_sdf,
+    "warden": warden_sdf,
 }
 
 
@@ -406,6 +477,7 @@ def render_monster_cell(args):
         8: (0.82, 0.84, 0.88, 32.0, 0.32),  # Husk cracked porcelain
         9: (0.14, 0.16, 0.14, 24.0, 0.26),  # Lurker dark armored chitin
         10: (0.98, 0.45, 0.08, 16.0, 0.20), # Lurker amber-orange eyes
+        11: (0.13, 0.12, 0.14, 42.0, 0.44), # Warden heavy black titanium riot armor
     }
 
     for mid, (cr, cg, cb, sp, ss) in palette.items():
@@ -452,7 +524,9 @@ def render_monster_cell(args):
     ndotv = np.clip(nwx * vx + nwy * vy + nwz * vz, 0.0, 1.0)
     fresnel = np.power(1.0 - ndotv, 2.5)
     rim_col = (
-        (0.75, 0.18, 0.18)
+        (0.98, 0.14, 0.18)
+        if kind == "warden"
+        else (0.75, 0.18, 0.18)
         if kind == "stalker"
         else (0.55, 0.28, 0.95)
         if kind == "watcher"
@@ -495,8 +569,8 @@ def bake_monster(kind: str):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--kind", choices=["stalker", "watcher", "husk", "lurker", "all"], default="all")
+    parser.add_argument("--kind", choices=["stalker", "watcher", "husk", "lurker", "warden", "all"], default="all")
     args = parser.parse_args()
-    targets = ["stalker", "watcher", "husk", "lurker"] if args.kind == "all" else [args.kind]
+    targets = ["stalker", "watcher", "husk", "lurker", "warden"] if args.kind == "all" else [args.kind]
     for t in targets:
         bake_monster(t)

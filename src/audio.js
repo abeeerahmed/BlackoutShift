@@ -4,6 +4,7 @@ class SoundEngine {
     this.muted = false;
     this.sfxVol = 0.92;
     this.ambVol = 0.72;
+    this.musicVol = 0.55;
     this.ambientRunning = false;
     this.ambientGain = null;
     this.ambientNodes = null;
@@ -13,8 +14,11 @@ class SoundEngine {
     this.noiseBuffer = null;
     this.reverbInput = null;
     this.sfxBus = null;
+    this.musicBus = null;
     this.masterComp = null;
     this.creakTimer = 10;
+    this.musicStep = 0;
+    this.musicTimer = 0.25;
   }
 
   unlock() {
@@ -36,6 +40,10 @@ class SoundEngine {
       this.sfxBus = this.ctx.createGain();
       this.sfxBus.gain.value = this.muted ? 0 : this.sfxVol;
       this.sfxBus.connect(this.masterComp);
+
+      this.musicBus = this.ctx.createGain();
+      this.musicBus.gain.value = this.muted ? 0 : this.musicVol;
+      this.musicBus.connect(this.masterComp);
 
       this._createReverbBus();
     }
@@ -95,11 +103,15 @@ class SoundEngine {
     this.reverbInput = input;
   }
 
-  setVolumes(sfxVol, ambVol) {
+  setVolumes(sfxVol, ambVol, musicVol = this.musicVol) {
     this.sfxVol = Math.max(0, Math.min(1, Number(sfxVol)));
     this.ambVol = Math.max(0, Math.min(1, Number(ambVol)));
+    this.musicVol = Math.max(0, Math.min(1, Number(musicVol)));
     if (this.sfxBus && this.ctx) {
       this.sfxBus.gain.setTargetAtTime(this.muted ? 0 : this.sfxVol, this.ctx.currentTime, 0.04);
+    }
+    if (this.musicBus && this.ctx) {
+      this.musicBus.gain.setTargetAtTime(this.muted ? 0 : this.musicVol, this.ctx.currentTime, 0.06);
     }
     if (this.ambientGain && this.ctx) {
       this.ambientGain.gain.setTargetAtTime(
@@ -114,6 +126,9 @@ class SoundEngine {
     this.muted = Boolean(muted);
     if (this.sfxBus && this.ctx) {
       this.sfxBus.gain.setTargetAtTime(this.muted ? 0 : this.sfxVol, this.ctx.currentTime, 0.04);
+    }
+    if (this.musicBus && this.ctx) {
+      this.musicBus.gain.setTargetAtTime(this.muted ? 0 : this.musicVol, this.ctx.currentTime, 0.05);
     }
     if (this.ambientGain && this.ctx) {
       this.ambientGain.gain.setTargetAtTime(
@@ -1051,6 +1066,141 @@ class SoundEngine {
     g.connect(this.sfxBus);
     o.start(t);
     o.stop(t + 0.095);
+  }
+
+  // Adaptive Stealth-to-Chase Horror Synth Music Engine
+  updateMusic(dt, intensity = 0) {
+    if (!this._canPlay() || !this.ambientRunning || !this.musicBus || this.musicVol <= 0.02) return;
+    const clamped = Math.max(0, Math.min(1, intensity));
+    const stepDur = clamped >= 0.45 ? 0.22 - (clamped - 0.45) * 0.09 : 0.56 - clamped * 0.22;
+    this.musicTimer -= dt;
+    if (this.musicTimer > 0) return;
+    this.musicTimer = Math.max(0.14, stepDur);
+
+    const t = this.ctx.currentTime;
+    const step = this.musicStep++ % 8;
+
+    // 1. Sub-bass dark ostinato pulse (always tense, drives harder during chase/extraction)
+    const bassSeq = [55, 55, 58.27, 55, 49, 55, 61.74, 51.91]; // A1, Bb1, G1, B1 Phrygian horror
+    const shouldBass = clamped >= 0.45 || step % 2 === 0;
+    if (shouldBass) {
+      const osc = this.ctx.createOscillator();
+      const lp = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = clamped >= 0.5 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(bassSeq[step], t);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(140 + clamped * 380, t);
+      lp.frequency.exponentialRampToValueAtTime(90, t + stepDur * 0.9);
+      const peak = 0.045 + clamped * 0.095;
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(peak, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t + stepDur * 0.95);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.musicBus);
+      osc.start(t);
+      osc.stop(t + stepDur + 0.03);
+    }
+
+    // 2. Eerie haunting minor-second glass ping during stealth OR sharp chase synth stab
+    if (step === 0 || step === 3 || (clamped >= 0.6 && step === 6)) {
+      const highNotes = clamped >= 0.55 ? [440, 466.16, 329.63, 349.23] : [440, 466.16, 392, 415.3];
+      const freq = highNotes[step % highNotes.length];
+      const o2 = this.ctx.createOscillator();
+      const g2 = this.ctx.createGain();
+      o2.type = clamped >= 0.55 ? 'sawtooth' : 'sine';
+      o2.frequency.setValueAtTime(freq, t);
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = freq * 1.4;
+      bp.Q.value = 3.5;
+      const vol = clamped >= 0.55 ? 0.042 : 0.022;
+      g2.gain.setValueAtTime(0.001, t);
+      g2.gain.linearRampToValueAtTime(vol, t + 0.02);
+      g2.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+      o2.connect(bp);
+      bp.connect(g2);
+      g2.connect(this.musicBus);
+      if (this.reverbInput) g2.connect(this.reverbInput);
+      o2.start(t);
+      o2.stop(t + 0.45);
+    }
+
+    // 3. Industrial metallic percussion tick on chase/extraction intensity
+    if (clamped >= 0.5 && this.noiseBuffer && step % 2 === 1) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 3200;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.038 * clamped, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
+      src.connect(hp);
+      hp.connect(ng);
+      ng.connect(this.musicBus);
+      src.start(t, Math.random() * 0.4, 0.05);
+    }
+  }
+
+  // Tactical Walkie-Talkie Radio Squelch Chirp
+  playRadioChirp() {
+    if (!this._canPlay()) return;
+    const t = this.ctx.currentTime;
+    const out = this._createPanGain(0, 0.9, false);
+    [1380, 1860].forEach((f, i) => {
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f, t + i * 0.045);
+      g.gain.setValueAtTime(0.09, t + i * 0.045);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.045 + 0.042);
+      o.connect(g);
+      g.connect(out);
+      o.start(t + i * 0.045);
+      o.stop(t + i * 0.045 + 0.05);
+    });
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 2100;
+      bp.Q.value = 2.4;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.06, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(out);
+      src.start(t, Math.random() * 0.5, 0.15);
+    }
+  }
+
+  // Massive Boss Juggernaut Horn / Roar
+  playWardenRoar(pan = 0, distFactor = 1) {
+    if (!this._canPlay()) return;
+    const t = this.ctx.currentTime;
+    const out = this._createPanGain(pan, distFactor, true);
+    [62, 93, 124].forEach((f, i) => {
+      const o = this.ctx.createOscillator();
+      const lp = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(f * 1.15, t);
+      o.frequency.exponentialRampToValueAtTime(f * 0.58, t + 0.85);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(520, t);
+      lp.frequency.exponentialRampToValueAtTime(160, t + 0.85);
+      g.gain.setValueAtTime(i === 0 ? 0.28 : 0.14, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+      o.connect(lp);
+      lp.connect(g);
+      g.connect(out);
+      o.start(t);
+      o.stop(t + 0.94);
+    });
   }
 
   playElevatorDescent() {

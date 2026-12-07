@@ -246,11 +246,51 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
     });
   }
 
+  for (let i = 0; i < (sectorConfig.wardens || 0); i++) {
+    const sp = map.monsterSpawns[spawnIdx % map.monsterSpawns.length];
+    spawnIdx++;
+    const wAng = rng() * Math.PI * 2;
+    monsters.push({
+      id: `warden-${i + 1}`,
+      type: 'warden',
+      isBoss: true,
+      x: sp.x,
+      y: sp.y,
+      radius: 18,
+      angle: wAng,
+      visualAngle: wAng,
+      state: 'PATROL',
+      targetX: sp.x,
+      targetY: sp.y,
+      patrolSpeed: 64 + Math.min(20, sectorConfig.sector * 2),
+      investigateSpeed: 122 + Math.min(24, sectorConfig.sector * 3),
+      chaseSpeed: 162 + Math.min(24, sectorConfig.sector * 3),
+      roarCooldown: 6.5,
+      stateTimer: 0,
+      stepTimer: 0,
+      pathTimer: 0,
+      cachedStep: null,
+      pingTimer: 0,
+      stunTimer: 0,
+      bashTimer: 0,
+      bashing: false,
+      wakeTimer: 0,
+      frozen: false,
+      sawChaseLocker: false,
+      wasCloseChase: false,
+      trail: [],
+      trailTimer: 0,
+    });
+  }
+
   return {
     phase: 'PLAYING', // PLAYING, DYING, EXTRACTED, DEAD
     paused: false,
     rng,
     suitId: stats.suitId || 'scavenger',
+    bossStatus: { present: (sectorConfig.wardens || 0) > 0, stunned: false, chasing: false, dist: 9999, stunTimer: 0 },
+    chaseIntensity: 0,
+    wardenAnnounced: false,
     sectorConfig,
     stats: effectiveStats,
     map,
@@ -313,8 +353,8 @@ export function emitRipple(state, x, y, maxRadius, color, source, notifyMonsters
   for (const m of state.monsters) {
     if (m.stunTimer > 0) continue;
     const d = Math.hypot(m.x - x, m.y - y);
-    if (m.type === 'stalker') {
-      const hearReach = maxRadius * 1.18 + 60;
+    if (m.type === 'stalker' || m.type === 'warden') {
+      const hearReach = maxRadius * (m.type === 'warden' ? 1.28 : 1.18) + 60;
       if (d <= hearReach) {
         const wasPassive = m.state === 'PATROL';
         if (source === 'decoy') {
@@ -900,6 +940,7 @@ export function performInteract(state) {
     addFloater(state, d.x, d.y, 'SILENT UNLOCK!', '#4ade80');
     spawnParticles(state, d.x, d.y, '#fbbf24', 12);
     state.events.push({ type: 'keycard_beep' });
+    state.events.push({ type: 'radio', callout: 'HQ: VAULT CLEARANCE ACCEPTED — GRAB THE RELIC!' });
     state.events.push({ type: 'toast', text: 'Keycard accepted! Vault unlocked silently.' });
     return;
   }
@@ -985,6 +1026,10 @@ export function performInteract(state) {
     state.extraction.timer = state.sectorConfig.extractDuration;
     state.extraction.alarmTimer = 0.05;
     state.shake = Math.max(state.shake, 7);
+    state.events.push({
+      type: 'radio',
+      callout: `HQ: LIFT INBOUND (${state.sectorConfig.extractDuration}s) — HOLD THE BAY!`,
+    });
     state.events.push({
       type: 'toast',
       text: `ALARM TRIPPED! Hold the Lift Bay for ${state.sectorConfig.extractDuration}s!`,
@@ -1631,6 +1676,36 @@ export function stepSimulation(state, input, dt) {
         m.targetY = p.y;
         m.stateTimer = 2.8;
       }
+    } else if (m.type === 'warden') {
+      const canSpot =
+        (!p.hidingLocker || m.sawChaseLocker) &&
+        distToPlayer < (beamActive ? 215 : 135) &&
+        hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs);
+      if (canSpot) {
+        if (m.state !== 'CHASE') {
+          const sp = computeSpatial(p.x, p.y, m.x, m.y, 720, activeSegs);
+          state.events.push({ type: 'warden_roar', ...sp });
+          state.threatPings.push({ x: m.x, y: m.y, color: '#f43f5e', life: 2.0, maxLife: 2.0 });
+          if (!state.wardenAnnounced) {
+            state.wardenAnnounced = true;
+            state.events.push({ type: 'radio', callout: 'HQ: APEX WARDEN LOCKED ON — USE EMP OR BREAK LOS!' });
+          }
+        }
+        m.state = 'CHASE';
+        m.targetX = p.x;
+        m.targetY = p.y;
+        m.stateTimer = 4.2;
+      }
+      m.roarCooldown = Math.max(0, (m.roarCooldown ?? 6) - dt);
+      if (m.state === 'CHASE' && distToPlayer < 260 && m.roarCooldown <= 0) {
+        m.roarCooldown = 8.5;
+        const sp = computeSpatial(p.x, p.y, m.x, m.y, 720, activeSegs);
+        emitRipple(state, m.x, m.y, 310, '#f43f5e', 'monster', false);
+        state.shake = Math.max(state.shake, 9 * sp.distFactor);
+        state.watcherFlicker = Math.max(state.watcherFlicker, 0.72 * sp.distFactor);
+        addFloater(state, m.x, m.y - 24, 'APEX ROAR!', '#f43f5e');
+        state.events.push({ type: 'warden_roar', ...sp });
+      }
     } else if (m.type === 'stalker') {
       if ((!p.hidingLocker || m.sawChaseLocker) && distToPlayer < 46) {
         if (m.state !== 'CHASE') {
@@ -1661,6 +1736,9 @@ export function stepSimulation(state, input, dt) {
       m.stateTimer -= dt;
       if (m.state === 'CHASE' && (!p.hidingLocker || m.sawChaseLocker)) {
         if (m.type === 'watcher' && hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs)) {
+          m.targetX = p.x;
+          m.targetY = p.y;
+        } else if (m.type === 'warden' && (hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs) || distToPlayer < 175)) {
           m.targetX = p.x;
           m.targetY = p.y;
         } else if (m.type === 'stalker' && distToPlayer < 130 && !p.crouching) {
@@ -1712,8 +1790,8 @@ export function stepSimulation(state, input, dt) {
     if (bashingDoor) {
       m.bashTimer -= dt;
       if (m.bashTimer <= 0) {
-        m.bashTimer = 0.9;
-        bashingDoor.hp -= 1;
+        m.bashTimer = m.type === 'warden' ? 0.65 : 0.9;
+        bashingDoor.hp -= m.type === 'warden' ? 2 : 1;
         spawnParticles(state, bashingDoor.x, bashingDoor.y, '#f59e0b', 8);
         emitRipple(state, bashingDoor.x, bashingDoor.y, 260, '#ef4444', 'monster', false);
         state.threatPings.push({
@@ -1787,13 +1865,15 @@ export function stepSimulation(state, input, dt) {
         m.stepTimer = 0;
         const rRad = m.state === 'CHASE' ? 130 : 88;
         const rCol =
-          m.type === 'stalker'
-            ? '#ef4444'
-            : m.type === 'husk'
-              ? '#e2e8f0'
-              : m.type === 'lurker'
-                ? '#f59e0b'
-                : '#a855f7';
+          m.type === 'warden'
+            ? '#f43f5e'
+            : m.type === 'stalker'
+              ? '#ef4444'
+              : m.type === 'husk'
+                ? '#e2e8f0'
+                : m.type === 'lurker'
+                  ? '#f59e0b'
+                  : '#a855f7';
         emitRipple(state, m.x, m.y, rRad, rCol, 'monster', false);
         if (distToPlayer < 520) {
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 520, activeSegs);
@@ -1827,6 +1907,10 @@ export function stepSimulation(state, input, dt) {
         state.shake = 14;
         state.events.push({ type: 'emp' });
         state.events.push({
+          type: 'radio',
+          callout: 'HQ: RIG SHIELD BREACHED — EVADE! NEXT HIT IS FATAL!',
+        });
+        state.events.push({
           type: 'toast',
           text: 'RIG SHIELD BLOWN! Escape now — next hit is fatal!',
         });
@@ -1836,13 +1920,15 @@ export function stepSimulation(state, input, dt) {
       state.deathTimer = 0.62;
       state.killer = m;
       state.deathReason =
-        m.type === 'stalker'
-          ? 'A blind Stalker tracked your noise in the dark.'
-          : m.type === 'husk'
-            ? 'A Husk rushed you the moment your beam left it.'
-            : m.type === 'lurker'
-              ? 'An ambush Lurker erupted from the shadows.'
-              : 'A Watcher spotted your light beam and hunted you down.';
+        m.type === 'warden'
+          ? 'THE WARDEN crushed your rig in the dark.'
+          : m.type === 'stalker'
+            ? 'A blind Stalker tracked your noise in the dark.'
+            : m.type === 'husk'
+              ? 'A Husk rushed you the moment your beam left it.'
+              : m.type === 'lurker'
+                ? 'An ambush Lurker erupted from the shadows.'
+                : 'A Watcher spotted your light beam and hunted you down.';
       state.shake = 22;
       state.events.push({ type: 'dying', monster: m });
       return flushEvents();
@@ -1850,6 +1936,27 @@ export function stepSimulation(state, input, dt) {
   }
 
   state.closestMonsterDist = minDist;
+  let anyChase = false;
+  let bossInfo = { present: false, stunned: false, chasing: false, dist: 9999, stunTimer: 0 };
+  for (const m of state.monsters) {
+    if (m.state === 'CHASE' && m.stunTimer <= 0) anyChase = true;
+    if (m.type === 'warden') {
+      bossInfo = {
+        present: true,
+        stunned: m.stunTimer > 0,
+        chasing: m.state === 'CHASE' && m.stunTimer <= 0,
+        dist: Math.hypot(m.x - p.x, m.y - p.y),
+        stunTimer: Math.max(0, m.stunTimer),
+      };
+    }
+  }
+  state.bossStatus = bossInfo;
+  const targetIntensity = state.extraction.active
+    ? 1.0
+    : anyChase
+      ? 0.85
+      : Math.max(0, 1 - minDist / 340) * 0.55;
+  state.chaseIntensity = (state.chaseIntensity || 0) + (targetIntensity - (state.chaseIntensity || 0)) * Math.min(1, dt * 3.5);
   state.watcherFlicker = watcherNear < 260 ? Math.max(0, (260 - watcherNear) / 260) : 0;
 
   if (state.watcherFlicker > 0.25) {

@@ -261,6 +261,30 @@ export const ACHIEVEMENT_DEFS = [
   { id: 'keycard_pro', name: 'Silent Clearance', reward: 160, desc: 'Unlock a Vault using a Security Keycard.' },
 ];
 
+export const OPERATOR_XP_THRESHOLDS = [0, 100, 260, 480, 760];
+
+export function getOperatorLevelInfo(xp = 0) {
+  const safeXp = Math.max(0, Number(xp) || 0);
+  let level = 1;
+  for (let i = 1; i < OPERATOR_XP_THRESHOLDS.length; i++) {
+    if (safeXp >= OPERATOR_XP_THRESHOLDS[i]) level = i + 1;
+  }
+  const curMin = OPERATOR_XP_THRESHOLDS[level - 1];
+  const nextXp = level < OPERATOR_XP_THRESHOLDS.length ? OPERATOR_XP_THRESHOLDS[level] : curMin;
+  const maxed = level >= OPERATOR_XP_THRESHOLDS.length;
+  const pct = maxed ? 100 : Math.min(100, Math.round(((safeXp - curMin) / Math.max(1, nextXp - curMin)) * 100));
+  return { level, xp: safeXp, curMin, nextXp, pct, maxed };
+}
+
+export const SECTOR_MAP_DEFS = [
+  { sector: 1, code: 'S01', name: 'DECONSTRUCTED BUNKER', biome: 'bunker', threats: 'Stalker • Watcher', boss: false },
+  { sector: 2, code: 'S02', name: 'CONTAINMENT LOWER DECK', biome: 'bunker', threats: 'Stalker • Watcher • Husk', boss: false },
+  { sector: 3, code: 'S03', name: 'ABANDONED MEDICAL WING', biome: 'hospital', threats: 'Stalker • Watcher • Husk • Lurker', boss: false },
+  { sector: 4, code: 'S04', name: 'FLOODED SUBWAY LINE', biome: 'subway', threats: 'BOSS: THE WARDEN + Full Swarm', boss: true },
+  { sector: 5, code: 'S05', name: 'SUBWAY REACTOR TUNNEL', biome: 'subway', threats: 'Heavy Stalkers • Husks • Lurkers', boss: false },
+  { sector: 6, code: 'S06', name: 'DEEP BIO-REACTOR', biome: 'reactor', threats: 'Electric Puddles • Apex Threats', boss: false },
+];
+
 export function getCareerRank(totalExtracts) {
   if (totalExtracts >= 18) return 'APEX RUNNER';
   if (totalExtracts >= 10) return 'VETERAN';
@@ -285,6 +309,15 @@ const DEFAULT_SAVE = {
     ghost: false,
     specops: false,
   },
+  operatorXp: {
+    scavenger: 0,
+    medic: 0,
+    engineer: 0,
+    hazmat: 0,
+    ghost: 0,
+    specops: 0,
+  },
+  sectorStars: {},
   missions: {
     dateKey: '',
     progress: { m_loot: 0, m_tech: 0, m_extract: 0 },
@@ -296,6 +329,7 @@ const DEFAULT_SAVE = {
     watcher: { seen: 0, deaths: 0 },
     husk: { seen: 0, deaths: 0 },
     lurker: { seen: 0, deaths: 0 },
+    warden: { seen: 0, deaths: 0 },
   },
   stats: {
     trapsDisarmed: 0,
@@ -307,6 +341,8 @@ const DEFAULT_SAVE = {
     graphics: 'high',
     sfxVol: 0.9,
     ambVol: 0.7,
+    musicVol: 0.55,
+    radioComms: true,
     leftHanded: false,
     haptics: true,
     showFps: false,
@@ -354,12 +390,18 @@ export function loadSave() {
         ...(parsed.ownedSuits || {}),
         scavenger: true,
       },
+      operatorXp: {
+        ...DEFAULT_SAVE.operatorXp,
+        ...(parsed.operatorXp || {}),
+      },
+      sectorStars: { ...(parsed.sectorStars || {}) },
       achievements: { ...(parsed.achievements || {}) },
       bestiary: {
         stalker: { ...DEFAULT_SAVE.bestiary.stalker, ...(parsed.bestiary?.stalker || {}) },
         watcher: { ...DEFAULT_SAVE.bestiary.watcher, ...(parsed.bestiary?.watcher || {}) },
         husk: { ...DEFAULT_SAVE.bestiary.husk, ...(parsed.bestiary?.husk || {}) },
         lurker: { ...DEFAULT_SAVE.bestiary.lurker, ...(parsed.bestiary?.lurker || {}) },
+        warden: { ...DEFAULT_SAVE.bestiary.warden, ...(parsed.bestiary?.warden || {}) },
       },
       stats: { ...DEFAULT_SAVE.stats, ...(parsed.stats || {}) },
       settings: { ...DEFAULT_SAVE.settings, ...(parsed.settings || {}) },
@@ -437,6 +479,11 @@ export function getUpgradeCost(def, currentLevel) {
 export function getPlayerStats(save) {
   const u = save.upgrades;
   const suit = save.equippedSuit || 'scavenger';
+  const opLevel = getOperatorLevelInfo(save.operatorXp?.[suit] || 0).level;
+  const lvBonus = opLevel - 1;
+  const spdMult = 1 + lvBonus * 0.035;
+  const drainMult = Math.max(0.75, 1 - lvBonus * 0.045);
+  const noiseLvMult = Math.max(0.78, 1 - lvBonus * 0.04);
   const isMedic = suit === 'medic';
   const isEngineer = suit === 'engineer';
   const isHazmat = suit === 'hazmat';
@@ -452,24 +499,25 @@ export function getPlayerStats(save) {
   };
   return {
     suitId: suit,
+    opLevel,
     maxHp: isMedic ? 3 : 2,
     shockImmune: isHazmat,
-    channelSpeedMult: isEngineer ? 2.0 : 1.0,
-    trapScrapBonus: isEngineer ? 65 : 45,
+    channelSpeedMult: isEngineer ? 2.0 + lvBonus * 0.15 : 1.0 + lvBonus * 0.08,
+    trapScrapBonus: isEngineer ? 65 + lvBonus * 10 : 45 + lvBonus * 5,
     bonusItem: bonusMap[suit] || null,
-    beamRange: 295 + u.lens * 45,
+    beamRange: Math.round((295 + u.lens * 45) * (1 + lvBonus * 0.03)),
     beamHalfAngle: 0.44 + u.lens * 0.055,
-    batteryDrainRate: Math.max(0.7, (1.65 - u.lens * 0.25) * (isHazmat ? 0.75 : 1)),
-    noiseScale: Math.max(0.42, (1 - u.boots * 0.13) * (isGhost ? 0.72 : isSpecops ? 0.88 : 1)),
-    crouchSpeed: Math.round((102 + u.boots * 12) * (isGhost ? 1.2 : 1)),
-    walkSpeed: isGhost ? 168 : 162,
-    sprintSpeed: Math.round((248 + u.exo * 10) * (isSpecops ? 1.1 : 1)),
-    maxStamina: 100 + u.exo * 22 + (isMedic ? 15 : 0),
-    staminaRegen: 28 + u.exo * 5 + (isMedic ? 8 : 0),
-    weightPenaltyScale: Math.max(0.45, 1 - u.exo * 0.18),
+    batteryDrainRate: Math.max(0.62, (1.65 - u.lens * 0.25) * (isHazmat ? 0.75 : 1) * drainMult),
+    noiseScale: Math.max(0.38, (1 - u.boots * 0.13) * (isGhost ? 0.72 : isSpecops ? 0.88 : 1) * noiseLvMult),
+    crouchSpeed: Math.round((102 + u.boots * 12) * (isGhost ? 1.2 : 1) * spdMult),
+    walkSpeed: Math.round((isGhost ? 168 : 162) * spdMult),
+    sprintSpeed: Math.round((248 + u.exo * 10) * (isSpecops ? 1.1 : 1) * spdMult),
+    maxStamina: 100 + u.exo * 22 + (isMedic ? 15 : 0) + lvBonus * 8,
+    staminaRegen: 28 + u.exo * 5 + (isMedic ? 8 : 0) + lvBonus * 2,
+    weightPenaltyScale: Math.max(0.42, 1 - u.exo * 0.18),
     startingDecoys: 2 + u.decoys + (isSpecops ? 2 : 0),
-    sonarRange: 420 + u.sonar * 90 + (isEngineer ? 60 : 0),
-    sonarCooldown: Math.max(12, 28 - u.sonar * 5),
+    sonarRange: 420 + u.sonar * 90 + (isEngineer ? 60 : 0) + lvBonus * 25,
+    sonarCooldown: Math.max(11, 28 - u.sonar * 5 - lvBonus),
   };
 }
 
@@ -523,6 +571,8 @@ export function getSectorConfig(sector, isDaily = false, rng = Math.random) {
       watchers: 0,
       husks: 0,
       lurkers: 0,
+      wardens: 0,
+      isBossSector: false,
       lootTargetTotal: 140,
       extractDuration: 6,
     };
@@ -530,16 +580,19 @@ export function getSectorConfig(sector, isDaily = false, rng = Math.random) {
 
   const s = Math.max(1, sector);
   const quota = 200 + (s - 1) * 145;
+  const isBossSector = s >= 4 && s % 4 === 0;
   const stalkers = s === 1 ? 1 : Math.min(4, 1 + Math.floor(s / 2));
   const watchers = s === 1 ? 1 : Math.min(3, 1 + Math.floor((s - 1) / 2));
   const husks = s >= 2 ? Math.min(2, Math.floor(s / 2)) : 0;
   const lurkers = s >= 3 ? Math.min(2, Math.floor((s - 1) / 2)) : 0;
+  const wardens = isBossSector ? 1 : 0;
   const contract = pickShiftContract(isDaily ? Math.max(2, s) : s, rng);
 
   return {
     sector: s,
     isDaily: Boolean(isDaily),
     isTutorial: false,
+    isBossSector,
     biome: getBiomeForSector(s),
     contract,
     quota,
@@ -547,6 +600,7 @@ export function getSectorConfig(sector, isDaily = false, rng = Math.random) {
     watchers,
     husks,
     lurkers,
+    wardens,
     lootTargetTotal: Math.round(quota * 2.0),
     extractDuration: Math.min(12, 8 + s),
   };

@@ -6,6 +6,7 @@ export const assets = {
     watcher: null,
     husk: null,
     lurker: null,
+    warden: null,
   },
   floors: {
     training: null,
@@ -44,6 +45,7 @@ export const assets = {
     watcher: null,
     husk: null,
     lurker: null,
+    warden: null,
     fx: null,
   },
 };
@@ -91,6 +93,7 @@ export async function loadGameAssets() {
     jsWatcher,
     jsHusk,
     jsLurker,
+    jsWarden,
     flBunker,
     flHospital,
     flSubway,
@@ -109,6 +112,7 @@ export async function loadGameAssets() {
     watcherSheet,
     huskSheet,
     lurkerSheet,
+    wardenSheet,
     fxSheet,
   ] = await Promise.all([
     loadImage('./assets/title_bg.png'),
@@ -116,6 +120,7 @@ export async function loadGameAssets() {
     loadImage('./assets/jumpscare_watcher.png'),
     loadImage('./assets/jumpscare_husk.png'),
     loadImage('./assets/jumpscare_lurker.png'),
+    loadImage('./assets/jumpscare_warden.png'),
     loadImage('./assets/floor_bunker.png'),
     loadImage('./assets/floor_hospital.png'),
     loadImage('./assets/floor_subway.png'),
@@ -134,6 +139,7 @@ export async function loadGameAssets() {
     loadImage('./assets/watcher_sheet.png'),
     loadImage('./assets/husk_sheet.png'),
     loadImage('./assets/lurker_sheet.png'),
+    loadImage('./assets/warden_sheet.png'),
     loadImage('./assets/fx_sheet.png'),
   ]);
 
@@ -142,6 +148,7 @@ export async function loadGameAssets() {
   assets.jumpscares.watcher = jsWatcher;
   assets.jumpscares.husk = jsHusk;
   assets.jumpscares.lurker = jsLurker;
+  assets.jumpscares.warden = jsWarden;
 
   assets.floors.training = flBunker;
   assets.floors.bunker = flBunker;
@@ -177,6 +184,7 @@ export async function loadGameAssets() {
   assets.sheets.watcher = watcherSheet;
   assets.sheets.husk = huskSheet;
   assets.sheets.lurker = lurkerSheet;
+  assets.sheets.warden = wardenSheet;
   assets.sheets.fx = fxSheet;
   assets.loaded = true;
   return assets;
