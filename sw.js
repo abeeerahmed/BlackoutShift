@@ -1,4 +1,4 @@
-const CACHE_NAME = 'blackout-shift-v1';
+const CACHE_NAME = 'blackout-shift-v2';
 
 const PRECACHE_URLS = [
   './',
@@ -33,8 +33,17 @@ const PRECACHE_URLS = [
   './assets/props_sheet.png',
   './assets/items_sheet.png',
   './assets/player_sheet.png',
+  './assets/player_medic_sheet.png',
+  './assets/player_engineer_sheet.png',
   './assets/player_hazmat_sheet.png',
+  './assets/player_ghost_sheet.png',
   './assets/player_specops_sheet.png',
+  './assets/portrait_scavenger.png',
+  './assets/portrait_medic.png',
+  './assets/portrait_engineer.png',
+  './assets/portrait_hazmat.png',
+  './assets/portrait_ghost.png',
+  './assets/portrait_specops.png',
   './assets/stalker_sheet.png',
   './assets/watcher_sheet.png',
   './assets/husk_sheet.png',

@@ -32,7 +32,10 @@ export const assets = {
   itemsSheet: null,
   playerSuits: {
     scavenger: null,
+    medic: null,
+    engineer: null,
     hazmat: null,
+    ghost: null,
     specops: null,
   },
   sheets: {
@@ -97,7 +100,10 @@ export async function loadGameAssets() {
     propsSheet,
     itemsSheet,
     playerSheet,
+    playerMedicSheet,
+    playerEngineerSheet,
     playerHazmatSheet,
+    playerGhostSheet,
     playerSpecopsSheet,
     stalkerSheet,
     watcherSheet,
@@ -119,7 +125,10 @@ export async function loadGameAssets() {
     loadImage('./assets/props_sheet.png'),
     loadImage('./assets/items_sheet.png'),
     loadImage('./assets/player_sheet.png'),
+    loadImage('./assets/player_medic_sheet.png'),
+    loadImage('./assets/player_engineer_sheet.png'),
     loadImage('./assets/player_hazmat_sheet.png'),
+    loadImage('./assets/player_ghost_sheet.png'),
     loadImage('./assets/player_specops_sheet.png'),
     loadImage('./assets/stalker_sheet.png'),
     loadImage('./assets/watcher_sheet.png'),
@@ -158,7 +167,10 @@ export async function loadGameAssets() {
   assets.propsSheet = propsSheet;
   assets.itemsSheet = itemsSheet;
   assets.playerSuits.scavenger = playerSheet;
+  assets.playerSuits.medic = playerMedicSheet;
+  assets.playerSuits.engineer = playerEngineerSheet;
   assets.playerSuits.hazmat = playerHazmatSheet;
+  assets.playerSuits.ghost = playerGhostSheet;
   assets.playerSuits.specops = playerSpecopsSheet;
   assets.sheets.player = playerSheet;
   assets.sheets.stalker = stalkerSheet;

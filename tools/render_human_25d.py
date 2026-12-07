@@ -391,6 +391,54 @@ SUIT_PALETTES = {
         MAT_LENS: (1.00, 0.96, 0.72, 16.0, 0.20),
         "beacon_emit": (0.95, 0.54, 0.06),
     },
+    "medic": {
+        MAT_SKIN: (0.86, 0.65, 0.52, 22.0, 0.14),
+        MAT_HAIR: (0.90, 0.92, 0.95, 30.0, 0.28),    # White ceramic medic helmet
+        MAT_JACKET: (0.86, 0.89, 0.93, 18.0, 0.20),  # White armored bio-medic coat
+        MAT_PANTS: (0.20, 0.24, 0.30, 14.0, 0.12),
+        MAT_BOOTS: (0.14, 0.14, 0.16, 30.0, 0.26),
+        MAT_PACK: (0.82, 0.14, 0.18, 22.0, 0.24),    # Crimson trauma med-pack
+        MAT_STRAP: (0.72, 0.12, 0.16, 26.0, 0.24),   # Crimson tactical harness
+        MAT_METAL: (0.62, 0.68, 0.74, 52.0, 0.70),
+        MAT_EYES: (0.18, 0.92, 0.85, 48.0, 0.40),    # Cyan HUD lens
+        MAT_BEACON: (0.98, 0.18, 0.24, 18.0, 0.24),
+        MAT_LENS: (1.00, 0.96, 0.76, 16.0, 0.20),
+        "beacon_emit": (0.98, 0.18, 0.24),
+        "eye_emit": (0.16, 0.88, 0.82),
+        "accent": (239, 68, 68),
+    },
+    "engineer": {
+        MAT_SKIN: (0.80, 0.58, 0.44, 20.0, 0.14),
+        MAT_HAIR: (0.92, 0.58, 0.10, 32.0, 0.30),    # Industrial safety hardhat
+        MAT_JACKET: (0.84, 0.42, 0.10, 16.0, 0.16),  # Safety-orange rig jacket
+        MAT_PANTS: (0.22, 0.24, 0.28, 14.0, 0.12),
+        MAT_BOOTS: (0.16, 0.12, 0.08, 28.0, 0.24),
+        MAT_PACK: (0.34, 0.38, 0.44, 28.0, 0.32),    # Heavy steel tool pack
+        MAT_STRAP: (0.14, 0.15, 0.18, 30.0, 0.24),
+        MAT_METAL: (0.66, 0.70, 0.74, 58.0, 0.75),
+        MAT_EYES: (0.98, 0.78, 0.18, 48.0, 0.42),    # Amber welding visor
+        MAT_BEACON: (0.98, 0.72, 0.12, 18.0, 0.22),
+        MAT_LENS: (1.00, 0.96, 0.72, 16.0, 0.20),
+        "beacon_emit": (0.98, 0.70, 0.10),
+        "eye_emit": (0.95, 0.68, 0.12),
+        "accent": (245, 158, 11),
+    },
+    "ghost": {
+        MAT_SKIN: (0.14, 0.16, 0.22, 26.0, 0.22),    # Stealth balaclava mask
+        MAT_HAIR: (0.08, 0.10, 0.16, 22.0, 0.20),    # Deep obsidian recon hood
+        MAT_JACKET: (0.10, 0.14, 0.22, 18.0, 0.18),  # Shadow-indigo stealth weave
+        MAT_PANTS: (0.08, 0.10, 0.16, 14.0, 0.12),
+        MAT_BOOTS: (0.06, 0.07, 0.10, 32.0, 0.28),
+        MAT_PACK: (0.11, 0.16, 0.26, 22.0, 0.22),
+        MAT_STRAP: (0.08, 0.28, 0.38, 32.0, 0.28),   # Cyan-edged stealth harness
+        MAT_METAL: (0.38, 0.48, 0.58, 56.0, 0.72),
+        MAT_EYES: (0.15, 0.94, 1.00, 56.0, 0.45),    # Electric cyan twin NVG
+        MAT_BEACON: (0.12, 0.90, 1.00, 18.0, 0.24),
+        MAT_LENS: (0.85, 0.98, 1.00, 16.0, 0.20),
+        "beacon_emit": (0.12, 0.88, 1.00),
+        "eye_emit": (0.16, 0.95, 1.05),
+        "accent": (56, 189, 248),
+    },
     "hazmat": {
         MAT_SKIN: (0.92, 0.68, 0.16, 48.0, 0.48),    # Sealed bio-visor amber face shield
         MAT_HAIR: (0.88, 0.68, 0.12, 24.0, 0.22),    # Yellow hazmat hood
@@ -562,8 +610,10 @@ def render_cell(aim_deg: float, col: int, size: int = 144, suit: str = "scavenge
         spec_str = np.where(m, ss, spec_str)
 
     emit[mat == MAT_BEACON] = palette["beacon_emit"]
-    if suit == "specops":
-        emit[mat == MAT_EYES] = (0.18, 0.82, 1.05)
+    if "eye_emit" in palette:
+        emit[mat == MAT_EYES] = palette["eye_emit"]
+    elif suit == "specops":
+        emit[mat == MAT_EYES] = (0.98, 0.28, 0.18)
     elif suit == "hazmat":
         emit[mat == MAT_EYES] = (0.12, 0.78, 0.62)
     emit[mat == MAT_LENS] = (1.15, 1.02, 0.68)
@@ -660,6 +710,173 @@ def bake_preview():
     print(f"PREVIEW_OK ({time.time() - t0:.2f}s): {out}")
 
 
+def render_portrait(suit: str = "scavenger", size: int = 256) -> Image.Image:
+    """Render a high-craft Play-Store 3D studio bust portrait with dramatic rim lighting."""
+    pose = get_pose(0)
+    ang = math.radians(66.0)
+    fx = math.cos(ang)
+    fz = math.sin(ang)
+
+    elev = math.radians(14.0)
+    ce = math.cos(elev)
+    se = math.sin(elev)
+
+    target_y = 1.18
+    span = 1.08
+
+    u = np.linspace(-0.5, 0.5, size, dtype=np.float32) * span
+    v = np.linspace(0.5, -0.5, size, dtype=np.float32) * span
+    uu, vv = np.meshgrid(u, v)
+
+    # Studio backdrop gradient + subtle grid scanlines + character accent rim glow
+    accent_map = {
+        "scavenger": (245, 158, 11),
+        "medic": (239, 68, 68),
+        "engineer": (251, 146, 60),
+        "hazmat": (52, 211, 153),
+        "ghost": (56, 189, 248),
+        "specops": (244, 63, 94),
+    }
+    ac = accent_map.get(suit, (245, 158, 11))
+    ny_bg = np.linspace(-1.0, 1.0, size, dtype=np.float32)
+    nx_bg = np.linspace(-1.0, 1.0, size, dtype=np.float32)
+    bx, by = np.meshgrid(nx_bg, ny_bg)
+    rad = np.sqrt(bx * bx + (by + 0.1) ** 2)
+    glow = np.exp(-rad * rad * 2.4)
+    bg_r = np.clip(10.0 + glow * (ac[0] * 0.24), 0, 255)
+    bg_g = np.clip(14.0 + glow * (ac[1] * 0.24), 0, 255)
+    bg_b = np.clip(22.0 + glow * (ac[2] * 0.24), 0, 255)
+    img_rgb = np.stack([bg_r, bg_g, bg_b], axis=-1).astype(np.uint8)
+
+    cam_d = 3.6
+    rox = uu
+    roy = target_y + cam_d * se + vv * ce
+    roz = cam_d * ce - vv * se
+    rdx = np.zeros_like(uu)
+    rdy = np.full_like(uu, -se)
+    rdz = np.full_like(uu, -ce)
+
+    def to_local(wx, wy, wz):
+        return -wx * fz + wz * fx, wy, wx * fx + wz * fz
+
+    dy_c = roy - 1.15
+    t_center = -(rdx * rox + rdy * dy_c + rdz * roz)
+    px_c = rox + rdx * t_center
+    py_c = dy_c + rdy * t_center
+    pz_c = roz + rdz * t_center
+    active = (px_c * px_c + py_c * py_c + pz_c * pz_c) <= (0.72 * 0.72)
+    idx_y, idx_x = np.nonzero(active)
+    if len(idx_y) == 0:
+        return Image.fromarray(img_rgb, "RGB")
+
+    ax_ox, ax_oy, ax_oz = rox[idx_y, idx_x], roy[idx_y, idx_x], roz[idx_y, idx_x]
+    ax_dx, ax_dy, ax_dz = rdx[idx_y, idx_x], rdy[idx_y, idx_x], rdz[idx_y, idx_x]
+    t = np.maximum(0.5, t_center[idx_y, idx_x] - 0.95)
+    t_max = t + 2.0
+    hit = np.zeros(len(idx_y), dtype=bool)
+    min_d_ever = np.full(len(idx_y), 999.0, dtype=np.float32)
+
+    for _ in range(42):
+        wx, wy, wz = ax_ox + ax_dx * t, ax_oy + ax_dy * t, ax_oz + ax_dz * t
+        lx, ly, lz = to_local(wx, wy, wz)
+        d = scene_sdf(lx, ly, lz, pose, need_mat=False)
+        min_d_ever = np.minimum(min_d_ever, d)
+        hit |= (~hit) & (d < 0.0018)
+        t += np.where(hit | (t > t_max), 0.0, d * 0.94)
+        if np.all(hit | (t > t_max)):
+            break
+
+    edge_aa = np.clip(1.0 - min_d_ever / 0.009, 0.0, 1.0)
+    keep = hit | (edge_aa > 0.04)
+    if not np.any(keep):
+        return Image.fromarray(img_rgb, "RGB")
+
+    ky, kx = idx_y[keep], idx_x[keep]
+    kt, khit, kaa = t[keep], hit[keep], edge_aa[keep]
+    wx, wy, wz = ax_ox[keep] + ax_dx[keep] * kt, ax_oy[keep] + ax_dy[keep] * kt, ax_oz[keep] + ax_dz[keep] * kt
+    lx, ly, lz = to_local(wx, wy, wz)
+    _, mat = scene_sdf(lx, ly, lz, pose, need_mat=True)
+
+    e = 0.003
+    nx_l = scene_sdf(lx + e, ly, lz, pose) - scene_sdf(lx - e, ly, lz, pose)
+    ny_l = scene_sdf(lx, ly + e, lz, pose) - scene_sdf(lx, ly - e, lz, pose)
+    nz_l = scene_sdf(lx, ly, lz + e, pose) - scene_sdf(lx, ly, lz - e, pose)
+    nlen = np.sqrt(nx_l * nx_l + ny_l * ny_l + nz_l * nz_l + 1e-10)
+    nx_l, ny_l, nz_l = nx_l / nlen, ny_l / nlen, nz_l / nlen
+    nwx, nwy, nwz = -nx_l * fz + nz_l * fx, ny_l, nx_l * fx + nz_l * fz
+
+    ao1 = scene_sdf(lx + nx_l * 0.04, ly + ny_l * 0.04, lz + nz_l * 0.04, pose) / 0.04
+    ao2 = scene_sdf(lx + nx_l * 0.10, ly + ny_l * 0.10, lz + nz_l * 0.10, pose) / 0.10
+    ao = np.clip(0.30 + 0.70 * (0.55 * ao1 + 0.45 * ao2), 0.25, 1.0)
+    grain = np.sin(lx * 110.0 + np.sin(ly * 60.0) * 2.0) * np.cos(lz * 90.0) * 0.018
+
+    col_r = np.zeros_like(lx)
+    col_g = np.zeros_like(lx)
+    col_b = np.zeros_like(lx)
+    spec_pow = np.full_like(lx, 18.0)
+    spec_str = np.full_like(lx, 0.15)
+    emit = np.zeros((len(lx), 3), dtype=np.float32)
+
+    palette = SUIT_PALETTES.get(suit, SUIT_PALETTES["scavenger"])
+    for mid, val in palette.items():
+        if not isinstance(mid, int):
+            continue
+        cr, cg, cb, sp, ss = val
+        m = mat == mid
+        col_r = np.where(m, np.clip(cr + grain, 0.0, 1.0), col_r)
+        col_g = np.where(m, np.clip(cg + grain, 0.0, 1.0), col_g)
+        col_b = np.where(m, np.clip(cb + grain, 0.0, 1.0), col_b)
+        spec_pow = np.where(m, sp, spec_pow)
+        spec_str = np.where(m, ss, spec_str)
+
+    emit[mat == MAT_BEACON] = palette["beacon_emit"]
+    if "eye_emit" in palette:
+        emit[mat == MAT_EYES] = palette["eye_emit"]
+    elif suit == "specops":
+        emit[mat == MAT_EYES] = (0.98, 0.28, 0.18)
+    elif suit == "hazmat":
+        emit[mat == MAT_EYES] = (0.12, 0.78, 0.62)
+    emit[mat == MAT_LENS] = (1.15, 1.02, 0.68)
+
+    k1 = np.array([0.52, 0.62, 0.58], dtype=np.float32)
+    k1 /= np.linalg.norm(k1)
+    k2 = np.array([-0.75, 0.35, -0.55], dtype=np.float32)
+    k2 /= np.linalg.norm(k2)
+    ndotl1 = np.maximum(0.0, nwx * k1[0] + nwy * k1[1] + nwz * k1[2])
+    wrap1 = np.clip((nwx * k1[0] + nwy * k1[1] + nwz * k1[2] + 0.35) / 1.35, 0.0, 1.0)
+    wrap2 = np.maximum(0.0, nwx * k2[0] + nwy * k2[1] + nwz * k2[2])
+
+    vx, vy, vz = -ax_dx[keep], -ax_dy[keep], -ax_dz[keep]
+    hx1, hy1, hz1 = k1[0] + vx, k1[1] + vy, k1[2] + vz
+    hl1 = np.sqrt(hx1 * hx1 + hy1 * hy1 + hz1 * hz1 + 1e-8)
+    spec1 = spec_str * (np.maximum(0.0, (nwx * hx1 + nwy * hy1 + nwz * hz1) / hl1) ** spec_pow) * (ndotl1 > 0)
+    fresnel = np.power(1.0 - np.clip(nwx * vx + nwy * vy + nwz * vz, 0.0, 1.0), 2.4)
+
+    amb = 0.26 * ao
+    acr, acg, acb = ac[0] / 255.0, ac[1] / 255.0, ac[2] / 255.0
+    lr = col_r * (amb + wrap1 * 0.92 + wrap2 * 0.22) + spec1 * 1.05 + fresnel * (0.28 * acr + 0.08) + emit[:, 0]
+    lg = col_g * (amb + wrap1 * 0.86 + wrap2 * 0.28) + spec1 * 0.98 + fresnel * (0.28 * acg + 0.10) + emit[:, 1]
+    lb = col_b * (amb + wrap1 * 0.80 + wrap2 * 0.38) + spec1 * 0.92 + fresnel * (0.28 * acb + 0.14) + emit[:, 2]
+
+    lr = np.clip(lr / (0.84 + lr * 0.24), 0.0, 1.0) * 255.0
+    lg = np.clip(lg / (0.84 + lg * 0.24), 0.0, 1.0) * 255.0
+    lb = np.clip(lb / (0.84 + lb * 0.24), 0.0, 1.0) * 255.0
+
+    alpha = np.where(khit, 1.0, kaa * 0.85)
+    img_rgb[ky, kx, 0] = (img_rgb[ky, kx, 0] * (1.0 - alpha) + lr * alpha).astype(np.uint8)
+    img_rgb[ky, kx, 1] = (img_rgb[ky, kx, 1] * (1.0 - alpha) + lg * alpha).astype(np.uint8)
+    img_rgb[ky, kx, 2] = (img_rgb[ky, kx, 2] * (1.0 - alpha) + lb * alpha).astype(np.uint8)
+    return Image.fromarray(img_rgb, "RGB")
+
+
+def bake_portrait(suit: str):
+    t0 = time.time()
+    im = render_portrait(suit, size=256)
+    out = os.path.join(OUT_DIR, f"portrait_{suit}.png")
+    im.save(out, optimize=True)
+    print(f"PORTRAIT_{suit.upper()}_OK ({time.time() - t0:.2f}s): {out}")
+
+
 def _render_job(args):
     row, col, size, suit = args
     im = render_cell(row * 45.0, col, size=size, suit=suit).resize((128, 128), Image.Resampling.LANCZOS)
@@ -681,16 +898,26 @@ def bake_full_sheet(suit: str = "scavenger"):
     print(f"PLAYER_{suit.upper()}_25D_OK ({time.time() - t0:.2f}s): {out}")
 
 
+ALL_SUITS = ("scavenger", "medic", "engineer", "hazmat", "ghost", "specops")
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--preview", action="store_true")
-    parser.add_argument("--suit", choices=["scavenger", "hazmat", "specops"], default="scavenger")
+    parser.add_argument("--suit", choices=ALL_SUITS, default="scavenger")
     parser.add_argument("--all-suits", action="store_true")
+    parser.add_argument("--new-roster", action="store_true")
     args = parser.parse_args()
     if args.preview:
         bake_preview()
     elif args.all_suits:
-        for s in ("scavenger", "hazmat", "specops"):
+        for s in ALL_SUITS:
             bake_full_sheet(s)
+            bake_portrait(s)
+    elif args.new_roster:
+        for s in ("medic", "engineer", "ghost"):
+            bake_full_sheet(s)
+        for s in ALL_SUITS:
+            bake_portrait(s)
     else:
         bake_full_sheet(args.suit)
+        bake_portrait(args.suit)

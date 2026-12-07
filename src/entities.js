@@ -67,9 +67,10 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
     usedVault: false,
     usedKeycardVault: false,
     slowTimer: 0,
-    hp: 2,
-    maxHp: 2,
+    hp: stats.maxHp || 2,
+    maxHp: stats.maxHp || 2,
     invulnTimer: 0,
+    lootGrabbedCount: 0,
     battery: 100,
     stamina: stats.maxStamina,
     maxStamina: stats.maxStamina,
@@ -92,12 +93,12 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
     adrenalineTimer: 0,
     channel: null,
     inventory: {
-      flare: inventory.flare || 0,
-      emp: inventory.emp || 0,
-      cell: inventory.cell || 0,
-      adrenaline: inventory.adrenaline || 0,
-      sensor: inventory.sensor || 0,
-      smoke: inventory.smoke || 0,
+      flare: (inventory.flare || 0) + (!map.isTutorial && stats.bonusItem === 'flare' ? 1 : 0),
+      emp: (inventory.emp || 0) + (!map.isTutorial && stats.bonusItem === 'emp' ? 1 : 0),
+      cell: (inventory.cell || 0) + (!map.isTutorial && stats.bonusItem === 'cell' ? 1 : 0),
+      adrenaline: (inventory.adrenaline || 0) + (!map.isTutorial && stats.bonusItem === 'adrenaline' ? 1 : 0),
+      sensor: (inventory.sensor || 0) + (!map.isTutorial && stats.bonusItem === 'sensor' ? 1 : 0),
+      smoke: (inventory.smoke || 0) + (!map.isTutorial && stats.bonusItem === 'smoke' ? 1 : 0),
     },
   };
 
@@ -285,8 +286,10 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
     deathReason: '',
     closeCalls: 0,
     stalkerAlerts: 0,
+    tutorialStep: 0,
+    tutorialObj: null,
     tutorialHint: map.isTutorial
-      ? 'STEP 1: Open the door [E], crouch [C] over glass, grab the Fusion Cell ($140).'
+      ? 'MOVE: Drag Left Stick (or WASD) to walk toward the door'
       : '',
     prompt: null,
     time: 0,
@@ -772,6 +775,7 @@ function completeLootPickup(state, item) {
   const p = state.player;
   if (item.collected) return;
   item.collected = true;
+  p.lootGrabbedCount = (p.lootGrabbedCount || 0) + 1;
   p.bagItems.push(item);
   syncBagTotals(p);
   spawnParticles(state, item.x, item.y, item.color, 12);
@@ -825,11 +829,12 @@ function completeTrapDisarm(state, tr) {
   tr.armed = false;
   const p = state.player;
   const prevBag = p.bagValue;
+  const scrapAmt = state.stats.trapScrapBonus || 45;
   p.disarmCount += 1;
-  p.scrapValue = (p.scrapValue || 0) + 45;
+  p.scrapValue = (p.scrapValue || 0) + scrapAmt;
   syncBagTotals(p);
   spawnParticles(state, tr.x, tr.y, '#4ade80', 10);
-  addFloater(state, tr.x, tr.y, '+$45 TRAP SCRAP', '#4ade80');
+  addFloater(state, tr.x, tr.y, `+$${scrapAmt} TRAP SCRAP`, '#4ade80');
   state.events.push({ type: 'trap_disarm' });
   if (p.bagValue >= state.sectorConfig.quota && prevBag < state.sectorConfig.quota) {
     state.events.push({
@@ -1044,20 +1049,56 @@ function markExplored(state, activeSegs) {
 }
 
 function updateTutorialHint(state) {
-  if (!state.map.isTutorial) return;
-  const p = state.player;
-  if (state.extraction.active) {
-    state.tutorialHint = 'STEP 4: Stay inside the Lift Bay until the elevator opens! Use EMP or Bolt if chased.';
-  } else if (p.bagValue >= state.sectorConfig.quota) {
-    state.tutorialHint = 'STEP 3: Quota met! Return to the Lift Bay console & tap USE / [E] to call the lift.';
-  } else if (state.closestMonsterDist < 180) {
-    state.tutorialHint = 'TIP: Red ripples = blind Stalker! Tap SNEAK [C], toss a BOLT [G], or hide in a Locker.';
-  } else if (state.map.doors[0] && !state.map.doors[0].open) {
-    state.tutorialHint = 'STEP 1: Walk to the bulkhead door & tap USE / [E] to open it.';
-  } else {
-    state.tutorialHint =
-      'STEP 2: Tap SNEAK [C] over glass, grab the Fusion Cell ($140). Bonus: Hack CCTV or sneak-disarm Trap!';
+  if (!state.map.isTutorial) {
+    state.tutorialObj = null;
+    return;
   }
+  const p = state.player;
+  const door = state.map.doors[0];
+  const glass = state.map.hazards[0];
+  const cell = state.map.loot[0];
+  const lift = state.map.lift;
+
+  const prevStep = state.tutorialStep || 0;
+  let step = prevStep;
+
+  if (state.extraction.active) {
+    step = 6;
+  } else {
+    if (step === 0 && Math.hypot(p.x - state.map.playerStart.x, p.y - state.map.playerStart.y) > 42) {
+      step = 1;
+    }
+    if (step <= 1 && door && door.open) {
+      step = 2;
+    }
+    if (step === 2 && (p.crouching || p.x > (glass ? glass.x + 24 : 999))) {
+      step = 3;
+    }
+    if (step <= 3 && p.bagValue >= state.sectorConfig.quota) {
+      step = 4;
+    }
+    if (step === 4 && (p.decoys < state.stats.startingDecoys || Math.hypot(p.x - lift.consoleX, p.y - lift.consoleY) < 70)) {
+      step = 5;
+    }
+  }
+
+  if (step > prevStep) {
+    state.tutorialStep = step;
+    addFloater(state, p.x, p.y - 16, 'STEP DONE!', '#4ade80');
+    state.events.push({ type: 'pickup', isBattery: true });
+  }
+
+  const steps = [
+    { step: 1, total: 6, control: 'move', title: 'MOVE', sub: 'Drag Left Stick (or WASD)', targetX: door.x, targetY: door.y },
+    { step: 2, total: 6, control: 'use', title: 'OPEN DOOR', sub: 'Approach door & tap USE', targetX: door.x, targetY: door.y },
+    { step: 3, total: 6, control: 'crouch', title: 'SNEAK SILENTLY', sub: 'Tap SNEAK over broken glass', targetX: glass.x, targetY: glass.y },
+    { step: 4, total: 6, control: 'use', title: 'GRAB SALVAGE', sub: 'Follow arrows to Fusion Cell ($140)', targetX: cell.x, targetY: cell.y },
+    { step: 5, total: 6, control: 'bolt', title: 'LURE STALKER', sub: 'Tap BOLT to distract blind Stalker', targetX: lift.consoleX, targetY: lift.consoleY },
+    { step: 6, total: 6, control: 'use', title: 'CALL LIFT', sub: 'Return to Lift & tap USE', targetX: lift.consoleX, targetY: lift.consoleY },
+    { step: 6, total: 6, control: 'pack', title: 'HOLD LIFT BAY', sub: 'Stay inside yellow bay! Tap PACK for EMP', targetX: lift.x, targetY: lift.y },
+  ];
+  state.tutorialObj = steps[Math.min(step, steps.length - 1)];
+  state.tutorialHint = `${state.tutorialObj.title}: ${state.tutorialObj.sub}`;
 }
 
 export function stepSimulation(state, input, dt) {
@@ -1319,7 +1360,8 @@ export function stepSimulation(state, input, dt) {
     if (p.sprinting || p.hidingLocker || dist > 48) {
       p.channel = null;
     } else {
-      ch.progress += dt;
+      const chMult = ch.kind === 'loot' ? 1 : state.stats.channelSpeedMult || 1;
+      ch.progress += dt * chMult;
       if (ch.progress >= ch.duration) {
         p.channel = null;
         if (ch.kind === 'loot') completeLootPickup(state, ch.target);

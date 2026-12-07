@@ -1364,6 +1364,100 @@ export class GameRenderer {
       }
     }
 
+    // Play-Store Interactive Tutorial 3D World Waypoint Chevrons & Target Diamond
+    if (state.map.isTutorial && state.tutorialObj && typeof state.tutorialObj.targetX === 'number') {
+      const tx = state.tutorialObj.targetX;
+      const ty = state.tutorialObj.targetY;
+      const dx = tx - p.x;
+      const dy = ty - p.y;
+      const dist = Math.hypot(dx, dy);
+      const pulse = 0.65 + 0.35 * Math.sin(state.time * 7);
+
+      if (dist > 44) {
+        const ang = Math.atan2(dy, dx);
+        const step = 36;
+        const offset = (state.time * 48) % step;
+        const maxSteps = Math.min(12, Math.floor((dist - 28) / step));
+        ctx.save();
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (let i = 0; i <= maxSteps; i++) {
+          const d = 28 + i * step + offset;
+          if (d >= dist - 22) continue;
+          const fade = Math.min(1, (d - 24) / 36) * Math.min(1, (dist - 18 - d) / 42);
+          ctx.globalAlpha = Math.max(0.18, fade * 0.85);
+          const cx = p.x + Math.cos(ang) * d;
+          const cy = p.y + Math.sin(ang) * d;
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(ang);
+          ctx.beginPath();
+          ctx.moveTo(-5, -6);
+          ctx.lineTo(4, 0);
+          ctx.lineTo(-5, 6);
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+
+      // Pulsing golden target beacon + floating diamond
+      ctx.save();
+      ctx.strokeStyle = `rgba(251, 191, 36, ${0.45 + 0.45 * pulse})`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(tx, ty, 18 + Math.sin(state.time * 6) * 5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const bobY = ty - 26 + Math.sin(state.time * 5.5) * 4;
+      ctx.translate(tx, bobY);
+      ctx.fillStyle = '#fbbf24';
+      ctx.strokeStyle = '#090b0f';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, -9);
+      ctx.lineTo(7, 0);
+      ctx.lineTo(0, 9);
+      ctx.lineTo(-7, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Biome-Tinted Floating Ambient Embers / Spores
+    if (this.quality !== 'low') {
+      const biomeId = state.sectorConfig?.biome?.id || 'bunker';
+      const sporeCol =
+        biomeId === 'hospital'
+          ? 'rgba(56, 189, 248, 0.28)'
+          : biomeId === 'subway'
+            ? 'rgba(129, 140, 248, 0.28)'
+            : biomeId === 'reactor'
+              ? 'rgba(52, 211, 153, 0.32)'
+              : 'rgba(251, 191, 36, 0.24)';
+      const spanW = this.width / this.zoom + 120;
+      const spanH = this.height / this.zoom + 120;
+      const baseX = this.camX - spanW * 0.5;
+      const baseY = this.camY - spanH * 0.5;
+      ctx.save();
+      ctx.fillStyle = sporeCol;
+      for (let i = 0; i < 18; i++) {
+        const seedX = (i * 197.3 + state.time * (8 + (i % 4) * 3)) % spanW;
+        const seedY = (i * 131.7 - state.time * (5 + (i % 3) * 2.5)) % spanH;
+        const px = baseX + ((seedX + spanW) % spanW);
+        const py = baseY + ((seedY + spanH) % spanH);
+        const r = 1.1 + (i % 3) * 0.55;
+        ctx.globalAlpha = 0.22 + 0.18 * Math.sin(state.time * 2.2 + i);
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     for (const r of state.ripples) {
       ctx.save();
       ctx.globalAlpha = r.alpha * 0.85;

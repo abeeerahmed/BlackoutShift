@@ -19,7 +19,9 @@ import { GameRenderer } from './renderer.js';
 import { createRng, getDailyDateKey, getDailySeed } from './rng.js';
 import {
   ACHIEVEMENT_DEFS,
+  BUNDLE_DEFS,
   CONSUMABLE_DEFS,
+  DAILY_MISSION_DEFS,
   SHIFT_CONTRACTS,
   SUIT_DEFS,
   UPGRADE_DEFS,
@@ -54,7 +56,11 @@ const hudStaminaBar = document.getElementById('hudStaminaBar');
 const hudNoiseState = document.getElementById('hudNoiseState');
 const hudRigState = document.getElementById('hudRigState');
 const noiseEqBars = Array.from(document.querySelectorAll('#noiseEq i'));
-const tutorialBanner = document.getElementById('tutorialBanner');
+const coachBar = document.getElementById('coachBar');
+const coachDots = document.getElementById('coachDots');
+const coachTitle = document.getElementById('coachTitle');
+const coachSub = document.getElementById('coachSub');
+const btnSkipTutorial = document.getElementById('btnSkipTutorial');
 const extractBanner = document.getElementById('extractBanner');
 const extractText = document.getElementById('extractText');
 const hidingBanner = document.getElementById('hidingBanner');
@@ -107,13 +113,31 @@ const btnResumeRun = document.getElementById('btnResumeRun');
 const btnDailyRun = document.getElementById('btnDailyRun');
 const btnOpenCodex = document.getElementById('btnOpenCodex');
 const btnOpenSettings = document.getElementById('btnOpenSettings');
+const btnTutorialRun = document.getElementById('btnTutorialRun');
+const lobbyOpPortrait = document.getElementById('lobbyOpPortrait');
+const lobbyOpName = document.getElementById('lobbyOpName');
+const lobbyOpPerk = document.getElementById('lobbyOpPerk');
+const btnLobbySwitchOp = document.getElementById('btnLobbySwitchOp');
+const btnOpenMissions = document.getElementById('btnOpenMissions');
+const missionBadge = document.getElementById('missionBadge');
+const missionsOverlay = document.getElementById('missionsOverlay');
+const missionsBank = document.getElementById('missionsBank');
+const missionsGrid = document.getElementById('missionsGrid');
+const btnCloseMissions = document.getElementById('btnCloseMissions');
 
 const shopHeadline = document.getElementById('shopHeadline');
 const shopSubhead = document.getElementById('shopSubhead');
 const shopBank = document.getElementById('shopBank');
 const shopSummary = document.getElementById('shopSummary');
+const tabShopSuits = document.getElementById('tabShopSuits');
+const tabShopUpgrades = document.getElementById('tabShopUpgrades');
+const tabShopGear = document.getElementById('tabShopGear');
+const shopSuitsPane = document.getElementById('shopSuitsPane');
+const shopUpgradesPane = document.getElementById('shopUpgradesPane');
+const shopGearPane = document.getElementById('shopGearPane');
 const suitGrid = document.getElementById('suitGrid');
 const upgradeGrid = document.getElementById('upgradeGrid');
+const bundleGrid = document.getElementById('bundleGrid');
 const consumableGrid = document.getElementById('consumableGrid');
 const btnNextSector = document.getElementById('btnNextSector');
 const btnShareExtract = document.getElementById('btnShareExtract');
@@ -170,7 +194,6 @@ const touchSonarVal = document.getElementById('touchSonarVal');
 const btnTouchCrouch = document.getElementById('btnTouchCrouch');
 const touchCrouchVal = document.getElementById('touchCrouchVal');
 const btnTouchSprint = document.getElementById('btnTouchSprint');
-const btnTouchFlip = document.getElementById('btnTouchFlip');
 
 let save = loadSave();
 let currentSector = 1;
@@ -184,8 +207,9 @@ let packOpen = false;
 let touchOverride = null;
 let settingsReturnTo = 'title';
 let guideReturnTo = 'title';
+let shopMode = 'PREP';
+let shopActiveTab = 'suits';
 let resetConfirmPending = false;
-let lastAimTapTime = 0;
 let transitionTimeout = null;
 
 function detectAutoTouch() {
@@ -258,11 +282,18 @@ function applySettings() {
 function hideAllOverlays() {
   titleOverlay.classList.add('hidden');
   shopOverlay.classList.add('hidden');
+  missionsOverlay.classList.add('hidden');
   deathOverlay.classList.add('hidden');
   pauseOverlay.classList.add('hidden');
   codexOverlay.classList.add('hidden');
   settingsOverlay.classList.add('hidden');
   guideOverlay.classList.add('hidden');
+}
+
+function clearCoachHighlights() {
+  for (const el of [joyMove, btnTouchUse, btnTouchCrouch, btnTouchDecoy, btnPackToggle]) {
+    if (el) el.classList.remove('coach-highlight');
+  }
 }
 
 function setGameplayChromeVisible(visible) {
@@ -271,6 +302,8 @@ function setGameplayChromeVisible(visible) {
   touchControls.classList.toggle('hidden', !(visible && touchEnabled));
   if (!visible) {
     promptBar.classList.add('hidden');
+    if (coachBar) coachBar.classList.add('hidden');
+    clearCoachHighlights();
     packOpen = false;
     quickBar.classList.add('hidden');
     btnPackToggle.textContent = 'PACK ▲';
@@ -296,11 +329,105 @@ function syncSettingsLabels() {
   btnTitleMute.textContent = audio.muted ? 'MUTED' : 'SFX ON';
 }
 
+function ensureDailyMissions() {
+  const today = getDailyDateKey();
+  if (!save.missions || save.missions.dateKey !== today) {
+    save.missions = { dateKey: today, progress: {}, claimed: {} };
+    writeSave(save);
+  }
+}
+
+function advanceMissions({ loot = 0, tech = 0, extract = 0 } = {}) {
+  ensureDailyMissions();
+  const prog = save.missions.progress;
+  if (loot > 0) prog.m_loot = (prog.m_loot || 0) + loot;
+  if (tech > 0) prog.m_tech = (prog.m_tech || 0) + tech;
+  if (extract > 0) prog.m_extract = (prog.m_extract || 0) + extract;
+}
+
+function getClaimableMissionCount() {
+  ensureDailyMissions();
+  let count = 0;
+  for (const m of DAILY_MISSION_DEFS) {
+    const val = save.missions.progress?.[m.id] || 0;
+    const claimed = Boolean(save.missions.claimed?.[m.id]);
+    if (val >= m.goal && !claimed) count += 1;
+  }
+  return count;
+}
+
+function renderMissionsModal() {
+  ensureDailyMissions();
+  missionsBank.textContent = `$${save.bankedCash}`;
+  missionsGrid.innerHTML = '';
+  for (const m of DAILY_MISSION_DEFS) {
+    const val = Math.min(m.goal, save.missions.progress?.[m.id] || 0);
+    const claimed = Boolean(save.missions.claimed?.[m.id]);
+    const ready = val >= m.goal && !claimed;
+    const pct = Math.round((val / m.goal) * 100);
+    const card = document.createElement('div');
+    card.className = `mission-card${ready ? ' ready' : ''}`;
+    card.innerHTML = `
+      <div>
+        <div class="upgrade-top">
+          <span class="upgrade-title">${m.name}</span>
+          <span class="upgrade-lvl">+$${m.reward}</span>
+        </div>
+        <p class="upgrade-desc">${m.desc} (${val}/${m.goal})</p>
+        <div class="mission-prog-track"><div class="mission-prog-fill" style="width:${pct}%"></div></div>
+      </div>
+    `;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'upgrade-btn';
+    if (claimed) {
+      btn.textContent = 'CLAIMED ✓';
+      btn.disabled = true;
+    } else if (ready) {
+      btn.textContent = `CLAIM REWARD +$${m.reward}`;
+      btn.addEventListener('click', () => {
+        audio.unlock();
+        save.missions.claimed[m.id] = true;
+        save.bankedCash += m.reward;
+        writeSave(save);
+        audio.playExtractSuccess();
+        showToast(`Mission Reward Claimed: +$${m.reward}!`, 2.6);
+        renderMissionsModal();
+      });
+    } else {
+      btn.textContent = `IN PROGRESS (${val}/${m.goal})`;
+      btn.disabled = true;
+    }
+    card.appendChild(btn);
+    missionsGrid.appendChild(card);
+  }
+}
+
 function refreshTitleUI() {
+  ensureDailyMissions();
   titleBank.textContent = `$${save.bankedCash}`;
   titleBestPill.innerHTML = `BEST <strong>S${String(save.bestSector).padStart(2, '0')}</strong>`;
   titleRankPill.innerHTML = `RANK <strong>${getCareerRank(save.totalExtracts)}</strong>`;
   titleStreakPill.innerHTML = `STREAK <strong>${save.streak || 0}</strong>`;
+
+  // Update Lobby 3D Operator Showcase Card
+  const activeOp = SUIT_DEFS.find((s) => s.id === save.equippedSuit) || SUIT_DEFS[0];
+  if (lobbyOpPortrait) lobbyOpPortrait.src = `./assets/portrait_${activeOp.id}.png`;
+  if (lobbyOpName) lobbyOpName.textContent = `${activeOp.codename} • ${activeOp.role.toUpperCase()}`;
+  if (lobbyOpPerk) lobbyOpPerk.textContent = activeOp.perk;
+
+  // Highlight Interactive Tutorial for brand-new players
+  if (btnTutorialRun) {
+    btnTutorialRun.textContent = save.tutorialDone ? 'TUTORIAL' : 'START TUTORIAL';
+    btnTutorialRun.classList.toggle('dock-pulse', !save.tutorialDone);
+  }
+
+  // Daily Missions claimable badge
+  const claimable = getClaimableMissionCount();
+  if (missionBadge) {
+    missionBadge.textContent = String(claimable);
+    missionBadge.classList.toggle('hidden', claimable <= 0);
+  }
 
   const mid = loadMidRun();
   if (mid && mid.sector > 0) {
@@ -314,16 +441,51 @@ function refreshTitleUI() {
   const dailyDone = save.dailyBest.dateKey === today && save.dailyBest.score > 0;
   btnDailyRun.textContent = dailyDone ? `DAILY ($${save.dailyBest.score})` : 'DAILY SHIFT';
   titleStats.textContent = touchEnabled
-    ? `Extractions: ${save.totalExtracts} • Left stick: Walk • Tap SNEAK to crouch • Hold RUN to sprint • Drag right side to aim`
-    : `Extractions: ${save.totalExtracts} • WASD Move • Mouse Aim • [V] Beam Mode • [R] 180° Flip • [E] Use`;
+    ? `Extractions: ${save.totalExtracts} • Left stick: Walk & Auto-Aim Light • Tap SNEAK • Hold RUN • USE on right`
+    : `Extractions: ${save.totalExtracts} • WASD Move • Mouse Aim • [V] Beam Mode • [E] Use • [G] Bolt • [Q] Sonar`;
   syncSettingsLabels();
 }
 
-function renderShop(mode) {
+const UPGRADE_ICON_MAP = {
+  battery: { sheet: 'ico-items', idx: 4 },
+  beam: { sheet: 'ico-fx', idx: 0 },
+  boots: { sheet: 'ico-props', idx: 6 },
+  stamina: { sheet: 'ico-items', idx: 1 },
+  decoys: { sheet: 'ico-props', idx: 11 },
+};
+
+const CONSUMABLE_ICON_MAP = {
+  flare: { sheet: 'ico-fx', idx: 0 },
+  emp: { sheet: 'ico-props', idx: 13 },
+  cell: { sheet: 'ico-items', idx: 4 },
+  adrenaline: { sheet: 'ico-items', idx: 1 },
+  sensor: { sheet: 'ico-props', idx: 12 },
+  smoke: { sheet: 'ico-fx', idx: 5 },
+};
+
+function switchShopTab(tab) {
+  shopActiveTab = tab;
+  tabShopSuits.classList.toggle('active', tab === 'suits');
+  tabShopUpgrades.classList.toggle('active', tab === 'upgrades');
+  tabShopGear.classList.toggle('active', tab === 'gear');
+  shopSuitsPane.classList.toggle('hidden', tab !== 'suits');
+  shopUpgradesPane.classList.toggle('hidden', tab !== 'upgrades');
+  shopGearPane.classList.toggle('hidden', tab !== 'gear');
+}
+
+function renderStatBar(label, val) {
+  const pct = Math.min(100, Math.max(15, (val / 5) * 100));
+  return `<div class="op-stat-row"><span>${label}</span><div class="op-stat-track"><div class="op-stat-fill" style="width:${pct}%"></div></div></div>`;
+}
+
+function renderShop(mode, initialTab = null) {
+  shopMode = mode;
+  if (initialTab) shopActiveTab = initialTab;
   hideAllOverlays();
   shopOverlay.classList.remove('hidden');
   setGameplayChromeVisible(false);
   audio.setAmbient(false);
+  switchShopTab(shopActiveTab);
 
   shopBank.textContent = `$${save.bankedCash}`;
   btnShareExtract.classList.toggle('hidden', mode !== 'EXTRACTED' || !lastReport);
@@ -333,9 +495,9 @@ function renderShop(mode) {
     shopHeadline.textContent = lastReport?.isDaily
       ? `DAILY SHIFT EXTRACTED (+$${lastReport.cash})`
       : prevSec === 0
-        ? `TRAINING COMPLETE (+$${lastReport?.cash || 0})`
+        ? `TUTORIAL COMPLETE (+$${lastReport?.cash || 0})`
         : `SECTOR ${String(prevSec).padStart(2, '0')} EXTRACTED (+$${lastReport?.cash || 0})`;
-    shopSubhead.textContent = 'GEAR UPGRADE TERMINAL';
+    shopSubhead.textContent = 'ARMORY & OPERATORS';
     const extras = [];
     if (lastReport?.surplusBonus > 0) extras.push(`Surplus +$${lastReport.surplusBonus}`);
     if (lastReport?.contractBonus > 0) {
@@ -344,38 +506,48 @@ function renderShop(mode) {
     if (lastReport?.streakBonus > 0) extras.push(`Streak +$${lastReport.streakBonus}`);
     if (lastReport?.closeCallBonus > 0) extras.push(`Close Calls +$${lastReport.closeCallBonus}`);
     const bonusLine = extras.length > 0 ? ` (${extras.join(', ')})` : '';
-    shopSummary.textContent = `Base $${lastReport?.baseBag || 0}${bonusLine} • Streak: ${save.streak || 0}. Equip suits or stock gear.`;
+    shopSummary.textContent = `Base $${lastReport?.baseBag || 0}${bonusLine} • Streak: ${save.streak || 0}. Unlock Operators, Rig Upgrades & Supply Crates.`;
     btnNextSector.textContent = `DESCEND TO SECTOR ${String(currentSector).padStart(2, '0')}`;
   } else {
-    shopHeadline.textContent = 'ARMORY & PREP';
-    shopSubhead.textContent = 'GEAR UPGRADE TERMINAL';
-    shopSummary.textContent = 'Spend banked credits on 3D operator suits, rig upgrades, or field gear.';
-    btnNextSector.textContent = `DESCEND TO SECTOR ${String(currentSector).padStart(2, '0')}`;
+    shopHeadline.textContent = 'ARMORY & STORE';
+    shopSubhead.textContent = 'OPERATORS, UPGRADES & GEAR';
+    shopSummary.textContent = 'Recruit 6 playable 3D Operators, upgrade your rig, or stock discounted Supply Crates.';
+    btnNextSector.textContent = `PLAY SECTOR ${String(currentSector).padStart(2, '0')}`;
   }
 
+  // Tab 1: 6 Playable 3D Operators with Studio Portraits & Stat Bars
   suitGrid.innerHTML = '';
   for (const def of SUIT_DEFS) {
     const owned = Boolean(save.ownedSuits?.[def.id]);
     const equipped = save.equippedSuit === def.id;
     const card = document.createElement('div');
-    card.className = 'upgrade-card';
+    card.className = `shop-op-card${equipped ? ' equipped' : ''}`;
+    card.style.setProperty('--op-accent', def.accent || '#f59e0b');
     card.innerHTML = `
-      <div>
-        <div class="upgrade-top">
-          <span class="upgrade-title">${def.name}</span>
-          <span class="upgrade-lvl">${equipped ? 'EQUIPPED' : owned ? 'OWNED' : `$${def.cost}`}</span>
+      <div class="shop-op-top">
+        <img class="op-portrait-lg" src="./assets/portrait_${def.id}.png" alt="${def.name}" />
+        <div class="shop-op-meta">
+          <div class="shop-op-code">${def.codename} • ${def.role.toUpperCase()}</div>
+          <div class="shop-op-name">${def.name}</div>
+          <span class="op-perk-pill">${def.perk}</span>
         </div>
-        <p class="upgrade-desc">${def.desc}</p>
       </div>
+      <div class="op-stat-bars">
+        ${renderStatBar('SPD', def.stats.speed)}
+        ${renderStatBar('STLT', def.stats.stealth)}
+        ${renderStatBar('SHLD', def.stats.shield)}
+        ${renderStatBar('BAT', def.stats.battery)}
+      </div>
+      <p class="upgrade-desc">${def.desc}</p>
     `;
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'upgrade-btn';
     if (equipped) {
-      btn.textContent = 'ACTIVE RIG';
+      btn.textContent = 'EQUIPPED ✓';
       btn.disabled = true;
     } else if (owned) {
-      btn.textContent = 'EQUIP SUIT';
+      btn.textContent = 'EQUIP OPERATOR';
       btn.addEventListener('click', () => {
         audio.unlock();
         save.equippedSuit = def.id;
@@ -384,7 +556,7 @@ function renderShop(mode) {
         renderShop(mode);
       });
     } else {
-      btn.textContent = `UNLOCK — $${def.cost}`;
+      btn.textContent = `RECRUIT — $${def.cost}`;
       btn.disabled = save.bankedCash < def.cost;
       btn.addEventListener('click', () => {
         audio.unlock();
@@ -393,7 +565,8 @@ function renderShop(mode) {
         save.ownedSuits[def.id] = true;
         save.equippedSuit = def.id;
         writeSave(save);
-        audio.playPickup(false);
+        audio.playExtractSuccess();
+        showToast(`${def.codename} (${def.name}) recruited & equipped!`, 2.6);
         renderShop(mode);
       });
     }
@@ -401,17 +574,29 @@ function renderShop(mode) {
     suitGrid.appendChild(card);
   }
 
+  // Tab 2: 5 Permanent Upgrades with 3D PNG Icons & Glowing Level Pips
   upgradeGrid.innerHTML = '';
   for (const def of UPGRADE_DEFS) {
     const lvl = save.upgrades[def.id] || 0;
     const cost = getUpgradeCost(def, lvl);
+    const ico = UPGRADE_ICON_MAP[def.id] || { sheet: 'ico-items', idx: 0 };
+    let pipsHtml = '';
+    for (let i = 0; i < def.maxLevel; i++) {
+      pipsHtml += `<span class="level-pip${i < lvl ? ' filled' : ''}"></span>`;
+    }
     const card = document.createElement('div');
     card.className = 'upgrade-card';
     card.innerHTML = `
       <div>
-        <div class="upgrade-top">
-          <span class="upgrade-title">${def.name}</span>
-          <span class="upgrade-lvl">LVL ${lvl}/${def.maxLevel}</span>
+        <div class="upgrade-head-row">
+          <span class="sprite-ico sprite-ico-sm ${ico.sheet}" style="--idx:${ico.idx};"></span>
+          <div class="upgrade-head-body">
+            <div class="upgrade-top">
+              <span class="upgrade-title">${def.name}</span>
+              <span class="upgrade-lvl">LVL ${lvl}/${def.maxLevel}</span>
+            </div>
+            <div class="level-pips">${pipsHtml}</div>
+          </div>
         </div>
         <p class="upgrade-desc">${def.desc}</p>
       </div>
@@ -420,7 +605,7 @@ function renderShop(mode) {
     btn.type = 'button';
     btn.className = 'upgrade-btn';
     if (cost === null) {
-      btn.textContent = 'MAXED OUT';
+      btn.textContent = 'MAXED OUT ✓';
       btn.disabled = true;
     } else {
       btn.textContent = `UPGRADE — $${cost}`;
@@ -439,18 +624,76 @@ function renderShop(mode) {
     upgradeGrid.appendChild(card);
   }
 
+  // Tab 3a: Discounted Supply Crate Bundles
+  bundleGrid.innerHTML = '';
+  for (const b of BUNDLE_DEFS) {
+    const card = document.createElement('div');
+    card.className = 'upgrade-card bundle-card';
+    card.innerHTML = `
+      <div>
+        <div class="upgrade-head-row">
+          <span class="sprite-ico sprite-ico-sm ico-items" style="--idx:3;"></span>
+          <div class="upgrade-head-body">
+            <div class="upgrade-top">
+              <span class="upgrade-title">${b.name}</span>
+              <span class="bundle-save-badge">${b.saveText}</span>
+            </div>
+            <p class="upgrade-desc">${b.desc}</p>
+          </div>
+        </div>
+      </div>
+    `;
+    const canFit = Object.entries(b.items).some(([id]) => {
+      const cdef = CONSUMABLE_DEFS.find((c) => c.id === id);
+      return (save.inventory[id] || 0) < (cdef ? cdef.maxCarry : 3);
+    });
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'upgrade-btn';
+    if (!canFit) {
+      btn.textContent = 'PACK STOCK FULL';
+      btn.disabled = true;
+    } else {
+      btn.textContent = `BUY CRATE — $${b.cost}`;
+      btn.disabled = save.bankedCash < b.cost;
+      btn.addEventListener('click', () => {
+        audio.unlock();
+        if (save.bankedCash < b.cost) return;
+        save.bankedCash -= b.cost;
+        for (const [id, qty] of Object.entries(b.items)) {
+          const cdef = CONSUMABLE_DEFS.find((c) => c.id === id);
+          const cap = cdef ? cdef.maxCarry : 3;
+          save.inventory[id] = Math.min(cap, (save.inventory[id] || 0) + qty);
+        }
+        writeSave(save);
+        audio.playPickup(true);
+        showToast(`Purchased ${b.name}!`, 2.2);
+        renderShop(mode);
+      });
+    }
+    card.appendChild(btn);
+    bundleGrid.appendChild(card);
+  }
+
+  // Tab 3b: Single-Run Consumables with Real 3D PNG Icons
   consumableGrid.innerHTML = '';
   for (const def of CONSUMABLE_DEFS) {
     const count = save.inventory[def.id] || 0;
+    const ico = CONSUMABLE_ICON_MAP[def.id] || { sheet: 'ico-items', idx: 0 };
     const card = document.createElement('div');
     card.className = 'upgrade-card';
     card.innerHTML = `
       <div>
-        <div class="upgrade-top">
-          <span class="upgrade-title">[${def.key}] ${def.name}</span>
-          <span class="upgrade-lvl">OWNED ${count}/${def.maxCarry}</span>
+        <div class="upgrade-head-row">
+          <span class="sprite-ico sprite-ico-sm ${ico.sheet}" style="--idx:${ico.idx};"></span>
+          <div class="upgrade-head-body">
+            <div class="upgrade-top">
+              <span class="upgrade-title">[${def.key}] ${def.name}</span>
+              <span class="upgrade-lvl">${count}/${def.maxCarry}</span>
+            </div>
+            <p class="upgrade-desc">${def.desc}</p>
+          </div>
         </div>
-        <p class="upgrade-desc">${def.desc}</p>
       </div>
     `;
     const btn = document.createElement('button');
@@ -593,9 +836,7 @@ function startSector(sectorNum, daily = false) {
   audio.playElevatorDescent();
   playTransition(cfg);
 
-  if (currentSector === 0) {
-    showToast('TRAINING: Follow the objective banner!', 3.2);
-  } else {
+  if (currentSector !== 0) {
     const cTag = cfg.contract.id !== 'standard' ? ` • ${cfg.contract.name}` : '';
     showToast(
       `${cfg.isDaily ? 'DAILY SHIFT' : `SECTOR ${String(currentSector).padStart(2, '0')}`} (${cfg.biome.name}) — Quota $${cfg.quota}${cTag}`,
@@ -855,11 +1096,35 @@ function updateHUD() {
   btnTouchUse.classList.toggle('active', Boolean(runState.prompt) && !isBlockedPrompt);
   btnTouchUse.classList.toggle('blocked', isBlockedPrompt);
 
-  if (runState.tutorialHint) {
-    tutorialBanner.textContent = runState.tutorialHint;
-    tutorialBanner.classList.remove('hidden');
+  if (runState.tutorialObj && runState.map.isTutorial) {
+    const obj = runState.tutorialObj;
+    coachBar.classList.remove('hidden');
+    coachTitle.textContent = obj.title;
+    coachSub.textContent = obj.sub;
+    let dotsHtml = '';
+    for (let i = 1; i <= obj.total; i++) {
+      const cls = i < obj.step ? 'done' : i === obj.step ? 'active' : '';
+      dotsHtml += `<span class="coach-dot ${cls}"></span>`;
+    }
+    if (coachDots.dataset.step !== String(obj.step)) {
+      coachDots.innerHTML = dotsHtml;
+      coachDots.dataset.step = String(obj.step);
+    }
+    clearCoachHighlights();
+    const mapCtrl = {
+      move: joyMove,
+      use: btnTouchUse,
+      crouch: btnTouchCrouch,
+      bolt: btnTouchDecoy,
+      pack: btnPackToggle,
+    };
+    const targetEl = mapCtrl[obj.control];
+    if (targetEl && touchEnabled && !runState.paused) {
+      targetEl.classList.add('coach-highlight');
+    }
   } else {
-    tutorialBanner.classList.add('hidden');
+    coachBar.classList.add('hidden');
+    clearCoachHighlights();
   }
 
   if (runState.extraction.active) {
@@ -1019,6 +1284,11 @@ function handleEvents(events) {
       save.stats.terminalsHacked = (save.stats.terminalsHacked || 0) + (runState.player.hackCount || 0);
       if (runState.player.usedVault) save.stats.vaultsOpened = (save.stats.vaultsOpened || 0) + 1;
       save.stats.closeCalls = (save.stats.closeCalls || 0) + (runState.closeCalls || 0);
+      advanceMissions({
+        loot: runState.player.lootGrabbedCount || 0,
+        tech: (runState.player.disarmCount || 0) + (runState.player.hackCount || 0),
+        extract: prevSector > 0 ? 1 : 0,
+      });
       recordSeenBestiary();
 
       if (prevSector === 0) {
@@ -1041,6 +1311,11 @@ function handleEvents(events) {
     } else if (ev.type === 'dead') {
       clearMidRun();
       save.streak = 0;
+      advanceMissions({
+        loot: runState.player.lootGrabbedCount || 0,
+        tech: (runState.player.disarmCount || 0) + (runState.player.hackCount || 0),
+        extract: 0,
+      });
       recordSeenBestiary();
       const killerType = runState.killer?.type || 'stalker';
       if (save.bestiary[killerType]) {
@@ -1090,15 +1365,27 @@ function tick(now) {
     }
 
     let aimAngle = runState.player.aimAngle;
-    if (touchState.aimAngle !== null) {
-      aimAngle = touchState.aimAngle;
-    } else if (touchState.aimHoldTimer > 0 && touchState.lastManualAim !== null) {
-      aimAngle = touchState.lastManualAim;
+    const moveMag = Math.hypot(mx, my);
+    const smoothAim = (target, rate = 14) => {
+      const diff = ((target - runState.player.aimAngle + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      return runState.player.aimAngle + diff * Math.min(1, rate * dt);
+    };
+    if (touchEnabled) {
+      if (moveMag > 0.12) {
+        // Mobile auto-rotating flashlight follows the walk joystick smoothly!
+        touchState.aimHoldTimer = 0;
+        touchState.lastManualAim = null;
+        aimAngle = smoothAim(Math.atan2(my, mx), 14);
+      } else if (touchState.aimAngle !== null) {
+        aimAngle = smoothAim(touchState.aimAngle, 16);
+      } else if (touchState.aimHoldTimer > 0 && touchState.lastManualAim !== null) {
+        aimAngle = smoothAim(touchState.lastManualAim, 14);
+      }
     } else if (mouse.active) {
       const worldPt = renderer.screenToWorld(mouse.x, mouse.y);
       aimAngle = Math.atan2(worldPt.y - runState.player.y, worldPt.x - runState.player.x);
-    } else if (Math.hypot(mx, my) > 0.15) {
-      aimAngle = Math.atan2(my, mx);
+    } else if (moveMag > 0.15) {
+      aimAngle = smoothAim(Math.atan2(my, mx), 14);
     }
 
     const input = {
@@ -1186,6 +1473,12 @@ window.addEventListener('keydown', (e) => {
   if (!runState || runState.phase !== 'PLAYING') return;
 
   if (e.code === 'Escape' || e.code === 'KeyP') {
+    if (!missionsOverlay.classList.contains('hidden')) {
+      missionsOverlay.classList.add('hidden');
+      refreshTitleUI();
+      titleOverlay.classList.remove('hidden');
+      return;
+    }
     if (!guideOverlay.classList.contains('hidden')) {
       guideOverlay.classList.add('hidden');
       if (guideReturnTo === 'pause') pauseOverlay.classList.remove('hidden');
@@ -1203,7 +1496,6 @@ window.addEventListener('keydown', (e) => {
 
   if (e.code === 'KeyF') triggerFlashlight(runState);
   else if (e.code === 'KeyV') cycleBeamMode(runState);
-  else if (e.code === 'KeyR') performQuickFlip();
   else if (e.code === 'KeyE' || e.code === 'Space') {
     e.preventDefault();
     performInteract(runState);
@@ -1356,15 +1648,7 @@ function releasePointerStick(e) {
       nowMs - touchState.aimStartTime < 220 &&
       Math.hypot(e.clientX - touchState.aimOriginX, e.clientY - touchState.aimOriginY) < 12;
     if (quickTap) {
-      const interacted = tryTapInteract(e.clientX, e.clientY);
-      if (!interacted) {
-        if (nowMs - lastAimTapTime < 280 && runState && !runState.paused) {
-          performQuickFlip();
-          lastAimTapTime = 0;
-        } else {
-          lastAimTapTime = nowMs;
-        }
-      }
+      tryTapInteract(e.clientX, e.clientY);
     }
     touchState.aimId = null;
     touchState.aimAngle = null;
@@ -1428,11 +1712,12 @@ if (btnTouchSprint) {
   btnTouchSprint.addEventListener('pointerleave', stopSprint);
 }
 
-if (btnTouchFlip) {
-  btnTouchFlip.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
+if (btnSkipTutorial) {
+  btnSkipTutorial.addEventListener('click', () => {
     audio.unlock();
-    performQuickFlip();
+    save.tutorialDone = true;
+    writeSave(save);
+    startSector(1, false);
   });
 }
 
@@ -1484,12 +1769,38 @@ btnAbortRun.addEventListener('click', () => {
 btnResumeRun.addEventListener('click', () => resumeSavedShift());
 document.getElementById('btnStartRun').addEventListener('click', () => startSector(1, false));
 btnDailyRun.addEventListener('click', () => startSector(1, true));
-document.getElementById('btnTutorialRun').addEventListener('click', () => startSector(0, false));
+btnTutorialRun.addEventListener('click', () => startSector(0, false));
 document.getElementById('btnOpenShopFromTitle').addEventListener('click', () => {
   audio.unlock();
   currentSector = 1;
-  renderShop('PREP');
+  renderShop('PREP', 'suits');
 });
+if (btnLobbySwitchOp) {
+  btnLobbySwitchOp.addEventListener('click', () => {
+    audio.unlock();
+    currentSector = 1;
+    renderShop('PREP', 'suits');
+  });
+}
+tabShopSuits.addEventListener('click', () => switchShopTab('suits'));
+tabShopUpgrades.addEventListener('click', () => switchShopTab('upgrades'));
+tabShopGear.addEventListener('click', () => switchShopTab('gear'));
+
+if (btnOpenMissions) {
+  btnOpenMissions.addEventListener('click', () => {
+    audio.unlock();
+    hideAllOverlays();
+    renderMissionsModal();
+    missionsOverlay.classList.remove('hidden');
+  });
+}
+if (btnCloseMissions) {
+  btnCloseMissions.addEventListener('click', () => {
+    hideAllOverlays();
+    refreshTitleUI();
+    titleOverlay.classList.remove('hidden');
+  });
+}
 
 btnOpenCodex.addEventListener('click', () => {
   audio.unlock();

@@ -33,7 +33,16 @@
     </div>
 
     <div class="hud-center">
-      <div id="tutorialBanner" class="tutorial-banner hidden"></div>
+      <div id="coachBar" class="coach-bar hidden">
+        <div class="coach-main">
+          <div class="coach-head">
+            <div id="coachDots" class="coach-dots" aria-hidden="true"></div>
+            <strong id="coachTitle">WALK TO DATA DRIVE</strong>
+          </div>
+          <div id="coachSub" class="coach-sub">Follow golden arrows on floor</div>
+        </div>
+        <button id="btnSkipTutorial" class="coach-skip" type="button">SKIP</button>
+      </div>
       <div id="extractBanner" class="extract-banner hidden">
         <span class="pulse-dot"></span>
         <span id="extractText">ELEVATOR ARRIVING: 12.0s</span>
@@ -100,9 +109,6 @@
 
     <!-- Landscape Right-Hand Action Cluster -->
     <div class="thumb-arc">
-      <button id="btnTouchFlip" class="arc-btn arc-flip" type="button">
-        <span>180°</span>
-      </button>
       <button id="btnTouchSonar" class="arc-btn arc-sonar" type="button">
         <span>SONAR</span>
         <small id="touchSonarVal">RDY</small>
@@ -144,52 +150,94 @@
       </div>
 
       <div class="lobby-hero">
-        <span class="lobby-kicker">FLASHLIGHT STEALTH-HORROR EXTRACTION</span>
-        <h1>BLACKOUT <span>SHIFT</span></h1>
-        <p class="lobby-tagline">Loot the dark. Outsmart the sound. Survive the lift.</p>
+        <div class="lobby-hero-row">
+          <div class="lobby-title-col">
+            <span class="lobby-kicker">FLASHLIGHT STEALTH-HORROR EXTRACTION</span>
+            <h1>BLACKOUT <span>SHIFT</span></h1>
+            <p class="lobby-tagline">Loot the dark. Outsmart the sound. Survive the lift.</p>
+          </div>
+          <div id="lobbyHeroCard" class="operator-card">
+            <img id="lobbyOpPortrait" class="op-portrait-sm" src="./assets/portrait_scavenger.png" alt="Active Operator" />
+            <div class="op-card-info">
+              <span class="op-card-lbl">ACTIVE OPERATOR</span>
+              <strong id="lobbyOpName">VEX • SCAVENGER</strong>
+              <small id="lobbyOpPerk">Balanced • Free Flare</small>
+            </div>
+            <button id="btnLobbySwitchOp" class="op-switch-btn" type="button">SWITCH</button>
+          </div>
+        </div>
       </div>
 
       <div class="lobby-bottom">
         <button id="btnResumeRun" class="cta-resume hidden" type="button">RESUME SAVED SHIFT</button>
         <button id="btnStartRun" class="cta-play" type="button">PLAY SECTOR 01</button>
         <div class="lobby-dock">
-          <button id="btnOpenGuide" class="dock-btn dock-accent" type="button">HOW TO PLAY</button>
+          <button id="btnTutorialRun" class="dock-btn dock-accent" type="button">TUTORIAL</button>
+          <button id="btnOpenShopFromTitle" class="dock-btn" type="button">SHOP &amp; HEROES</button>
+          <button id="btnOpenMissions" class="dock-btn" type="button">MISSIONS <span id="missionBadge" class="badge-dot hidden"></span></button>
           <button id="btnDailyRun" class="dock-btn" type="button">DAILY SHIFT</button>
-          <button id="btnOpenShopFromTitle" class="dock-btn" type="button">ARMORY</button>
+          <button id="btnOpenGuide" class="dock-btn" type="button">FIELD GUIDE</button>
           <button id="btnOpenCodex" class="dock-btn" type="button">CODEX</button>
           <button id="btnOpenSettings" class="dock-btn" type="button">SETTINGS</button>
-          <button id="btnTutorialRun" class="dock-btn" type="button">TRAINING</button>
           <button id="btnInstallApp" class="dock-btn hidden" type="button">INSTALL APP</button>
           <a id="btnDownloadApk" class="dock-btn hidden" href="./dist/BLACKOUT-SHIFT-debug.apk" download="BLACKOUT-SHIFT.apk">GET APK</a>
         </div>
-        <p class="lobby-meta" id="titleStats">Extractions: 0 • Drag left thumb softly to sneak, push outer ring to sprint</p>
+        <p class="lobby-meta" id="titleStats">Extractions: 0 • Left stick: Walk • SNEAK/RUN/USE on right cluster</p>
       </div>
     </div>
   </section>
 
-  <!-- Extraction Success / Gear Shop Overlay -->
+  <!-- Play-Store 3-Tab Armory / Operator Storefront Overlay -->
   <section id="shopOverlay" class="overlay hidden">
     <div class="panel panel-wide">
       <div class="tag-row">
         <span class="success-tag" id="shopHeadline">EXTRACTION COMPLETE</span>
         <span class="bank-tag">CREDITS: <strong id="shopBank">$0</strong></span>
       </div>
-      <h2 id="shopSubhead">GEAR UPGRADE TERMINAL</h2>
+      <h2 id="shopSubhead">ARMORY &amp; OPERATORS</h2>
       <p id="shopSummary" class="subtitle"></p>
 
-      <h3 class="section-lbl">3D OPERATOR SUITS</h3>
-      <div id="suitGrid" class="upgrade-grid"></div>
+      <div class="tab-row shop-tabs">
+        <button id="tabShopSuits" class="tab-btn active" type="button">OPERATORS (6)</button>
+        <button id="tabShopUpgrades" class="tab-btn" type="button">UPGRADES (5)</button>
+        <button id="tabShopGear" class="tab-btn" type="button">GEAR &amp; CRATES</button>
+      </div>
 
-      <h3 class="section-lbl">PERMANENT RIG UPGRADES</h3>
-      <div id="upgradeGrid" class="upgrade-grid"></div>
+      <div id="shopSuitsPane" class="shop-pane">
+        <div id="suitGrid" class="op-shop-grid"></div>
+      </div>
 
-      <h3 class="section-lbl">SINGLE-RUN FIELD CONSUMABLES</h3>
-      <div id="consumableGrid" class="upgrade-grid"></div>
+      <div id="shopUpgradesPane" class="shop-pane hidden">
+        <div id="upgradeGrid" class="upgrade-grid"></div>
+      </div>
+
+      <div id="shopGearPane" class="shop-pane hidden">
+        <h3 class="section-lbl">SUPPLY CRATE BUNDLES (DISCOUNTED)</h3>
+        <div id="bundleGrid" class="upgrade-grid"></div>
+        <h3 class="section-lbl">SINGLE-RUN FIELD GEAR</h3>
+        <div id="consumableGrid" class="upgrade-grid"></div>
+      </div>
 
       <div class="panel-actions">
         <button id="btnNextSector" class="btn-primary" type="button">DESCEND TO NEXT SECTOR</button>
         <button id="btnShareExtract" class="btn-accent hidden" type="button">SHARE REPORT CARD</button>
         <button id="btnBackTitle" class="btn-secondary" type="button">LOBBY</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Daily Missions / Bounties Overlay -->
+  <section id="missionsOverlay" class="overlay hidden">
+    <div class="panel panel-wide">
+      <div class="tag-row">
+        <span class="hazard-tag">DAILY BOUNTIES</span>
+        <span class="bank-tag">CREDITS: <strong id="missionsBank">$0</strong></span>
+      </div>
+      <h2>DAILY MISSIONS</h2>
+      <p id="missionsResetNote" class="subtitle">Complete shift objectives to claim bonus cash for new Operators &amp; Crates.</p>
+      <div id="missionsGrid" class="missions-grid"></div>
+      <div class="panel-actions">
+        <button id="btnCloseMissions" class="btn-primary" type="button">CLOSE MISSIONS</button>
       </div>
     </div>
   </section>
@@ -255,7 +303,7 @@
       </div>
 
       <p class="meta-line" style="margin-bottom:14px;">
-        Desktop: <kbd>WASD</kbd> Move • <kbd>Mouse</kbd> Aim • <kbd>F</kbd> Light • <kbd>V</kbd> Beam Mode • <kbd>R</kbd> 180° Flip • <kbd>C</kbd> Crouch • <kbd>Shift</kbd> Run • <kbd>E</kbd> Use • <kbd>G</kbd> Bolt • <kbd>Q</kbd> Sonar • <kbd>1-6</kbd> Pack • <kbd>X</kbd> Drop
+        Desktop: <kbd>WASD</kbd> Move • <kbd>Mouse</kbd> Aim • <kbd>F</kbd> Light • <kbd>V</kbd> Beam Mode • <kbd>C</kbd> Crouch • <kbd>Shift</kbd> Run • <kbd>E</kbd> Use • <kbd>G</kbd> Bolt • <kbd>Q</kbd> Sonar • <kbd>1-6</kbd> Pack • <kbd>X</kbd> Drop
       </p>
 
       <div class="panel-actions">
@@ -281,90 +329,145 @@
 
       <div id="guideBasicsPane" class="guide-pane">
         <div class="guide-steps">
-          <div class="guide-step"><span>01</span><div><strong>LOOT TO QUOTA</strong><p>Explore dark rooms to grab Drives, Cells &amp; Cores until your bag meets the Sector Quota (e.g. $200 in Sector 01).</p></div></div>
-          <div class="guide-step"><span>02</span><div><strong>STEALTH &amp; RIG SHIELD</strong><p>Use <strong>SNEAK</strong> over glass/traps. Your suit starts with <strong>RIG 2/2</strong>: the 1st monster hit shocks &amp; stuns the attacker so you can escape — the 2nd hit is fatal!</p></div></div>
-          <div class="guide-step"><span>03</span><div><strong>CALL LIFT &amp; SURVIVE</strong><p>Return to the Lift Bay console and press <strong>USE / LIFT</strong>. Hold out while the alarm draws monsters (9–12s), then step inside to extract &amp; bank cash.</p></div></div>
-          <div class="guide-step"><span>04</span><div><strong>UPGRADE &amp; DESCEND</strong><p>Spend banked cash in the <strong>ARMORY</strong> on 3D Suits, permanent upgrades, and Pack gadgets before deeper Sectors.</p></div></div>
+          <div class="guide-vis-card">
+            <span class="sprite-ico ico-items" style="--idx: 2;"></span>
+            <div>
+              <strong>01. GRAB LOOT TO QUOTA</strong>
+              <div class="guide-chips"><span>DATA $75</span><span>CORE $260</span></div>
+            </div>
+          </div>
+          <div class="guide-vis-card">
+            <span class="sprite-ico ico-props" style="--idx: 11;"></span>
+            <div>
+              <strong>02. SNEAK &amp; RIG SHIELD</strong>
+              <div class="guide-chips"><span>RIG 2/2 SHIELD</span><span>SNEAK = SILENT</span></div>
+            </div>
+          </div>
+          <div class="guide-vis-card">
+            <span class="sprite-ico ico-props" style="--idx: 0;"></span>
+            <div>
+              <strong>03. HIDE OR DISTRACT</strong>
+              <div class="guide-chips"><span>LOCKERS</span><span>BOLT LURES</span></div>
+            </div>
+          </div>
+          <div class="guide-vis-card">
+            <span class="sprite-ico ico-props" style="--idx: 9;"></span>
+            <div>
+              <strong>04. CALL LIFT &amp; EXTRACT</strong>
+              <div class="guide-chips"><span>HOLD 9-12s</span><span>BANK CASH</span></div>
+            </div>
+          </div>
         </div>
         <div class="intel-grid" style="margin-top:8px;">
           <div class="intel-card">
             <h3>MOBILE LANDSCAPE CONTROLS</h3>
-            <p><strong>Left Stick:</strong> Smooth Walk • <strong>SNEAK:</strong> Tap ON/OFF for silent crouch &amp; trap disarm • <strong>RUN:</strong> Hold to sprint • <strong>Drag Right Side:</strong> Aim flashlight • <strong>USE:</strong> Grab / Open / Hide / Lift • <strong>180°:</strong> Instant look-behind • <strong>PACK ▲:</strong> Use items 1–6 or Drop.</p>
+            <p><strong>Left Stick:</strong> Walk &amp; Auto-Aim Light • <strong>SNEAK:</strong> Silent • <strong>RUN:</strong> Sprint • <strong>USE:</strong> Context Action • <strong>BOLT / SONAR / LIGHT:</strong> Tactical • <strong>PACK ▲:</strong> Items.</p>
           </div>
           <div class="intel-card">
-            <h3>DESKTOP KEYBOARD CONTROLS</h3>
-            <p><kbd>WASD</kbd> Move • <kbd>Mouse</kbd> Aim • <kbd>E</kbd>/<kbd>Space</kbd> Use • <kbd>C</kbd> Crouch • <kbd>Shift</kbd> Run • <kbd>F</kbd> Light On/Off • <kbd>V</kbd> Beam Mode • <kbd>R</kbd> 180° Flip • <kbd>G</kbd>/Right-Click Bolt • <kbd>Q</kbd> Sonar • <kbd>1–6</kbd> Pack • <kbd>X</kbd> Drop Heavy.</p>
+            <h3>DESKTOP CONTROLS</h3>
+            <p><kbd>WASD</kbd> Move • <kbd>Mouse</kbd> Aim • <kbd>E</kbd> Use • <kbd>C</kbd> Sneak • <kbd>Shift</kbd> Run • <kbd>F</kbd> Light • <kbd>V</kbd> Beam • <kbd>G</kbd> Bolt • <kbd>Q</kbd> Sonar • <kbd>1–6</kbd> Pack.</p>
           </div>
         </div>
       </div>
 
       <div id="guideItemsPane" class="guide-pane hidden">
-        <h3 class="section-lbl">PACK CONSUMABLES (OPEN PACK ▲ OR KEYS 1–6)</h3>
+        <h3 class="section-lbl">PACK GADGETS (PACK ▲ / KEYS 1–6)</h3>
         <div class="guide-grid">
-          <div class="guide-item"><strong>[1] Flare Stick ($70)</strong><p>Drops a bright 18s floor flare. Lights dark rooms and <strong>freezes Husks</strong> even when you look away.</p></div>
-          <div class="guide-item"><strong>[2] EMP Charge ($110)</strong><p>Stuns ALL monsters within 220px for <strong>4.5s</strong>. Lifesaver when cornered or holding the Extraction Lift.</p></div>
-          <div class="guide-item"><strong>[3] Spare Cell ($60)</strong><p>Instantly recharges <strong>+65%</strong> flashlight battery anytime your beam runs low.</p></div>
-          <div class="guide-item"><strong>[4] Adrenaline Shot ($85)</strong><p>Grants <strong>6s infinite stamina</strong> and <strong>+25% speed</strong> for escaping heavy chases.</p></div>
-          <div class="guide-item"><strong>[5] Motion Sensor ($75)</strong><p>Places a 45s corridor radar that pings any monster entering within 120px on your screen &amp; minimap.</p></div>
-          <div class="guide-item"><strong>[6] Smoke Canister ($80)</strong><p>Deploys a 9s thick smoke cloud that <strong>breaks Watcher gaze</strong> and stops Husk aggro.</p></div>
+          <div class="guide-vis-card">
+            <span class="sprite-ico ico-fx" style="--idx: 0;"></span>
+            <div><strong>[1] FLARE STICK ($70)</strong><div class="guide-chips"><span>18s LIGHT</span><span>FREEZES HUSK</span></div></div>
+          </div>
+          <div class="guide-vis-card">
+            <span class="sprite-ico ico-props" style="--idx: 13;"></span>
+            <div><strong>[2] EMP CHARGE ($110)</strong><div class="guide-chips"><span>STUNS ALL 4.5s</span><span>220px BLAST</span></div></div>
+          </div>
+          <div class="guide-vis-card">
+            <span class="sprite-ico ico-items" style="--idx: 4;"></span>
+            <div><strong>[3] SPARE CELL ($60)</strong><div class="guide-chips"><span>+65% BATTERY</span><span>INSTANT</span></div></div>
+          </div>
+          <div class="guide-vis-card">
+            <span class="sprite-ico ico-items" style="--idx: 1;"></span>
+            <div><strong>[4] ADRENALINE ($85)</strong><div class="guide-chips"><span>6s INF STAMINA</span><span>+25% SPEED</span></div></div>
+          </div>
+          <div class="guide-vis-card">
+            <span class="sprite-ico ico-props" style="--idx: 12;"></span>
+            <div><strong>[5] MOTION SENSOR ($75)</strong><div class="guide-chips"><span>45s RADAR</span><span>WALL PINGS</span></div></div>
+          </div>
+          <div class="guide-vis-card">
+            <span class="sprite-ico ico-fx" style="--idx: 5;"></span>
+            <div><strong>[6] SMOKE CANISTER ($80)</strong><div class="guide-chips"><span>9s CLOUD</span><span>BREAKS GAZE</span></div></div>
+          </div>
         </div>
-        <h3 class="section-lbl">BUILT-IN TOOLS &amp; WORLD OBJECTS</h3>
+        <h3 class="section-lbl">WORLD OBJECTS &amp; INTERACTABLES</h3>
         <div class="guide-grid">
-          <div class="guide-item"><strong>Decoy Bolt (BOLT / G)</strong><p>Throws a metallic bolt that lures blind Stalkers away from hallways or doors.</p></div>
-          <div class="guide-item"><strong>Sonar Ping (SONAR / Q)</strong><p>Reveals nearby monsters through walls &amp; on your minimap for 4.2s.</p></div>
-          <div class="guide-item"><strong>Beam Modes (STD / HIGH / STLT)</strong><p>Tap <strong>STD</strong> badge or <kbd>V</kbd>. <strong>HIGH</strong> = long beam that slows Watchers; <strong>STLT</strong> = low drain &amp; harder to spot.</p></div>
-          <div class="guide-item"><strong>Loot &amp; Floor Batteries</strong><p>Data Drive ($75 light), Fusion Cell ($140 med), Reactor Core ($260 heavy), Vault Relic ($340–$480). Batteries give <strong>+55%</strong> charge. Use <strong>DROP</strong> (<kbd>X</kbd>) if too heavy!</p></div>
-          <div class="guide-item"><strong>CCTV Terminals &amp; Keycards</strong><p><strong>Hack CCTV</strong> to reveal all loot &amp; monsters on minimap (10s). <strong>Keycards</strong> open locked Vault doors silently (or flip the loud Vault Breaker).</p></div>
-          <div class="guide-item"><strong>Shock Traps, Lockers &amp; Vents</strong><p><strong>SNEAK + USE</strong> disarms traps for <strong>+$45 scrap</strong>, or lure monsters onto traps for a 5.5s stun! Hide in <strong>Lockers</strong> out of sight; hissing <strong>Steam Vents</strong> mask footsteps.</p></div>
+          <div class="guide-vis-card">
+            <span class="sprite-ico ico-items" style="--idx: 5;"></span>
+            <div><strong>KEYCARDS &amp; VAULT</strong><div class="guide-chips"><span>SILENT UNLOCK</span><span>$340-$480 RELIC</span></div></div>
+          </div>
+          <div class="guide-vis-card">
+            <span class="sprite-ico ico-props" style="--idx: 10;"></span>
+            <div><strong>CCTV TERMINAL</strong><div class="guide-chips"><span>REVEALS MAP 10s</span><span>LOOT + FOES</span></div></div>
+          </div>
+          <div class="guide-vis-card">
+            <span class="sprite-ico ico-props" style="--idx: 11;"></span>
+            <div><strong>SHOCK TRAP</strong><div class="guide-chips"><span>SNEAK + USE = +$45</span><span>STUNS FOES 5.5s</span></div></div>
+          </div>
+          <div class="guide-vis-card">
+            <span class="sprite-ico ico-props" style="--idx: 6;"></span>
+            <div><strong>STEAM VENTS &amp; GLASS</strong><div class="guide-chips"><span>STEAM MASKS NOISE</span><span>AVOID GLASS</span></div></div>
+          </div>
         </div>
       </div>
 
       <div id="guideThreatsPane" class="guide-pane hidden">
-        <h3 class="section-lbl">MONSTERS &amp; HOW TO SURVIVE THEM</h3>
+        <h3 class="section-lbl">MONSTERS &amp; COUNTERS</h3>
         <div class="codex-grid">
           <div class="codex-card">
             <img class="codex-thumb" src="./assets/jumpscare_stalker.png" alt="The Stalker" />
             <div class="codex-body">
-              <div class="codex-title">THE STALKER (BLIND)</div>
-              <div class="codex-meta">Hunts sound • Emits RED ripples</div>
-              <p class="codex-desc">Cannot see your flashlight. Tap <strong>SNEAK</strong>, step clear of glass, shut doors softly, or toss a <strong>BOLT</strong> down another hall.</p>
+              <div class="codex-title">STALKER (BLIND)</div>
+              <div class="codex-meta">RED RIPPLES • HUNTS NOISE</div>
+              <div class="guide-chips"><span>SNEAK</span><span>TOSS BOLT</span></div>
             </div>
           </div>
           <div class="codex-card">
             <img class="codex-thumb" src="./assets/jumpscare_watcher.png" alt="The Watcher" />
             <div class="codex-body">
-              <div class="codex-title">THE WATCHER (SIGHT)</div>
-              <div class="codex-meta">Violet gaze • Flickers beam</div>
-              <p class="codex-desc">Turn off <strong>LIGHT</strong> when it passes, drop <strong>Smoke</strong>, hide in a Locker, or use <strong>HIGH</strong> beam briefly to slow it down.</p>
+              <div class="codex-title">WATCHER (SIGHT)</div>
+              <div class="codex-meta">VIOLET GAZE • FLICKERS BEAM</div>
+              <div class="guide-chips"><span>CUT LIGHT</span><span>SMOKE / LOCKER</span></div>
             </div>
           </div>
           <div class="codex-card">
             <img class="codex-thumb" src="./assets/jumpscare_husk.png" alt="The Husk" />
             <div class="codex-body">
-              <div class="codex-title">THE HUSK (SECTOR 02+)</div>
-              <div class="codex-meta">Freezes in light • Emits WHITE ripples</div>
-              <p class="codex-desc">Keep your beam pointed at it while backing away, or drop a <strong>Flare Stick</strong> to lock it frozen while you run.</p>
+              <div class="codex-title">HUSK (S02+)</div>
+              <div class="codex-meta">WHITE RIPPLES • FREEZES IN LIGHT</div>
+              <div class="guide-chips"><span>STARE BACK</span><span>DROP FLARE</span></div>
             </div>
           </div>
           <div class="codex-card">
             <img class="codex-thumb" src="./assets/jumpscare_lurker.png" alt="The Lurker" />
             <div class="codex-body">
-              <div class="codex-title">THE LURKER (SECTOR 03+)</div>
-              <div class="codex-meta">Curled ambush • Emits AMBER ripples</div>
-              <p class="codex-desc">Disguises as dark salvage and uncurls if you walk close. Listen for growls, sneak past wide, or stun with <strong>EMP</strong>.</p>
+              <div class="codex-title">LURKER (S03+)</div>
+              <div class="codex-meta">AMBER RIPPLES • FLOOR AMBUSH</div>
+              <div class="guide-chips"><span>WIDE SNEAK</span><span>EMP STUN</span></div>
             </div>
           </div>
         </div>
-        <h3 class="section-lbl">3D OPERATOR SUITS (ARMORY)</h3>
+        <h3 class="section-lbl">6 PLAYABLE 3D OPERATORS (SHOP)</h3>
         <div class="guide-grid">
-          <div class="guide-item"><strong>Standard Scavenger (Free)</strong><p>Balanced speed, stealth &amp; battery efficiency.</p></div>
-          <div class="guide-item"><strong>Hazmat Bio-Tech ($420)</strong><p><strong>Immune to Bio-Reactor shock drain</strong> + 20% longer battery life.</p></div>
-          <div class="guide-item"><strong>Night-Ops Spec-Ops ($680)</strong><p><strong>-20% footstep noise</strong>, +15% crouch speed, and +1 extra Decoy Bolt.</p></div>
+          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_scavenger.png" alt="Vex" /><div><strong>VEX • SCAVENGER (FREE)</strong><div class="guide-chips"><span>BALANCED</span><span>+1 FREE FLARE</span></div></div></div>
+          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_medic.png" alt="Dr. Kira" /><div><strong>DR. KIRA • MEDIC ($280)</strong><div class="guide-chips"><span>RIG 3/3 SHIELD</span><span>+1 ADRENALINE</span></div></div></div>
+          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_engineer.png" alt="Jax" /><div><strong>JAX • ENGINEER ($360)</strong><div class="guide-chips"><span>2x HACK/DISARM</span><span>+$65 SCRAP</span></div></div></div>
+          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_hazmat.png" alt="Dr. Sato" /><div><strong>DR. SATO • HAZMAT ($440)</strong><div class="guide-chips"><span>SHOCK IMMUNE</span><span>+25% BATTERY</span></div></div></div>
+          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_ghost.png" alt="Nyx" /><div><strong>NYX • GHOST ($580)</strong><div class="guide-chips"><span>-28% NOISE</span><span>+1 FREE SMOKE</span></div></div></div>
+          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_specops.png" alt="Cmdr. Kane" /><div><strong>CMDR. KANE • SPEC-OPS ($760)</strong><div class="guide-chips"><span>+2 BOLTS</span><span>+10% SPRINT</span></div></div></div>
         </div>
       </div>
 
       <div class="panel-actions">
-        <button id="btnGuideStartTraining" class="btn-accent" type="button">PLAY TRAINING BAY</button>
+        <button id="btnGuideStartTraining" class="btn-accent" type="button">PLAY LIVE TUTORIAL</button>
         <button id="btnCloseGuide" class="btn-primary" type="button">GOT IT — CLOSE</button>
       </div>
     </div>

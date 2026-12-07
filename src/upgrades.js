@@ -155,22 +155,95 @@ export const CONSUMABLE_DEFS = [
 export const SUIT_DEFS = [
   {
     id: 'scavenger',
+    codename: 'VEX',
     name: 'Standard Scavenger',
+    role: 'BALANCED SURVIVOR',
     cost: 0,
-    desc: 'Balanced survival rig with baseline mobility and battery efficiency.',
+    accent: '#f59e0b',
+    stats: { speed: 3, stealth: 3, shield: 2, battery: 3 },
+    perk: '+1 Free Flare Every Shift',
+    desc: 'Balanced survival rig with dependable mobility and +1 free Flare Stick each run.',
+  },
+  {
+    id: 'medic',
+    codename: 'DR. KIRA',
+    name: 'Bio-Field Medic',
+    role: 'ARMORED SURVIVOR',
+    cost: 280,
+    accent: '#ef4444',
+    stats: { speed: 3, stealth: 3, shield: 5, battery: 3 },
+    perk: 'RIG 3/3 Shield + Fast Stamina',
+    desc: 'Trauma exo-armor: survives TWO emergency hits (RIG 3/3!) and regenerates stamina faster.',
+  },
+  {
+    id: 'engineer',
+    codename: 'JAX',
+    name: 'Tech Sapper',
+    role: 'HACKER & TRAPPER',
+    cost: 360,
+    accent: '#fb923c',
+    stats: { speed: 3, stealth: 3, shield: 3, battery: 4 },
+    perk: '2x Fast Hack/Disarm (+$65) + Sensor',
+    desc: '2x faster CCTV hacks, breakers & trap disarms (+$65 scrap), starts with +1 Motion Sensor.',
   },
   {
     id: 'hazmat',
+    codename: 'DR. SATO',
     name: 'Hazmat Bio-Tech',
-    cost: 420,
-    desc: 'Insulated suit: immune to Bio-Reactor shock drain, +20% beam battery life.',
+    role: 'REACTOR SPECIALIST',
+    cost: 440,
+    accent: '#34d399',
+    stats: { speed: 3, stealth: 3, shield: 3, battery: 5 },
+    perk: 'Shock Immune + 25% Beam + Cell',
+    desc: 'Insulated suit: immune to Bio-Reactor shock drain, +25% beam life & +1 Spare Cell.',
+  },
+  {
+    id: 'ghost',
+    codename: 'NYX',
+    name: 'Phantom Recon',
+    role: 'SHADOW STEALTH',
+    cost: 580,
+    accent: '#38bdf8',
+    stats: { speed: 4, stealth: 5, shield: 2, battery: 4 },
+    perk: '-28% Noise + 20% Sneak + Smoke',
+    desc: 'Acoustic weave: -28% noise ripples, +20% silent crouch speed & starts with +1 Smoke Canister.',
   },
   {
     id: 'specops',
-    name: 'Night-Ops Spec-Ops',
-    cost: 680,
-    desc: 'Stealth weave: -20% noise ripples, +15% crouch speed, +1 starting Bolt.',
+    codename: 'CMDR. KANE',
+    name: 'Apex Spec-Ops',
+    role: 'ELITE EXTRACTOR',
+    cost: 760,
+    accent: '#f43f5e',
+    stats: { speed: 5, stealth: 4, shield: 4, battery: 4 },
+    perk: '+Sprint Speed + 2 Bolts + EMP',
+    desc: 'Heavy assault rig: +10% sprint speed, +2 extra Decoy Bolts & starts with +1 EMP Charge.',
   },
+];
+
+export const BUNDLE_DEFS = [
+  {
+    id: 'tactical_crate',
+    name: 'Tactical Extraction Crate',
+    cost: 195,
+    saveText: 'SAVE $45',
+    items: { flare: 1, emp: 1, cell: 1 },
+    desc: '1x Flare Stick + 1x EMP Charge + 1x Spare Cell.',
+  },
+  {
+    id: 'stealth_crate',
+    name: 'Phantom Stealth Crate',
+    cost: 195,
+    saveText: 'SAVE $45',
+    items: { smoke: 1, sensor: 1, adrenaline: 1 },
+    desc: '1x Smoke Canister + 1x Motion Sensor + 1x Adrenaline.',
+  },
+];
+
+export const DAILY_MISSION_DEFS = [
+  { id: 'm_loot', name: 'Salvage Sweep', goal: 3, reward: 150, desc: 'Grab 3 salvage items in any shift.' },
+  { id: 'm_tech', name: 'Field Tech', goal: 1, reward: 130, desc: 'Hack 1 CCTV Terminal or disarm 1 Shock Trap.' },
+  { id: 'm_extract', name: 'Safe Return', goal: 1, reward: 220, desc: 'Complete 1 Extraction shift.' },
 ];
 
 export const ACHIEVEMENT_DEFS = [
@@ -204,7 +277,19 @@ const DEFAULT_SAVE = {
   bestStreak: 0,
   tutorialDone: false,
   equippedSuit: 'scavenger',
-  ownedSuits: { scavenger: true, hazmat: false, specops: false },
+  ownedSuits: {
+    scavenger: true,
+    medic: false,
+    engineer: false,
+    hazmat: false,
+    ghost: false,
+    specops: false,
+  },
+  missions: {
+    dateKey: '',
+    progress: { m_loot: 0, m_tech: 0, m_extract: 0 },
+    claimed: {},
+  },
   achievements: {},
   bestiary: {
     stalker: { seen: 0, deaths: 0 },
@@ -278,6 +363,11 @@ export function loadSave() {
       },
       stats: { ...DEFAULT_SAVE.stats, ...(parsed.stats || {}) },
       settings: { ...DEFAULT_SAVE.settings, ...(parsed.settings || {}) },
+      missions: {
+        dateKey: parsed.missions?.dateKey || '',
+        progress: { ...DEFAULT_SAVE.missions.progress, ...(parsed.missions?.progress || {}) },
+        claimed: { ...(parsed.missions?.claimed || {}) },
+      },
       dailyBest: {
         ...DEFAULT_SAVE.dailyBest,
         ...(parsed.dailyBest || {}),
@@ -347,24 +437,39 @@ export function getUpgradeCost(def, currentLevel) {
 export function getPlayerStats(save) {
   const u = save.upgrades;
   const suit = save.equippedSuit || 'scavenger';
+  const isMedic = suit === 'medic';
+  const isEngineer = suit === 'engineer';
   const isHazmat = suit === 'hazmat';
+  const isGhost = suit === 'ghost';
   const isSpecops = suit === 'specops';
+  const bonusMap = {
+    scavenger: 'flare',
+    medic: null,
+    engineer: 'sensor',
+    hazmat: 'cell',
+    ghost: 'smoke',
+    specops: 'emp',
+  };
   return {
     suitId: suit,
+    maxHp: isMedic ? 3 : 2,
     shockImmune: isHazmat,
+    channelSpeedMult: isEngineer ? 2.0 : 1.0,
+    trapScrapBonus: isEngineer ? 65 : 45,
+    bonusItem: bonusMap[suit] || null,
     beamRange: 295 + u.lens * 45,
     beamHalfAngle: 0.44 + u.lens * 0.055,
-    batteryDrainRate: Math.max(0.75, (1.65 - u.lens * 0.25) * (isHazmat ? 0.8 : 1)),
-    noiseScale: Math.max(0.46, (1 - u.boots * 0.13) * (isSpecops ? 0.8 : 1)),
-    crouchSpeed: Math.round((102 + u.boots * 12) * (isSpecops ? 1.15 : 1)),
-    walkSpeed: 162,
-    sprintSpeed: 248 + u.exo * 10,
-    maxStamina: 100 + u.exo * 22,
-    staminaRegen: 28 + u.exo * 5,
+    batteryDrainRate: Math.max(0.7, (1.65 - u.lens * 0.25) * (isHazmat ? 0.75 : 1)),
+    noiseScale: Math.max(0.42, (1 - u.boots * 0.13) * (isGhost ? 0.72 : isSpecops ? 0.88 : 1)),
+    crouchSpeed: Math.round((102 + u.boots * 12) * (isGhost ? 1.2 : 1)),
+    walkSpeed: isGhost ? 168 : 162,
+    sprintSpeed: Math.round((248 + u.exo * 10) * (isSpecops ? 1.1 : 1)),
+    maxStamina: 100 + u.exo * 22 + (isMedic ? 15 : 0),
+    staminaRegen: 28 + u.exo * 5 + (isMedic ? 8 : 0),
     weightPenaltyScale: Math.max(0.45, 1 - u.exo * 0.18),
-    startingDecoys: 2 + u.decoys + (isSpecops ? 1 : 0),
-    sonarRange: 420 + u.sonar * 90,
-    sonarCooldown: Math.max(13, 28 - u.sonar * 5),
+    startingDecoys: 2 + u.decoys + (isSpecops ? 2 : 0),
+    sonarRange: 420 + u.sonar * 90 + (isEngineer ? 60 : 0),
+    sonarCooldown: Math.max(12, 28 - u.sonar * 5),
   };
 }
 
