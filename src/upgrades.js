@@ -1,0 +1,448 @@
+const SAVE_KEY = 'blackout_shift_save_v2';
+const LEGACY_SAVE_KEY = 'blackout_shift_save_v1';
+const MIDRUN_KEY = 'blackout_shift_midrun_v1';
+
+export const BIOMES = {
+  training: {
+    id: 'training',
+    name: 'TRAINING BAY',
+    floorA: '#181f29',
+    floorB: '#151b24',
+    wallDark: '#0a0e14',
+    wallTop: '#1f2937',
+    accent: '#f59e0b',
+    hazard: 'glass',
+  },
+  bunker: {
+    id: 'bunker',
+    name: 'INDUSTRIAL BUNKER',
+    floorA: '#181f29',
+    floorB: '#151b24',
+    wallDark: '#0a0e14',
+    wallTop: '#242b35',
+    accent: '#f59e0b',
+    hazard: 'glass',
+  },
+  hospital: {
+    id: 'hospital',
+    name: 'NIGHT HOSPITAL WARD',
+    floorA: '#142127',
+    floorB: '#101b20',
+    wallDark: '#081014',
+    wallTop: '#1d323b',
+    accent: '#38bdf8',
+    hazard: 'glass',
+  },
+  subway: {
+    id: 'subway',
+    name: 'FLOODED SUBWAY VAULT',
+    floorA: '#161822',
+    floorB: '#12141c',
+    wallDark: '#07080d',
+    wallTop: '#232436',
+    accent: '#fb923c',
+    hazard: 'water',
+  },
+  reactor: {
+    id: 'reactor',
+    name: 'DEEP BIO-REACTOR',
+    floorA: '#101d19',
+    floorB: '#0c1613',
+    wallDark: '#060c0a',
+    wallTop: '#183028',
+    accent: '#34d399',
+    hazard: 'electric',
+  },
+};
+
+export function getBiomeForSector(sector) {
+  if (sector <= 0) return BIOMES.training;
+  if (sector <= 2) return BIOMES.bunker;
+  if (sector <= 4) return BIOMES.hospital;
+  if (sector === 5) return BIOMES.subway;
+  return BIOMES.reactor;
+}
+
+export const UPGRADE_DEFS = [
+  {
+    id: 'lens',
+    name: 'Tungsten Lens',
+    maxLevel: 3,
+    costs: [180, 320, 520],
+    desc: 'Wider, longer flashlight beam and slower battery drain.',
+  },
+  {
+    id: 'boots',
+    name: 'Muffled Soles',
+    maxLevel: 3,
+    costs: [160, 290, 480],
+    desc: 'Smaller footstep noise ripples and faster silent crouching.',
+  },
+  {
+    id: 'exo',
+    name: 'Rig Exoskeleton',
+    maxLevel: 3,
+    costs: [200, 350, 560],
+    desc: 'Reduces heavy-loot slowdown and boosts stamina & recovery.',
+  },
+  {
+    id: 'decoys',
+    name: 'Bolt Bandolier',
+    maxLevel: 3,
+    costs: [150, 270, 440],
+    desc: '+1 starting Decoy Bolt per level (base 2) to lure Stalkers.',
+  },
+  {
+    id: 'sonar',
+    name: 'Tactical Sonar',
+    maxLevel: 3,
+    costs: [220, 380, 600],
+    desc: 'Longer-range [Q] Sonar Ping and faster cooldown (28s -> 13s).',
+  },
+];
+
+export const CONSUMABLE_DEFS = [
+  {
+    id: 'flare',
+    key: '1',
+    name: 'Flare Stick',
+    cost: 70,
+    maxCarry: 3,
+    desc: 'Drops a glowing floor flare (18s) that lights rooms and freezes Husks.',
+  },
+  {
+    id: 'emp',
+    key: '2',
+    name: 'EMP Charge',
+    cost: 110,
+    maxCarry: 3,
+    desc: 'Stuns all nearby monsters within 220px for 4.5 seconds.',
+  },
+  {
+    id: 'cell',
+    key: '3',
+    name: 'Spare Cell',
+    cost: 60,
+    maxCarry: 3,
+    desc: 'Restores +65% flashlight battery instantly anytime.',
+  },
+  {
+    id: 'adrenaline',
+    key: '4',
+    name: 'Adrenaline Shot',
+    cost: 85,
+    maxCarry: 3,
+    desc: 'Grants 6s infinite stamina and +25% movement speed.',
+  },
+  {
+    id: 'sensor',
+    key: '5',
+    name: 'Motion Sensor',
+    cost: 75,
+    maxCarry: 3,
+    desc: 'Drops a corridor radar beacon that pings monsters entering 120px.',
+  },
+  {
+    id: 'smoke',
+    key: '6',
+    name: 'Smoke Canister',
+    cost: 80,
+    maxCarry: 3,
+    desc: 'Deploys a 9s smoke screen that breaks Watcher sight & Husk aggro.',
+  },
+];
+
+export const SUIT_DEFS = [
+  {
+    id: 'scavenger',
+    name: 'Standard Scavenger',
+    cost: 0,
+    desc: 'Balanced survival rig with baseline mobility and battery efficiency.',
+  },
+  {
+    id: 'hazmat',
+    name: 'Hazmat Bio-Tech',
+    cost: 420,
+    desc: 'Insulated suit: immune to Bio-Reactor shock drain, +20% beam battery life.',
+  },
+  {
+    id: 'specops',
+    name: 'Night-Ops Spec-Ops',
+    cost: 680,
+    desc: 'Stealth weave: -20% noise ripples, +15% crouch speed, +1 starting Bolt.',
+  },
+];
+
+export const ACHIEVEMENT_DEFS = [
+  { id: 'first_extract', name: 'First Shift Alive', reward: 120, desc: 'Complete your first extraction.' },
+  { id: 'ghost_shift', name: 'Ghost Protocol', reward: 180, desc: 'Extract a sector with 0 Stalker chases.' },
+  { id: 'vault_breaker', name: 'Vault Cracker', reward: 160, desc: 'Open a locked Vault door and extract.' },
+  { id: 'close_shave', name: 'Close Shave', reward: 140, desc: 'Escape 3+ close chases in one shift.' },
+  { id: 'trap_master', name: 'Sapper', reward: 150, desc: 'Disarm 3 Shock Traps for scrap cash.' },
+  { id: 'deep_diver', name: 'Reactor Diver', reward: 300, desc: 'Reach Sector 06 (Deep Bio-Reactor).' },
+  { id: 'rich_haul', name: 'Over-Quota', reward: 200, desc: 'Extract with at least $600 in bag value.' },
+  { id: 'daily_survivor', name: 'Daily Operative', reward: 175, desc: 'Extract a Daily Shift contract.' },
+  { id: 'husk_tamer', name: 'Don’t Blink', reward: 160, desc: 'Survive Sector 02+ against Husks.' },
+  { id: 'streak_3', name: 'Hot Streak', reward: 240, desc: 'Achieve a 3-run extraction streak.' },
+  { id: 'cctv_hacker', name: 'Eyes Everywhere', reward: 140, desc: 'Hack 2 Security CCTV Terminals.' },
+  { id: 'keycard_pro', name: 'Silent Clearance', reward: 160, desc: 'Unlock a Vault using a Security Keycard.' },
+];
+
+export function getCareerRank(totalExtracts) {
+  if (totalExtracts >= 18) return 'APEX RUNNER';
+  if (totalExtracts >= 10) return 'VETERAN';
+  if (totalExtracts >= 5) return 'OPERATIVE';
+  if (totalExtracts >= 2) return 'SCAVENGER';
+  return 'ROOKIE';
+}
+
+const DEFAULT_SAVE = {
+  bankedCash: 0,
+  bestSector: 1,
+  totalExtracts: 0,
+  streak: 0,
+  bestStreak: 0,
+  tutorialDone: false,
+  equippedSuit: 'scavenger',
+  ownedSuits: { scavenger: true, hazmat: false, specops: false },
+  achievements: {},
+  bestiary: {
+    stalker: { seen: 0, deaths: 0 },
+    watcher: { seen: 0, deaths: 0 },
+    husk: { seen: 0, deaths: 0 },
+    lurker: { seen: 0, deaths: 0 },
+  },
+  stats: {
+    trapsDisarmed: 0,
+    terminalsHacked: 0,
+    vaultsOpened: 0,
+    closeCalls: 0,
+  },
+  settings: {
+    graphics: 'high',
+    sfxVol: 0.9,
+    ambVol: 0.7,
+    leftHanded: false,
+    haptics: true,
+    showFps: false,
+  },
+  dailyBest: {
+    dateKey: '',
+    score: 0,
+    extracted: false,
+  },
+  upgrades: {
+    lens: 0,
+    boots: 0,
+    exo: 0,
+    decoys: 0,
+    sonar: 0,
+  },
+  inventory: {
+    flare: 1,
+    emp: 0,
+    cell: 1,
+    adrenaline: 0,
+    sensor: 0,
+    smoke: 0,
+  },
+};
+
+export function loadSave() {
+  try {
+    let raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) {
+      raw = localStorage.getItem(LEGACY_SAVE_KEY);
+    }
+    if (!raw) return structuredClone(DEFAULT_SAVE);
+    const parsed = JSON.parse(raw);
+    return {
+      bankedCash: Number(parsed.bankedCash) || 0,
+      bestSector: Math.max(1, Number(parsed.bestSector) || 1),
+      totalExtracts: Number(parsed.totalExtracts) || 0,
+      streak: Number(parsed.streak) || 0,
+      bestStreak: Number(parsed.bestStreak) || 0,
+      tutorialDone: Boolean(parsed.tutorialDone),
+      equippedSuit: parsed.equippedSuit || 'scavenger',
+      ownedSuits: {
+        ...DEFAULT_SAVE.ownedSuits,
+        ...(parsed.ownedSuits || {}),
+        scavenger: true,
+      },
+      achievements: { ...(parsed.achievements || {}) },
+      bestiary: {
+        stalker: { ...DEFAULT_SAVE.bestiary.stalker, ...(parsed.bestiary?.stalker || {}) },
+        watcher: { ...DEFAULT_SAVE.bestiary.watcher, ...(parsed.bestiary?.watcher || {}) },
+        husk: { ...DEFAULT_SAVE.bestiary.husk, ...(parsed.bestiary?.husk || {}) },
+        lurker: { ...DEFAULT_SAVE.bestiary.lurker, ...(parsed.bestiary?.lurker || {}) },
+      },
+      stats: { ...DEFAULT_SAVE.stats, ...(parsed.stats || {}) },
+      settings: { ...DEFAULT_SAVE.settings, ...(parsed.settings || {}) },
+      dailyBest: {
+        ...DEFAULT_SAVE.dailyBest,
+        ...(parsed.dailyBest || {}),
+      },
+      upgrades: {
+        ...DEFAULT_SAVE.upgrades,
+        ...(parsed.upgrades || {}),
+      },
+      inventory: {
+        ...DEFAULT_SAVE.inventory,
+        ...(parsed.inventory || {}),
+      },
+    };
+  } catch {
+    return structuredClone(DEFAULT_SAVE);
+  }
+}
+
+export function writeSave(save) {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(save));
+  } catch {
+    // Ignore storage quota errors in private browsing
+  }
+}
+
+export function resetSave() {
+  try {
+    localStorage.removeItem(SAVE_KEY);
+    localStorage.removeItem(MIDRUN_KEY);
+  } catch {
+    // Ignore
+  }
+  return structuredClone(DEFAULT_SAVE);
+}
+
+export function saveMidRun(snapshot) {
+  try {
+    localStorage.setItem(MIDRUN_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadMidRun() {
+  try {
+    const raw = localStorage.getItem(MIDRUN_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearMidRun() {
+  try {
+    localStorage.removeItem(MIDRUN_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function getUpgradeCost(def, currentLevel) {
+  if (currentLevel >= def.maxLevel) return null;
+  return def.costs[currentLevel];
+}
+
+export function getPlayerStats(save) {
+  const u = save.upgrades;
+  const suit = save.equippedSuit || 'scavenger';
+  const isHazmat = suit === 'hazmat';
+  const isSpecops = suit === 'specops';
+  return {
+    suitId: suit,
+    shockImmune: isHazmat,
+    beamRange: 295 + u.lens * 45,
+    beamHalfAngle: 0.44 + u.lens * 0.055,
+    batteryDrainRate: Math.max(0.75, (1.65 - u.lens * 0.25) * (isHazmat ? 0.8 : 1)),
+    noiseScale: Math.max(0.46, (1 - u.boots * 0.13) * (isSpecops ? 0.8 : 1)),
+    crouchSpeed: Math.round((102 + u.boots * 12) * (isSpecops ? 1.15 : 1)),
+    walkSpeed: 162,
+    sprintSpeed: 248 + u.exo * 10,
+    maxStamina: 100 + u.exo * 22,
+    staminaRegen: 28 + u.exo * 5,
+    weightPenaltyScale: Math.max(0.45, 1 - u.exo * 0.18),
+    startingDecoys: 2 + u.decoys + (isSpecops ? 1 : 0),
+    sonarRange: 420 + u.sonar * 90,
+    sonarCooldown: Math.max(13, 28 - u.sonar * 5),
+  };
+}
+
+export const SHIFT_CONTRACTS = {
+  standard: {
+    id: 'standard',
+    name: 'STANDARD SHIFT',
+    desc: 'Meet quota and reach the Extraction Lift.',
+    bonusMult: 0,
+    flatBonus: 0,
+  },
+  blackout: {
+    id: 'blackout',
+    name: 'BLACKOUT SURGE',
+    desc: 'Ceiling emergency lamps dead. +30% extraction payout.',
+    bonusMult: 0.3,
+    flatBonus: 0,
+  },
+  silent: {
+    id: 'silent',
+    name: 'SILENT PROTOCOL',
+    desc: 'Extract with 0 Stalker chases for +$150 stealth bonus.',
+    bonusMult: 0,
+    flatBonus: 150,
+  },
+  fog: {
+    id: 'fog',
+    name: 'HEAVY FOG',
+    desc: 'Flashlight range -15%. +25% extraction payout.',
+    bonusMult: 0.25,
+    flatBonus: 0,
+  },
+};
+
+export function pickShiftContract(sector, rng = Math.random) {
+  if (sector <= 1) return SHIFT_CONTRACTS.standard;
+  const pool = [SHIFT_CONTRACTS.blackout, SHIFT_CONTRACTS.silent, SHIFT_CONTRACTS.fog];
+  return pool[Math.floor(rng() * pool.length)];
+}
+
+export function getSectorConfig(sector, isDaily = false, rng = Math.random) {
+  if (sector === 0) {
+    return {
+      sector: 0,
+      isDaily: false,
+      isTutorial: true,
+      biome: getBiomeForSector(0),
+      contract: SHIFT_CONTRACTS.standard,
+      quota: 140,
+      stalkers: 1,
+      watchers: 0,
+      husks: 0,
+      lurkers: 0,
+      lootTargetTotal: 140,
+      extractDuration: 6,
+    };
+  }
+
+  const s = Math.max(1, sector);
+  const quota = 200 + (s - 1) * 145;
+  const stalkers = s === 1 ? 1 : Math.min(4, 1 + Math.floor(s / 2));
+  const watchers = s === 1 ? 1 : Math.min(3, 1 + Math.floor((s - 1) / 2));
+  const husks = s >= 2 ? Math.min(2, Math.floor(s / 2)) : 0;
+  const lurkers = s >= 3 ? Math.min(2, Math.floor((s - 1) / 2)) : 0;
+  const contract = pickShiftContract(isDaily ? Math.max(2, s) : s, rng);
+
+  return {
+    sector: s,
+    isDaily: Boolean(isDaily),
+    isTutorial: false,
+    biome: getBiomeForSector(s),
+    contract,
+    quota,
+    stalkers,
+    watchers,
+    husks,
+    lurkers,
+    lootTargetTotal: Math.round(quota * 2.0),
+    extractDuration: Math.min(12, 8 + s),
+  };
+}

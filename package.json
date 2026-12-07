@@ -1,0 +1,21 @@
+{
+  "name": "blackout-shift",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "build:web": "node tools/build_www.mjs",
+    "cap:sync": "npm run build:web && npx cap sync android",
+    "build:android": "npm run cap:sync && node tools/build_android_apk.mjs",
+    "app:desktop": "npm run build:web && npx electron desktop/main.cjs"
+  },
+  "dependencies": {
+    "@capacitor/core": "^9.1.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^9.1.0",
+    "@capacitor/cli": "^9.1.0",
+    "electron": "^45.6.1"
+  }
+}

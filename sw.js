@@ -1,0 +1,95 @@
+const CACHE_NAME = 'blackout-shift-v1';
+
+const PRECACHE_URLS = [
+  './',
+  './index.html',
+  './style.css',
+  './manifest.json',
+  './src/animator.js',
+  './src/assets.js',
+  './src/audio.js',
+  './src/entities.js',
+  './src/main.js',
+  './src/map.js',
+  './src/raycast.js',
+  './src/renderer.js',
+  './src/rng.js',
+  './src/textures.js',
+  './src/upgrades.js',
+  './assets/icon.png',
+  './assets/icon-192.png',
+  './assets/icon-512.png',
+  './assets/title_bg.png',
+  './assets/jumpscare_stalker.png',
+  './assets/jumpscare_watcher.png',
+  './assets/jumpscare_husk.png',
+  './assets/jumpscare_lurker.png',
+  './assets/floor_bunker.png',
+  './assets/floor_hospital.png',
+  './assets/floor_subway.png',
+  './assets/floor_reactor.png',
+  './assets/wall_top.png',
+  './assets/wall_front.png',
+  './assets/props_sheet.png',
+  './assets/items_sheet.png',
+  './assets/player_sheet.png',
+  './assets/player_hazmat_sheet.png',
+  './assets/player_specops_sheet.png',
+  './assets/stalker_sheet.png',
+  './assets/watcher_sheet.png',
+  './assets/husk_sheet.png',
+  './assets/lurker_sheet.png',
+  './assets/fx_sheet.png',
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+
+  const isAssetImage = url.pathname.includes('/assets/') && url.pathname.endsWith('.png');
+  if (isAssetImage) {
+    event.respondWith(
+      caches.match(req).then(
+        (cached) =>
+          cached ||
+          fetch(req).then((res) => {
+            if (res.ok) {
+              const copy = res.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+            }
+            return res;
+          })
+      )
+    );
+    return;
+  }
+
+  event.respondWith(
+    fetch(req)
+      .then((res) => {
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+        }
+        return res;
+      })
+      .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html')))
+  );
+});

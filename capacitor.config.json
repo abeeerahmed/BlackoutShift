@@ -1,0 +1,10 @@
+{
+  "appId": "com.blackoutshift.game",
+  "appName": "BLACKOUT SHIFT",
+  "webDir": "www",
+  "backgroundColor": "#05070a",
+  "android": {
+    "backgroundColor": "#05070a",
+    "allowMixedContent": false
+  }
+}

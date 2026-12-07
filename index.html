@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#05070a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" href="./assets/icon-192.png" />
+  <link rel="apple-touch-icon" href="./assets/icon-192.png" />
+  <title>BLACKOUT SHIFT</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+  <div class="crt-vignette" aria-hidden="true"></div>
+
+  <!-- Minimal Mobile-First Gameplay HUD -->
+  <header id="hud" class="hud hidden">
+    <div class="hud-left">
+      <div class="quota-card" id="quotaPill">
+        <div class="quota-top">
+          <span class="sector-chip" id="hudSectorChip">S01 • BUNKER</span>
+          <span class="quota-nums"><strong id="hudBag">$0</strong> / <span id="hudQuota">$250</span></span>
+        </div>
+        <div class="quota-track"><div id="hudQuotaBar" class="quota-fill"></div></div>
+        <div class="quota-sub">
+          <span id="hudWeight" class="weight-tag">LIGHT</span>
+          <span class="bolt-chip">BOLTS: <strong id="hudDecoys">2</strong></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-center">
+      <div id="tutorialBanner" class="tutorial-banner hidden"></div>
+      <div id="extractBanner" class="extract-banner hidden">
+        <span class="pulse-dot"></span>
+        <span id="extractText">ELEVATOR ARRIVING: 12.0s</span>
+      </div>
+      <div id="hidingBanner" class="hiding-banner hidden">
+        HIDING IN LOCKER — TAP EXIT TO LEAVE
+      </div>
+    </div>
+
+    <div class="hud-right">
+      <div class="status-card">
+        <div class="status-row">
+          <span class="lbl">BEAM</span>
+          <button id="btnBeamMode" class="beam-mode-mini" type="button" title="Cycle Beam Mode [V]">STD</button>
+          <span id="hudBatteryPct" class="val">100%</span>
+        </div>
+        <div class="bar-track"><div id="hudBatteryBar" class="bar-fill battery-fill"></div></div>
+        <div class="status-row" style="margin-top:5px;">
+          <span id="noiseEq" class="noise-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          <span id="hudNoiseState" class="val-muted">QUIET</span>
+          <span id="hudRigState" class="rig-tag">RIG 2/2</span>
+        </div>
+        <div class="bar-track"><div id="hudStaminaBar" class="bar-fill stamina-fill"></div></div>
+      </div>
+      <button id="btnPause" class="pause-pill" type="button" title="Pause [ESC]">❚❚</button>
+    </div>
+  </header>
+
+  <!-- Desktop Prompt Bar (hidden on mobile touch where diegetic ring + USE button handle it) -->
+  <div id="promptBar" class="prompt-bar hidden">
+    <span id="promptText">[E] Grab Reactor Core ($260)</span>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- Compact Pack Drawer Toggle + Field Gear Bar -->
+  <div id="packContainer" class="pack-container hidden">
+    <div id="quickBar" class="quick-bar hidden">
+      <button class="q-slot" data-use="flare" type="button"><kbd>1</kbd> FLARE <span id="qFlare">0</span></button>
+      <button class="q-slot" data-use="emp" type="button"><kbd>2</kbd> EMP <span id="qEmp">0</span></button>
+      <button class="q-slot" data-use="cell" type="button"><kbd>3</kbd> CELL <span id="qCell">0</span></button>
+      <button class="q-slot" data-use="adrenaline" type="button"><kbd>4</kbd> ADREN <span id="qAdren">0</span></button>
+      <button class="q-slot" data-use="sensor" type="button"><kbd>5</kbd> SENSOR <span id="qSensor">0</span></button>
+      <button class="q-slot" data-use="smoke" type="button"><kbd>6</kbd> SMOKE <span id="qSmoke">0</span></button>
+      <button id="btnQuickDrop" class="q-slot" type="button"><kbd>X</kbd> DROP</button>
+    </div>
+    <button id="btnPackToggle" class="pack-toggle" type="button">PACK ▲</button>
+  </div>
+
+  <!-- Pro Mobile Landscape Twin-Stick & Dedicated Action Controls -->
+  <div id="touchControls" class="touch-controls hidden">
+    <div id="touchPadLayer" class="touch-pad-layer">
+      <div id="joyMove" class="joystick joy-move">
+        <div class="joy-base"></div>
+        <div id="joyMoveKnob" class="joy-knob"></div>
+        <span id="joyMoveMode" class="joy-mode">MOVE</span>
+      </div>
+      <div id="joyAim" class="joystick joy-aim hidden">
+        <div class="joy-base"></div>
+        <div id="joyAimKnob" class="joy-knob"></div>
+      </div>
+    </div>
+
+    <!-- Landscape Right-Hand Action Cluster -->
+    <div class="thumb-arc">
+      <button id="btnTouchFlip" class="arc-btn arc-flip" type="button">
+        <span>180°</span>
+      </button>
+      <button id="btnTouchSonar" class="arc-btn arc-sonar" type="button">
+        <span>SONAR</span>
+        <small id="touchSonarVal">RDY</small>
+      </button>
+      <button id="btnTouchDecoy" class="arc-btn arc-bolt" type="button">
+        <span>BOLT</span>
+        <small id="touchBoltVal">2</small>
+      </button>
+      <button id="btnTouchLight" class="arc-btn arc-light" type="button">
+        <span>LIGHT</span>
+        <small id="touchLightVal">ON</small>
+      </button>
+      <button id="btnTouchCrouch" class="arc-btn arc-crouch" type="button">
+        <span>SNEAK</span>
+        <small id="touchCrouchVal">OFF</small>
+      </button>
+      <button id="btnTouchSprint" class="arc-btn arc-sprint" type="button">
+        <span>RUN</span>
+        <small>HOLD</small>
+      </button>
+      <button id="btnTouchUse" class="arc-primary" type="button">
+        <span id="touchUseLabel">USE</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Full-Bleed Play Store Mobile Lobby -->
+  <section id="titleOverlay" class="lobby-overlay">
+    <div class="lobby-art" aria-hidden="true"></div>
+    <div class="lobby-vignette" aria-hidden="true"></div>
+
+    <div class="lobby-shell">
+      <div class="lobby-top">
+        <div class="lobby-stat-pill">BANK <strong id="titleBank">$0</strong></div>
+        <div class="lobby-stat-pill" id="titleBestPill">BEST <strong>S01</strong></div>
+        <div class="lobby-stat-pill" id="titleRankPill">RANK <strong>ROOKIE</strong></div>
+        <div class="lobby-stat-pill" id="titleStreakPill">STREAK <strong>0</strong></div>
+        <button id="btnTitleMute" class="lobby-icon-btn" type="button">SFX ON</button>
+      </div>
+
+      <div class="lobby-hero">
+        <span class="lobby-kicker">FLASHLIGHT STEALTH-HORROR EXTRACTION</span>
+        <h1>BLACKOUT <span>SHIFT</span></h1>
+        <p class="lobby-tagline">Loot the dark. Outsmart the sound. Survive the lift.</p>
+      </div>
+
+      <div class="lobby-bottom">
+        <button id="btnResumeRun" class="cta-resume hidden" type="button">RESUME SAVED SHIFT</button>
+        <button id="btnStartRun" class="cta-play" type="button">PLAY SECTOR 01</button>
+        <div class="lobby-dock">
+          <button id="btnDailyRun" class="dock-btn" type="button">DAILY SHIFT</button>
+          <button id="btnOpenShopFromTitle" class="dock-btn" type="button">ARMORY</button>
+          <button id="btnOpenCodex" class="dock-btn" type="button">CODEX</button>
+          <button id="btnOpenSettings" class="dock-btn" type="button">SETTINGS</button>
+          <button id="btnTutorialRun" class="dock-btn" type="button">TRAINING</button>
+          <button id="btnInstallApp" class="dock-btn hidden" type="button">INSTALL APP</button>
+          <a id="btnDownloadApk" class="dock-btn hidden" href="./dist/BLACKOUT-SHIFT-debug.apk" download="BLACKOUT-SHIFT.apk">GET APK</a>
+        </div>
+        <p class="lobby-meta" id="titleStats">Extractions: 0 • Drag left thumb softly to sneak, push outer ring to sprint</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Extraction Success / Gear Shop Overlay -->
+  <section id="shopOverlay" class="overlay hidden">
+    <div class="panel panel-wide">
+      <div class="tag-row">
+        <span class="success-tag" id="shopHeadline">EXTRACTION COMPLETE</span>
+        <span class="bank-tag">CREDITS: <strong id="shopBank">$0</strong></span>
+      </div>
+      <h2 id="shopSubhead">GEAR UPGRADE TERMINAL</h2>
+      <p id="shopSummary" class="subtitle"></p>
+
+      <h3 class="section-lbl">3D OPERATOR SUITS</h3>
+      <div id="suitGrid" class="upgrade-grid"></div>
+
+      <h3 class="section-lbl">PERMANENT RIG UPGRADES</h3>
+      <div id="upgradeGrid" class="upgrade-grid"></div>
+
+      <h3 class="section-lbl">SINGLE-RUN FIELD CONSUMABLES</h3>
+      <div id="consumableGrid" class="upgrade-grid"></div>
+
+      <div class="panel-actions">
+        <button id="btnNextSector" class="btn-primary" type="button">DESCEND TO NEXT SECTOR</button>
+        <button id="btnShareExtract" class="btn-accent hidden" type="button">SHARE REPORT CARD</button>
+        <button id="btnBackTitle" class="btn-secondary" type="button">LOBBY</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Death / Lost Loot Overlay -->
+  <section id="deathOverlay" class="overlay hidden">
+    <div class="panel panel-danger">
+      <div class="tag-row">
+        <span class="danger-tag">SIGNAL LOST</span>
+        <span class="bank-tag">SAFE BANK: <strong id="deathBank">$0</strong></span>
+      </div>
+      <h2>KILLED IN THE DARK</h2>
+      <p id="deathReason" class="subtitle"></p>
+      <div class="death-stats">
+        <div><span>Sector</span><strong id="deathSector">01</strong></div>
+        <div><span>Lost Bag</span><strong id="deathLost">$0</strong></div>
+        <div><span>Close Calls</span><strong id="deathCloseCalls">0</strong></div>
+      </div>
+      <div class="panel-actions">
+        <button id="btnRetryRun" class="btn-primary" type="button">REDEPLOY</button>
+        <button id="btnShareDeath" class="btn-accent" type="button">SHARE REPORT</button>
+        <button id="btnDeathShop" class="btn-secondary" type="button">GEAR SHOP</button>
+        <button id="btnDeathLobby" class="btn-secondary" type="button">LOBBY</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Pause & Tactical Field Guide Overlay -->
+  <section id="pauseOverlay" class="overlay hidden">
+    <div class="panel">
+      <div class="tag-row">
+        <span class="hazard-tag">SHIFT PAUSED</span>
+        <span class="bank-tag">FIELD GUIDE &amp; SETTINGS</span>
+      </div>
+      <h2>CONTAINMENT STANDBY</h2>
+      <p id="pauseContractLine" class="meta-line" style="margin: 0 0 10px; color: var(--amber);"></p>
+
+      <div class="intel-grid">
+        <div class="intel-card">
+          <h3>STALKER (BLIND)</h3>
+          <p>Hunts footsteps, glass &amp; sirens. Emits <strong>red ripples</strong> through walls. Sneak or toss Bolts.</p>
+        </div>
+        <div class="intel-card">
+          <h3>WATCHER (SIGHT)</h3>
+          <p>Flickers beam &amp; tears screen. Kill light (<kbd>F</kbd> / LIGHT) or shut doors.</p>
+        </div>
+        <div class="intel-card">
+          <h3>HUSK (SECTOR 2+)</h3>
+          <p>Freezes inside your flashlight or Flare. Look away and it rushes fast.</p>
+        </div>
+        <div class="intel-card">
+          <h3>LURKER (AMBUSH)</h3>
+          <p>Curls inside shadows like salvage. Uncurls fast if disturbed — drop Smoke or EMP.</p>
+        </div>
+      </div>
+
+      <div class="pause-toggles">
+        <button id="btnMapToggle" class="hud-btn" type="button">MINIMAP: ON</button>
+        <button id="btnTouchToggle" class="hud-btn" type="button">TOUCH: AUTO</button>
+        <button id="btnMute" class="hud-btn" type="button">SFX: ON</button>
+        <button id="btnPauseSettings" class="hud-btn" type="button">SETTINGS</button>
+      </div>
+
+      <p class="meta-line" style="margin-bottom:14px;">
+        Desktop: <kbd>WASD</kbd> Move • <kbd>Mouse</kbd> Aim • <kbd>F</kbd> Light • <kbd>V</kbd> Beam Mode • <kbd>R</kbd> 180° Flip • <kbd>C</kbd> Crouch • <kbd>Shift</kbd> Run • <kbd>E</kbd> Use • <kbd>G</kbd> Bolt • <kbd>Q</kbd> Sonar • <kbd>1-6</kbd> Pack • <kbd>X</kbd> Drop
+      </p>
+
+      <div class="panel-actions">
+        <button id="btnResume" class="btn-primary" type="button">RESUME SHIFT</button>
+        <button id="btnAbortRun" class="btn-secondary" type="button">ABORT TO LOBBY</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Codex & Achievements Overlay -->
+  <section id="codexOverlay" class="overlay hidden">
+    <div class="panel panel-wide">
+      <div class="tag-row">
+        <span class="hazard-tag">ARCHIVE TERMINAL</span>
+        <span class="bank-tag" id="codexProgress">0 / 12 BADGES</span>
+      </div>
+      <h2>THREAT CODEX &amp; HONORS</h2>
+      <div class="tab-row">
+        <button id="tabBestiary" class="tab-btn active" type="button">BESTIARY</button>
+        <button id="tabAchievements" class="tab-btn" type="button">ACHIEVEMENTS</button>
+      </div>
+      <div id="bestiaryGrid" class="codex-grid"></div>
+      <div id="achievementsGrid" class="codex-grid hidden"></div>
+      <div class="panel-actions">
+        <button id="btnCloseCodex" class="btn-primary" type="button">CLOSE ARCHIVE</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Settings Overlay -->
+  <section id="settingsOverlay" class="overlay hidden">
+    <div class="panel">
+      <div class="tag-row">
+        <span class="hazard-tag">RIG CONFIGURATION</span>
+        <span class="bank-tag">AUDIO / DISPLAY / TOUCH</span>
+      </div>
+      <h2>SYSTEM SETTINGS</h2>
+      <div class="settings-list">
+        <div class="setting-row">
+          <div><strong>Graphics Quality</strong><small>Lighting resolution &amp; glow shaders</small></div>
+          <button id="setQuality" class="hud-btn" type="button">HIGH</button>
+        </div>
+        <div class="setting-row">
+          <div><strong>SFX Volume</strong><small>Footsteps, sonar, alarms &amp; gadgets</small></div>
+          <input id="setSfxVol" type="range" min="0" max="100" value="80" />
+        </div>
+        <div class="setting-row">
+          <div><strong>Ambient Drone</strong><small>Industrial hum &amp; proximity tension</small></div>
+          <input id="setAmbVol" type="range" min="0" max="100" value="65" />
+        </div>
+        <div class="setting-row">
+          <div><strong>Left-Handed Touch</strong><small>Mirrors mobile thumb arc &amp; pack drawer</small></div>
+          <button id="setLeftHanded" class="hud-btn" type="button">OFF</button>
+        </div>
+        <div class="setting-row">
+          <div><strong>Haptic Vibration</strong><small>Mobile vibration on grabs, alerts &amp; hits</small></div>
+          <button id="setHaptics" class="hud-btn" type="button">ON</button>
+        </div>
+        <div class="setting-row">
+          <div><strong>FPS Counter</strong><small>Show live frame-rate badge in corner</small></div>
+          <button id="setFps" class="hud-btn" type="button">OFF</button>
+        </div>
+      </div>
+      <div class="panel-actions">
+        <button id="btnResetSave" class="btn-danger-outline" type="button">WIPE SAVE</button>
+        <button id="btnCloseSettings" class="btn-primary" type="button">SAVE &amp; CLOSE</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Elevator Descent Shutter Overlay -->
+  <div id="transitionOverlay" class="transition-overlay hidden" aria-hidden="true">
+    <div class="shutter shutter-top"></div>
+    <div class="shutter-badge">
+      <span id="transSector">SECTOR 01</span>
+      <strong id="transBiome">DECONSTRUCTED BUNKER</strong>
+      <small id="transContract">STANDARD CONTAINMENT</small>
+    </div>
+    <div class="shutter shutter-bot"></div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
