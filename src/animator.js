@@ -66,6 +66,11 @@ export function getMonsterFrame(monster, time) {
     if (monster.disguised) col = Math.floor(time * 2) % 2;
     else if (monster.wakeTimer > 0) col = 2;
     else col = 3 + (Math.floor(time * 11) % 3);
+  } else if (monster.type === 'warden') {
+    col =
+      monster.state === 'CHASE' || monster.bashing
+        ? 3 + (Math.floor(time * 9) % 3)
+        : Math.floor(time * 4.5) % 3;
   }
   return { col, row };
 }

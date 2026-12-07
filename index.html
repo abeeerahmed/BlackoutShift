@@ -142,66 +142,99 @@
     </div>
   </div>
 
-  <!-- Full-Bleed Play Store Mobile Lobby -->
+  <!-- Full-Bleed Play Store Mobile Landscape Lobby -->
   <section id="titleOverlay" class="lobby-overlay">
     <div class="lobby-art" aria-hidden="true"></div>
     <div class="lobby-vignette" aria-hidden="true"></div>
 
     <div class="lobby-shell">
       <div class="lobby-top">
-        <div class="lobby-stat-pill">BANK <strong id="titleBank">$0</strong></div>
-        <div class="lobby-stat-pill" id="titleBestPill">BEST <strong>S01</strong></div>
-        <div class="lobby-stat-pill" id="titleRankPill">RANK <strong>ROOKIE</strong></div>
-        <div class="lobby-stat-pill" id="titleStreakPill">STREAK <strong>0</strong></div>
-        <button id="btnTitleMute" class="lobby-icon-btn" type="button">SFX ON</button>
+        <div class="lobby-top-left">
+          <div class="lobby-stat-pill">CREDITS <strong id="titleBank">$100</strong></div>
+          <div class="lobby-stat-pill pill-core">CORES <strong id="titleCores" class="core-val">1◆</strong></div>
+          <div class="lobby-stat-pill" id="titleBestPill">BEST <strong>S01</strong></div>
+          <div class="lobby-stat-pill" id="titleRankPill">RANK <strong>ROOKIE</strong></div>
+          <div class="lobby-stat-pill" id="titleStreakPill">STREAK <strong>0</strong></div>
+        </div>
+        <div class="lobby-top-right">
+          <button id="btnOpenCodex" class="lobby-icon-btn" type="button">CODEX</button>
+          <button id="btnOpenGuide" class="lobby-icon-btn" type="button">GUIDE</button>
+          <button id="btnTitleMute" class="lobby-icon-btn" type="button">SFX ON</button>
+          <button id="btnOpenSettings" class="lobby-icon-btn" type="button">⚙</button>
+        </div>
       </div>
 
-      <div class="lobby-hero">
-        <div class="lobby-hero-row">
-          <div class="lobby-title-col">
-            <span class="lobby-kicker">FLASHLIGHT STEALTH-HORROR EXTRACTION</span>
+      <div class="lobby-stage">
+        <div class="lobby-left">
+          <div class="lobby-brand">
+            <span class="lobby-kicker">STEALTH-HORROR EXTRACTION</span>
             <h1>BLACKOUT <span>SHIFT</span></h1>
             <p class="lobby-tagline">Loot the dark. Outsmart the sound. Survive the lift.</p>
           </div>
-          <div id="lobbyHeroCard" class="operator-card">
-            <img id="lobbyOpPortrait" class="op-portrait-sm" src="./assets/portrait_scavenger.png" alt="Active Operator" />
-            <div class="op-card-info">
-              <div class="op-card-top"><span class="op-card-lbl">ACTIVE OPERATOR</span><span id="lobbyOpLevel" class="op-lv-pill">LV.1</span></div>
-              <strong id="lobbyOpName">VEX • SCAVENGER</strong>
-              <small id="lobbyOpPerk">Balanced • Free Flare</small>
-              <div class="op-xp-track"><div id="lobbyOpXpBar" class="op-xp-fill" style="width:0%"></div></div>
+
+          <div class="lobby-nav-grid">
+            <button id="btnOpenSectorMap" class="nav-tile" type="button">
+              <strong>SECTORS</strong>
+              <small>Floors &amp; Stars</small>
+            </button>
+            <button id="btnOpenShopFromTitle" class="nav-tile nav-tile-gold" type="button">
+              <strong>SHOP &amp; HEROES</strong>
+              <small>6 Operators &amp; Gear</small>
+            </button>
+            <button id="btnOpenMissions" class="nav-tile" type="button">
+              <strong>MISSIONS <span id="missionBadge" class="badge-dot hidden"></span></strong>
+              <small>Cash &amp; Core Bounties</small>
+            </button>
+            <button id="btnOpenStory" class="nav-tile" type="button">
+              <strong>STORY <span id="storyBadge" class="badge-dot badge-cyan hidden"></span></strong>
+              <small>Sector Files (0/6)</small>
+            </button>
+          </div>
+
+          <div class="lobby-sub-row">
+            <button id="btnDailyRun" class="sub-pill-btn" type="button">DAILY SHIFT</button>
+            <button id="btnTutorialRun" class="sub-pill-btn sub-pill-accent" type="button">TUTORIAL</button>
+          </div>
+        </div>
+
+        <div class="lobby-right">
+          <div id="lobbyHeroCard" class="operator-showcase">
+            <div class="op-showcase-top">
+              <img id="lobbyOpPortrait" class="op-portrait-sm" src="./assets/portrait_scavenger.png" alt="Active Operator" />
+              <div class="op-card-info">
+                <div class="op-card-top"><span class="op-card-lbl">ACTIVE OPERATOR</span><span id="lobbyOpLevel" class="op-lv-pill">LV.1</span></div>
+                <strong id="lobbyOpName">VEX • SCAVENGER</strong>
+                <small id="lobbyOpPerk">+1 Free Flare Every Shift</small>
+                <div class="op-xp-track"><div id="lobbyOpXpBar" class="op-xp-fill" style="width:0%"></div></div>
+              </div>
             </div>
-            <button id="btnLobbySwitchOp" class="op-switch-btn" type="button">SWITCH</button>
+            <div class="gender-toggle-row">
+              <button id="btnQuickMale" class="gender-pill active" type="button">♂ VEX</button>
+              <button id="btnQuickFemale" class="gender-pill" type="button">♀ KIRA</button>
+              <button id="btnLobbySwitchOp" class="gender-pill gender-all" type="button">ALL 6 ▸</button>
+            </div>
+          </div>
+
+          <div class="lobby-cta-stack">
+            <button id="btnResumeRun" class="cta-resume hidden" type="button">RESUME SAVED SHIFT</button>
+            <button id="btnStartRun" class="cta-play" type="button">PLAY SECTOR 01</button>
           </div>
         </div>
       </div>
 
-      <div class="lobby-bottom">
-        <button id="btnResumeRun" class="cta-resume hidden" type="button">RESUME SAVED SHIFT</button>
-        <button id="btnStartRun" class="cta-play" type="button">PLAY SECTOR 01</button>
-        <div class="lobby-dock">
-          <button id="btnTutorialRun" class="dock-btn dock-accent" type="button">TUTORIAL</button>
-          <button id="btnOpenSectorMap" class="dock-btn" type="button">SECTORS</button>
-          <button id="btnOpenShopFromTitle" class="dock-btn" type="button">SHOP &amp; HEROES</button>
-          <button id="btnOpenMissions" class="dock-btn" type="button">MISSIONS <span id="missionBadge" class="badge-dot hidden"></span></button>
-          <button id="btnDailyRun" class="dock-btn" type="button">DAILY SHIFT</button>
-          <button id="btnOpenGuide" class="dock-btn" type="button">FIELD GUIDE</button>
-          <button id="btnOpenCodex" class="dock-btn" type="button">CODEX</button>
-          <button id="btnOpenSettings" class="dock-btn" type="button">SETTINGS</button>
-          <button id="btnInstallApp" class="dock-btn hidden" type="button">INSTALL APP</button>
-          <a id="btnDownloadApk" class="dock-btn hidden" href="./dist/BLACKOUT-SHIFT-debug.apk" download="BLACKOUT-SHIFT.apk">GET APK</a>
-        </div>
-        <p class="lobby-meta" id="titleStats">Extractions: 0 • Left stick: Walk • SNEAK/RUN/USE on right cluster</p>
-      </div>
+      <p class="lobby-meta" id="titleStats">Extractions: 0 • Left Stick: Walk &amp; Auto-Aim Light • Tap SNEAK • Hold RUN</p>
     </div>
   </section>
 
-  <!-- Play-Store 3-Tab Armory / Operator Storefront Overlay -->
+  <!-- Play-Store 3-Tab Dual-Currency Armory / Operator Storefront Overlay -->
   <section id="shopOverlay" class="overlay hidden">
     <div class="panel panel-wide">
       <div class="tag-row">
         <span class="success-tag" id="shopHeadline">EXTRACTION COMPLETE</span>
-        <span class="bank-tag">CREDITS: <strong id="shopBank">$0</strong></span>
+        <div class="currency-strip">
+          <span class="bank-tag">CREDITS: <strong id="shopBank">$100</strong></span>
+          <span class="bank-tag core-tag">CORES: <strong id="shopCores" class="core-val">1◆</strong></span>
+        </div>
       </div>
       <h2 id="shopSubhead">ARMORY &amp; OPERATORS</h2>
       <p id="shopSummary" class="subtitle"></p>
@@ -221,9 +254,12 @@
       </div>
 
       <div id="shopGearPane" class="shop-pane hidden">
-        <h3 class="section-lbl">SUPPLY CRATE BUNDLES (DISCOUNTED)</h3>
+        <div class="gear-header-row">
+          <h3 class="section-lbl" style="margin:0;">SUPPLY CRATE BUNDLES (CASH &amp; CORES)</h3>
+          <button id="btnQuickRestock" class="restock-btn" type="button">1-TAP RESTOCK PACK</button>
+        </div>
         <div id="bundleGrid" class="upgrade-grid"></div>
-        <h3 class="section-lbl">SINGLE-RUN FIELD GEAR</h3>
+        <h3 class="section-lbl">SINGLE-RUN FIELD GEAR (BUY OR SELL +50%)</h3>
         <div id="consumableGrid" class="upgrade-grid"></div>
       </div>
 
@@ -240,10 +276,13 @@
     <div class="panel panel-wide">
       <div class="tag-row">
         <span class="hazard-tag">DAILY BOUNTIES</span>
-        <span class="bank-tag">CREDITS: <strong id="missionsBank">$0</strong></span>
+        <div class="currency-strip">
+          <span class="bank-tag">CREDITS: <strong id="missionsBank">$100</strong></span>
+          <span class="bank-tag core-tag">CORES: <strong id="missionsCores" class="core-val">1◆</strong></span>
+        </div>
       </div>
       <h2>DAILY MISSIONS</h2>
-      <p id="missionsResetNote" class="subtitle">Complete shift objectives to claim bonus cash for new Operators &amp; Crates.</p>
+      <p id="missionsResetNote" class="subtitle">Complete shift objectives to claim bonus Credits &amp; +1◆ Relic Core per bounty.</p>
       <div id="missionsGrid" class="missions-grid"></div>
       <div class="panel-actions">
         <button id="btnCloseMissions" class="btn-primary" type="button">CLOSE MISSIONS</button>
@@ -290,46 +329,28 @@
     </div>
   </section>
 
-  <!-- Pause & Tactical Field Guide Overlay -->
+  <!-- Clean Minimal Pause Overlay -->
   <section id="pauseOverlay" class="overlay hidden">
-    <div class="panel">
+    <div class="panel panel-pause">
       <div class="tag-row">
         <span class="hazard-tag">SHIFT PAUSED</span>
-        <span class="bank-tag">FIELD GUIDE &amp; SETTINGS</span>
+        <span id="pauseContractLine" class="pause-contract-chip">SECTOR 01</span>
       </div>
-      <h2>CONTAINMENT STANDBY</h2>
-      <p id="pauseContractLine" class="meta-line" style="margin: 0 0 10px; color: var(--amber);"></p>
-
-      <div class="intel-grid">
-        <div class="intel-card">
-          <h3>STALKER (BLIND)</h3>
-          <p>Hunts footsteps, glass &amp; sirens. Emits <strong>red ripples</strong> through walls. Sneak or toss Bolts.</p>
-        </div>
-        <div class="intel-card">
-          <h3>WATCHER (SIGHT)</h3>
-          <p>Flickers beam &amp; tears screen. Tap <strong>LIGHT</strong> off or shut bulkhead doors.</p>
-        </div>
-        <div class="intel-card">
-          <h3>HUSK (SECTOR 2+)</h3>
-          <p>Freezes inside your flashlight or Flare. Look away and it rushes fast.</p>
-        </div>
-        <div class="intel-card">
-          <h3>LURKER (AMBUSH)</h3>
-          <p>Curls inside shadows like salvage. Uncurls fast if disturbed — drop Smoke or EMP.</p>
-        </div>
-      </div>
+      <h2>PAUSED</h2>
 
       <div class="pause-toggles">
         <button id="btnMapToggle" class="hud-btn" type="button">MINIMAP: ON</button>
-        <button id="btnPauseLeftHand" class="hud-btn" type="button">LEFT-HAND: OFF</button>
         <button id="btnMute" class="hud-btn" type="button">SFX: ON</button>
-        <button id="btnPauseGuide" class="hud-btn" type="button">FIELD GUIDE</button>
-        <button id="btnPauseSettings" class="hud-btn" type="button">SETTINGS</button>
+        <button id="btnPauseLeftHand" class="hud-btn" type="button">LEFT-HAND: OFF</button>
       </div>
 
-      <div class="panel-actions">
+      <div class="pause-actions-stack">
         <button id="btnResume" class="btn-primary" type="button">RESUME SHIFT</button>
-        <button id="btnAbortRun" class="btn-secondary" type="button">ABORT TO LOBBY</button>
+        <div class="pause-sub-actions">
+          <button id="btnPauseSettings" class="btn-secondary" type="button">SETTINGS</button>
+          <button id="btnPauseGuide" class="btn-secondary" type="button">FIELD GUIDE</button>
+        </div>
+        <button id="btnAbortRun" class="btn-danger-outline" type="button">ABORT TO LOBBY</button>
       </div>
     </div>
   </section>
@@ -484,14 +505,14 @@
             </div>
           </div>
         </div>
-        <h3 class="section-lbl">6 PLAYABLE 3D OPERATORS (SHOP)</h3>
+        <h3 class="section-lbl">6 PLAYABLE OPERATORS (MALE &amp; FEMALE FREE BY DEFAULT)</h3>
         <div class="guide-grid">
-          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_scavenger.png" alt="Vex" /><div><strong>VEX • SCAVENGER (FREE)</strong><div class="guide-chips"><span>BALANCED</span><span>+1 FREE FLARE</span></div></div></div>
-          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_medic.png" alt="Dr. Kira" /><div><strong>DR. KIRA • MEDIC ($280)</strong><div class="guide-chips"><span>RIG 3/3 SHIELD</span><span>+1 ADRENALINE</span></div></div></div>
-          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_engineer.png" alt="Jax" /><div><strong>JAX • ENGINEER ($360)</strong><div class="guide-chips"><span>2x HACK/DISARM</span><span>+$65 SCRAP</span></div></div></div>
-          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_hazmat.png" alt="Dr. Sato" /><div><strong>DR. SATO • HAZMAT ($440)</strong><div class="guide-chips"><span>SHOCK IMMUNE</span><span>+25% BATTERY</span></div></div></div>
-          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_ghost.png" alt="Nyx" /><div><strong>NYX • GHOST ($580)</strong><div class="guide-chips"><span>-28% NOISE</span><span>+1 FREE SMOKE</span></div></div></div>
-          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_specops.png" alt="Cmdr. Kane" /><div><strong>CMDR. KANE • SPEC-OPS ($760)</strong><div class="guide-chips"><span>+2 BOLTS</span><span>+10% SPRINT</span></div></div></div>
+          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_scavenger.png" alt="Vex" /><div><strong>VEX • MALE STARTER (FREE)</strong><div class="guide-chips"><span>BALANCED</span><span>+1 FREE FLARE</span></div></div></div>
+          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_medic.png" alt="Dr. Kira" /><div><strong>DR. KIRA • FEMALE STARTER (FREE)</strong><div class="guide-chips"><span>RIG 3/3 SHIELD</span><span>FAST STAMINA</span></div></div></div>
+          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_engineer.png" alt="Jax" /><div><strong>JAX • ENGINEER ($340 / 3◆)</strong><div class="guide-chips"><span>2x HACK/DISARM</span><span>+$65 SCRAP</span></div></div></div>
+          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_hazmat.png" alt="Dr. Sato" /><div><strong>DR. SATO • HAZMAT ($440 / 4◆)</strong><div class="guide-chips"><span>SHOCK IMMUNE</span><span>+25% BATTERY</span></div></div></div>
+          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_ghost.png" alt="Nyx" /><div><strong>NYX • GHOST ($580 / 6◆)</strong><div class="guide-chips"><span>-28% NOISE</span><span>+1 FREE SMOKE</span></div></div></div>
+          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_specops.png" alt="Cmdr. Kane" /><div><strong>CMDR. KANE • SPEC-OPS ($760 / 8◆)</strong><div class="guide-chips"><span>+2 BOLTS</span><span>+10% SPRINT</span></div></div></div>
         </div>
       </div>
 
@@ -532,7 +553,7 @@
       <h2>SYSTEM SETTINGS</h2>
       <div class="settings-list">
         <div class="setting-row">
-          <div><strong>Graphics Quality</strong><small>Lighting resolution &amp; glow shaders</small></div>
+          <div><strong>Graphics Quality</strong><small>Lighting resolution &amp; atmospheric shaders</small></div>
           <button id="setQuality" class="hud-btn" type="button">HIGH</button>
         </div>
         <div class="setting-row">
@@ -571,8 +592,44 @@
     </div>
   </section>
 
-  <!-- Elevator Descent Shutter Overlay -->
+  <!-- Sector-Unlocked 6-Chapter Story Archive Overlay -->
+  <section id="storyOverlay" class="overlay hidden">
+    <div id="storyArchivePane" class="panel panel-wide">
+      <div class="tag-row">
+        <span class="hazard-tag">SITE-09 CLASSIFIED ARCHIVE</span>
+        <span class="bank-tag">DECRYPTED: <strong id="storyProgress">0 / 6</strong></span>
+      </div>
+      <h2>SECTOR STORY FILES</h2>
+      <p class="subtitle">Extract from Sectors 01–06 to unlock each classified Site-09 transmission in order.</p>
+      <div id="storyGrid" class="story-archive-grid"></div>
+      <div class="panel-actions">
+        <button id="btnCloseStory" class="btn-primary" type="button">BACK TO LOBBY</button>
+      </div>
+    </div>
+
+    <div id="storyReaderPane" class="story-reader hidden">
+      <div id="storyBackdrop" class="story-backdrop" aria-hidden="true"></div>
+      <div class="story-vignette" aria-hidden="true"></div>
+      <div class="story-shell">
+        <div class="story-top">
+          <span id="storyChapter" class="hazard-tag">CHAPTER 01 • DECRYPTED</span>
+          <button id="btnStoryBackList" class="coach-skip" type="button">ALL CHAPTERS</button>
+        </div>
+        <div class="story-body">
+          <h2 id="storyTitle">DECK 01 — THE SILENT ALARM</h2>
+          <p id="storyText"></p>
+        </div>
+        <div class="story-foot">
+          <div id="storyDots" class="coach-dots" aria-hidden="true"></div>
+          <button id="btnStoryNext" class="btn-primary" type="button">NEXT UNLOCKED ▶</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Elevator Descent Shutter Overlay (with HD Biome Art) -->
   <div id="transitionOverlay" class="transition-overlay hidden" aria-hidden="true">
+    <div id="transBg" class="trans-bg"></div>
     <div class="shutter shutter-top"></div>
     <div class="shutter-badge">
       <span id="transSector">SECTOR 01</span>

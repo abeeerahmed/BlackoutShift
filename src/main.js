@@ -24,6 +24,7 @@ import {
   DAILY_MISSION_DEFS,
   SECTOR_MAP_DEFS,
   SHIFT_CONTRACTS,
+  STORY_CHAPTER_DEFS,
   SUIT_DEFS,
   UPGRADE_DEFS,
   clearMidRun,
@@ -32,6 +33,7 @@ import {
   getPlayerStats,
   getSectorConfig,
   getUpgradeCost,
+  getUpgradePreview,
   loadMidRun,
   loadSave,
   resetSave,
@@ -103,11 +105,28 @@ const guideThreatsPane = document.getElementById('guideThreatsPane');
 const btnGuideStartTraining = document.getElementById('btnGuideStartTraining');
 const btnCloseGuide = document.getElementById('btnCloseGuide');
 const transitionOverlay = document.getElementById('transitionOverlay');
+const transBg = document.getElementById('transBg');
 const transSector = document.getElementById('transSector');
 const transBiome = document.getElementById('transBiome');
 const transContract = document.getElementById('transContract');
+const storyOverlay = document.getElementById('storyOverlay');
+const storyArchivePane = document.getElementById('storyArchivePane');
+const storyReaderPane = document.getElementById('storyReaderPane');
+const storyProgress = document.getElementById('storyProgress');
+const storyGrid = document.getElementById('storyGrid');
+const btnCloseStory = document.getElementById('btnCloseStory');
+const storyBackdrop = document.getElementById('storyBackdrop');
+const storyChapter = document.getElementById('storyChapter');
+const storyTitle = document.getElementById('storyTitle');
+const storyText = document.getElementById('storyText');
+const storyDots = document.getElementById('storyDots');
+const btnOpenStory = document.getElementById('btnOpenStory');
+const storyBadge = document.getElementById('storyBadge');
+const btnStoryNext = document.getElementById('btnStoryNext');
+const btnStoryBackList = document.getElementById('btnStoryBackList');
 
 const titleBank = document.getElementById('titleBank');
+const titleCores = document.getElementById('titleCores');
 const titleBestPill = document.getElementById('titleBestPill');
 const titleRankPill = document.getElementById('titleRankPill');
 const titleStreakPill = document.getElementById('titleStreakPill');
@@ -123,11 +142,14 @@ const lobbyOpLevel = document.getElementById('lobbyOpLevel');
 const lobbyOpName = document.getElementById('lobbyOpName');
 const lobbyOpPerk = document.getElementById('lobbyOpPerk');
 const lobbyOpXpBar = document.getElementById('lobbyOpXpBar');
+const btnQuickMale = document.getElementById('btnQuickMale');
+const btnQuickFemale = document.getElementById('btnQuickFemale');
 const btnLobbySwitchOp = document.getElementById('btnLobbySwitchOp');
 const btnOpenMissions = document.getElementById('btnOpenMissions');
 const missionBadge = document.getElementById('missionBadge');
 const missionsOverlay = document.getElementById('missionsOverlay');
 const missionsBank = document.getElementById('missionsBank');
+const missionsCores = document.getElementById('missionsCores');
 const missionsGrid = document.getElementById('missionsGrid');
 const btnCloseMissions = document.getElementById('btnCloseMissions');
 const btnOpenSectorMap = document.getElementById('btnOpenSectorMap');
@@ -139,6 +161,7 @@ const btnCloseSectorMap = document.getElementById('btnCloseSectorMap');
 const shopHeadline = document.getElementById('shopHeadline');
 const shopSubhead = document.getElementById('shopSubhead');
 const shopBank = document.getElementById('shopBank');
+const shopCores = document.getElementById('shopCores');
 const shopSummary = document.getElementById('shopSummary');
 const tabShopSuits = document.getElementById('tabShopSuits');
 const tabShopUpgrades = document.getElementById('tabShopUpgrades');
@@ -146,6 +169,7 @@ const tabShopGear = document.getElementById('tabShopGear');
 const shopSuitsPane = document.getElementById('shopSuitsPane');
 const shopUpgradesPane = document.getElementById('shopUpgradesPane');
 const shopGearPane = document.getElementById('shopGearPane');
+const btnQuickRestock = document.getElementById('btnQuickRestock');
 const suitGrid = document.getElementById('suitGrid');
 const upgradeGrid = document.getElementById('upgradeGrid');
 const bundleGrid = document.getElementById('bundleGrid');
@@ -273,13 +297,14 @@ function showToast(msg, duration = 2.8) {
   toastTimer = duration;
 }
 
-function showRadioCallout(text, duration = 3.6) {
+function showRadioCallout(text, duration = 3.6, voKey = null) {
   if (save.settings && save.settings.radioComms === false) return;
   if (!radioComms || !radioText) return;
   radioText.textContent = text;
   radioComms.classList.remove('hidden');
   radioTimer = duration;
-  audio.playRadioChirp();
+  if (voKey) audio.playVoiceover(voKey);
+  else audio.playRadioChirp();
 }
 
 function applySettings() {
@@ -304,6 +329,7 @@ function hideAllOverlays() {
   shopOverlay.classList.add('hidden');
   missionsOverlay.classList.add('hidden');
   sectorMapOverlay.classList.add('hidden');
+  if (storyOverlay) storyOverlay.classList.add('hidden');
   deathOverlay.classList.add('hidden');
   pauseOverlay.classList.add('hidden');
   codexOverlay.classList.add('hidden');
@@ -384,6 +410,7 @@ function getClaimableMissionCount() {
 function renderMissionsModal() {
   ensureDailyMissions();
   missionsBank.textContent = `$${save.bankedCash}`;
+  if (missionsCores) missionsCores.textContent = `${save.relicCores || 0}◆`;
   missionsGrid.innerHTML = '';
   for (const m of DAILY_MISSION_DEFS) {
     const val = Math.min(m.goal, save.missions.progress?.[m.id] || 0);
@@ -396,7 +423,7 @@ function renderMissionsModal() {
       <div>
         <div class="upgrade-top">
           <span class="upgrade-title">${m.name}</span>
-          <span class="upgrade-lvl">+$${m.reward}</span>
+          <span class="upgrade-lvl">+$${m.reward} &amp; +1◆</span>
         </div>
         <p class="upgrade-desc">${m.desc} (${val}/${m.goal})</p>
         <div class="mission-prog-track"><div class="mission-prog-fill" style="width:${pct}%"></div></div>
@@ -409,14 +436,15 @@ function renderMissionsModal() {
       btn.textContent = 'CLAIMED ✓';
       btn.disabled = true;
     } else if (ready) {
-      btn.textContent = `CLAIM REWARD +$${m.reward}`;
+      btn.textContent = `CLAIM +$${m.reward} & +1◆`;
       btn.addEventListener('click', () => {
         audio.unlock();
         save.missions.claimed[m.id] = true;
         save.bankedCash += m.reward;
+        save.relicCores = (save.relicCores || 0) + 1;
         writeSave(save);
         audio.playExtractSuccess();
-        showToast(`Mission Reward Claimed: +$${m.reward}!`, 2.6);
+        showToast(`Bounty Claimed: +$${m.reward} & +1◆ Relic Core!`, 2.8);
         renderMissionsModal();
       });
     } else {
@@ -454,6 +482,7 @@ function renderSectorMap() {
     card.style.setProperty('--sec-accent', biomeColors[def.biome] || '#f59e0b');
     card.innerHTML = `
       <div>
+        <img class="sector-thumb" src="./assets/bg_${def.biome}.png" alt="${def.name}" />
         <div class="upgrade-top">
           <span class="upgrade-title">${def.code} • ${def.name}${def.boss ? '<span class="boss-tag-pill">BOSS</span>' : ''}</span>
           <span class="sector-stars">${starsHtml}</span>
@@ -476,21 +505,32 @@ function renderSectorMap() {
   }
 }
 
+function getUnlockedStoryChapters() {
+  return STORY_CHAPTER_DEFS.filter((ch) => Boolean(save.clearedSectors?.[String(ch.reqSector)]));
+}
+
+function getUnreadStoryCount() {
+  return getUnlockedStoryChapters().filter((ch) => !save.readStory?.[ch.id]).length;
+}
+
 function refreshTitleUI() {
   ensureDailyMissions();
   titleBank.textContent = `$${save.bankedCash}`;
+  if (titleCores) titleCores.textContent = `${save.relicCores || 0}◆`;
   titleBestPill.innerHTML = `BEST <strong>S${String(save.bestSector).padStart(2, '0')}</strong>`;
   titleRankPill.innerHTML = `RANK <strong>${getCareerRank(save.totalExtracts)}</strong>`;
   titleStreakPill.innerHTML = `STREAK <strong>${save.streak || 0}</strong>`;
 
-  // Update Lobby 3D Operator Showcase Card + Level & XP bar
+  // Update Lobby Operator Showcase Card + Level & XP bar + Male/Female Instant Switcher
   const activeOp = SUIT_DEFS.find((s) => s.id === save.equippedSuit) || SUIT_DEFS[0];
   const lvInfo = getOperatorLevelInfo(save.operatorXp?.[activeOp.id] || 0);
   if (lobbyOpPortrait) lobbyOpPortrait.src = `./assets/portrait_${activeOp.id}.png`;
   if (lobbyOpLevel) lobbyOpLevel.textContent = `LV.${lvInfo.level}`;
-  if (lobbyOpName) lobbyOpName.textContent = `${activeOp.codename} • ${activeOp.role.toUpperCase()}`;
+  if (lobbyOpName) lobbyOpName.textContent = `${activeOp.codename} • ${activeOp.gender}`;
   if (lobbyOpPerk) lobbyOpPerk.textContent = activeOp.perk;
   if (lobbyOpXpBar) lobbyOpXpBar.style.width = `${lvInfo.pct}%`;
+  if (btnQuickMale) btnQuickMale.classList.toggle('active', activeOp.id === 'scavenger');
+  if (btnQuickFemale) btnQuickFemale.classList.toggle('active', activeOp.id === 'medic');
 
   // Highlight Interactive Tutorial for brand-new players
   if (btnTutorialRun) {
@@ -505,10 +545,22 @@ function refreshTitleUI() {
     missionBadge.classList.toggle('hidden', claimable <= 0);
   }
 
+  // Story Archive unlocked count & unread badge
+  const unlockedCount = getUnlockedStoryChapters().length;
+  const unreadStory = getUnreadStoryCount();
+  if (btnOpenStory) {
+    const sub = btnOpenStory.querySelector('small');
+    if (sub) sub.textContent = `Sector Files (${unlockedCount}/${STORY_CHAPTER_DEFS.length})`;
+  }
+  if (storyBadge) {
+    storyBadge.textContent = String(unreadStory);
+    storyBadge.classList.toggle('hidden', unreadStory <= 0);
+  }
+
   const mid = loadMidRun();
   if (mid && mid.sector > 0) {
     btnResumeRun.classList.remove('hidden');
-    btnResumeRun.textContent = `RESUME SECTOR ${String(mid.sector).padStart(2, '0')} ($${mid.player?.bagValue || 0})`;
+    btnResumeRun.textContent = `RESUME S${String(mid.sector).padStart(2, '0')} ($${mid.player?.bagValue || 0})`;
   } else {
     btnResumeRun.classList.add('hidden');
   }
@@ -521,11 +573,11 @@ function refreshTitleUI() {
 }
 
 const UPGRADE_ICON_MAP = {
-  battery: { sheet: 'ico-items', idx: 4 },
-  beam: { sheet: 'ico-fx', idx: 0 },
+  lens: { sheet: 'ico-fx', idx: 0 },
   boots: { sheet: 'ico-props', idx: 6 },
-  stamina: { sheet: 'ico-items', idx: 1 },
+  exo: { sheet: 'ico-items', idx: 1 },
   decoys: { sheet: 'ico-props', idx: 11 },
+  sonar: { sheet: 'ico-props', idx: 12 },
 };
 
 const CONSUMABLE_ICON_MAP = {
@@ -552,6 +604,27 @@ function renderStatBar(label, val) {
   return `<div class="op-stat-row"><span>${label}</span><div class="op-stat-track"><div class="op-stat-fill" style="width:${pct}%"></div></div></div>`;
 }
 
+function computeRestockPlan() {
+  const targets = ['flare', 'cell', 'emp'];
+  const plan = [];
+  let budget = save.bankedCash;
+  for (const id of targets) {
+    const def = CONSUMABLE_DEFS.find((c) => c.id === id);
+    if (!def) continue;
+    const count = save.inventory[id] || 0;
+    if (count < def.maxCarry && budget >= def.cost) {
+      plan.push(def);
+      budget -= def.cost;
+    }
+  }
+  const totalCost = plan.reduce((acc, d) => acc + d.cost, 0);
+  const allFull = targets.every((id) => {
+    const def = CONSUMABLE_DEFS.find((c) => c.id === id);
+    return (save.inventory[id] || 0) >= (def ? def.maxCarry : 3);
+  });
+  return { plan, totalCost, allFull };
+}
+
 function renderShop(mode, initialTab = null) {
   shopMode = mode;
   if (initialTab) shopActiveTab = initialTab;
@@ -562,6 +635,7 @@ function renderShop(mode, initialTab = null) {
   switchShopTab(shopActiveTab);
 
   shopBank.textContent = `$${save.bankedCash}`;
+  if (shopCores) shopCores.textContent = `${save.relicCores || 0}◆`;
   btnShareExtract.classList.toggle('hidden', mode !== 'EXTRACTED' || !lastReport);
 
   if (mode === 'EXTRACTED') {
@@ -579,22 +653,25 @@ function renderShop(mode, initialTab = null) {
     }
     if (lastReport?.streakBonus > 0) extras.push(`Streak +$${lastReport.streakBonus}`);
     if (lastReport?.closeCallBonus > 0) extras.push(`Close Calls +$${lastReport.closeCallBonus}`);
+    if (lastReport?.bossBounty > 0) extras.push(`Warden Bounty +$${lastReport.bossBounty}`);
+    if (lastReport?.coresEarned > 0) extras.push(`+${lastReport.coresEarned}◆ Cores`);
     const bonusLine = extras.length > 0 ? ` (${extras.join(', ')})` : '';
-    shopSummary.textContent = `Base $${lastReport?.baseBag || 0}${bonusLine} • Streak: ${save.streak || 0}. Unlock Operators, Rig Upgrades & Supply Crates.`;
+    shopSummary.textContent = `Base $${lastReport?.baseBag || 0}${bonusLine} • Streak: ${save.streak || 0}. Spend Credits ($) or Relic Cores (◆) below.`;
     btnNextSector.textContent = `DESCEND TO SECTOR ${String(currentSector).padStart(2, '0')}`;
   } else {
     shopHeadline.textContent = 'ARMORY & STORE';
     shopSubhead.textContent = 'OPERATORS, UPGRADES & GEAR';
-    shopSummary.textContent = 'Recruit 6 playable 3D Operators, upgrade your rig, or stock discounted Supply Crates.';
+    shopSummary.textContent = 'Vex (Male) & Dr. Kira (Female) are FREE starters. Recruit specialists with Credits ($) or Relic Cores (◆).';
     btnNextSector.textContent = `PLAY SECTOR ${String(currentSector).padStart(2, '0')}`;
   }
 
-  // Tab 1: 6 Playable 3D Operators with Studio Portraits, LV/XP & Stat Bars
+  // Tab 1: 6 Playable Operators (Dual-Currency Recruit: Credits OR Relic Cores)
   suitGrid.innerHTML = '';
   for (const def of SUIT_DEFS) {
     const owned = Boolean(save.ownedSuits?.[def.id]);
     const equipped = save.equippedSuit === def.id;
     const lvInfo = getOperatorLevelInfo(save.operatorXp?.[def.id] || 0);
+    const isStarter = def.cost === 0;
     const card = document.createElement('div');
     card.className = `shop-op-card${equipped ? ' equipped' : ''}`;
     card.style.setProperty('--op-accent', def.accent || '#f59e0b');
@@ -602,7 +679,7 @@ function renderShop(mode, initialTab = null) {
       <div class="shop-op-top">
         <img class="op-portrait-lg" src="./assets/portrait_${def.id}.png" alt="${def.name}" />
         <div class="shop-op-meta">
-          <div class="op-card-top"><div class="shop-op-code">${def.codename} • ${def.role.toUpperCase()}</div><span class="op-lv-pill">LV.${lvInfo.level}</span></div>
+          <div class="op-card-top"><div class="shop-op-code">${def.codename} • ${def.gender}${isStarter ? '<span class="op-starter-tag">FREE</span>' : ''}</div><span class="op-lv-pill">LV.${lvInfo.level}</span></div>
           <div class="shop-op-name">${def.name}</div>
           <span class="op-perk-pill">${def.perk}</span>
           <div class="op-xp-track"><div class="op-xp-fill" style="width:${lvInfo.pct}%"></div></div>
@@ -616,14 +693,18 @@ function renderShop(mode, initialTab = null) {
       </div>
       <p class="upgrade-desc">${def.desc}</p>
     `;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'upgrade-btn';
     if (equipped) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'upgrade-btn';
       btn.textContent = 'EQUIPPED ✓';
       btn.disabled = true;
+      card.appendChild(btn);
     } else if (owned) {
-      btn.textContent = 'EQUIP OPERATOR';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'upgrade-btn';
+      btn.textContent = `EQUIP ${def.codename}`;
       btn.addEventListener('click', () => {
         audio.unlock();
         save.equippedSuit = def.id;
@@ -631,10 +712,18 @@ function renderShop(mode, initialTab = null) {
         audio.playPickup(false);
         renderShop(mode);
       });
+      card.appendChild(btn);
     } else {
-      btn.textContent = `RECRUIT — $${def.cost}`;
-      btn.disabled = save.bankedCash < def.cost;
-      btn.addEventListener('click', () => {
+      const row = document.createElement('div');
+      row.className = 'op-dual-actions';
+
+      const cashBtn = document.createElement('button');
+      cashBtn.type = 'button';
+      cashBtn.className = 'upgrade-btn';
+      const cashShort = Math.max(0, def.cost - save.bankedCash);
+      cashBtn.textContent = cashShort > 0 ? `NEED $${cashShort}` : `RECRUIT $${def.cost}`;
+      cashBtn.disabled = cashShort > 0;
+      cashBtn.addEventListener('click', () => {
         audio.unlock();
         if (save.bankedCash < def.cost) return;
         save.bankedCash -= def.cost;
@@ -645,16 +734,39 @@ function renderShop(mode, initialTab = null) {
         showToast(`${def.codename} (${def.name}) recruited & equipped!`, 2.6);
         renderShop(mode);
       });
+
+      const coreBtn = document.createElement('button');
+      coreBtn.type = 'button';
+      coreBtn.className = 'upgrade-btn btn-core';
+      const coreNeed = def.coreCost || 4;
+      const coreShort = Math.max(0, coreNeed - (save.relicCores || 0));
+      coreBtn.textContent = coreShort > 0 ? `NEED ${coreShort}◆` : `UNLOCK ${coreNeed}◆`;
+      coreBtn.disabled = coreShort > 0;
+      coreBtn.addEventListener('click', () => {
+        audio.unlock();
+        if ((save.relicCores || 0) < coreNeed) return;
+        save.relicCores -= coreNeed;
+        save.ownedSuits[def.id] = true;
+        save.equippedSuit = def.id;
+        writeSave(save);
+        audio.playPurchase();
+        showToast(`${def.codename} unlocked with ${coreNeed}◆ Relic Cores!`, 2.6);
+        renderShop(mode);
+      });
+
+      row.appendChild(cashBtn);
+      row.appendChild(coreBtn);
+      card.appendChild(row);
     }
-    card.appendChild(btn);
     suitGrid.appendChild(card);
   }
 
-  // Tab 2: 5 Permanent Upgrades with 3D PNG Icons & Glowing Level Pips
+  // Tab 2: 5 Permanent Upgrades with Live Before -> After Stat Preview & Affordability Clarity
   upgradeGrid.innerHTML = '';
   for (const def of UPGRADE_DEFS) {
     const lvl = save.upgrades[def.id] || 0;
     const cost = getUpgradeCost(def, lvl);
+    const preview = getUpgradePreview(save, def);
     const ico = UPGRADE_ICON_MAP[def.id] || { sheet: 'ico-items', idx: 0 };
     let pipsHtml = '';
     for (let i = 0; i < def.maxLevel; i++) {
@@ -674,6 +786,7 @@ function renderShop(mode, initialTab = null) {
             <div class="level-pips">${pipsHtml}</div>
           </div>
         </div>
+        <span class="upgrade-preview-pill">${preview}</span>
         <p class="upgrade-desc">${def.desc}</p>
       </div>
     `;
@@ -684,8 +797,9 @@ function renderShop(mode, initialTab = null) {
       btn.textContent = 'MAXED OUT ✓';
       btn.disabled = true;
     } else {
-      btn.textContent = `UPGRADE — $${cost}`;
-      btn.disabled = save.bankedCash < cost;
+      const short = Math.max(0, cost - save.bankedCash);
+      btn.textContent = short > 0 ? `NEED $${short} MORE ($${cost})` : `UPGRADE — $${cost}`;
+      btn.disabled = short > 0;
       btn.addEventListener('click', () => {
         audio.unlock();
         if (save.bankedCash < cost) return;
@@ -693,6 +807,7 @@ function renderShop(mode, initialTab = null) {
         save.upgrades[def.id] = lvl + 1;
         writeSave(save);
         audio.playPurchase();
+        showToast(`${def.name} upgraded to LVL ${lvl + 1}!`, 2.2);
         renderShop(mode);
       });
     }
@@ -700,15 +815,31 @@ function renderShop(mode, initialTab = null) {
     upgradeGrid.appendChild(card);
   }
 
-  // Tab 3a: Discounted Supply Crate Bundles
+  // Tab 3 Quick 1-Tap Restock Pack Header Button
+  if (btnQuickRestock) {
+    const restock = computeRestockPlan();
+    if (restock.allFull) {
+      btnQuickRestock.textContent = 'CORE GEAR FULL ✓';
+      btnQuickRestock.disabled = true;
+    } else if (restock.plan.length === 0) {
+      btnQuickRestock.textContent = 'RESTOCK (NEED $60+)';
+      btnQuickRestock.disabled = true;
+    } else {
+      btnQuickRestock.textContent = `1-TAP RESTOCK (${restock.plan.length}x) — $${restock.totalCost}`;
+      btnQuickRestock.disabled = false;
+    }
+  }
+
+  // Tab 3a: Discounted Supply Crate Bundles (Credits & Relic Cores)
   bundleGrid.innerHTML = '';
   for (const b of BUNDLE_DEFS) {
+    const isCoreCrate = (b.coreCost || 0) > 0;
     const card = document.createElement('div');
     card.className = 'upgrade-card bundle-card';
     card.innerHTML = `
       <div>
         <div class="upgrade-head-row">
-          <span class="sprite-ico sprite-ico-sm ico-items" style="--idx:3;"></span>
+          <span class="sprite-ico sprite-ico-sm ico-items" style="--idx:${isCoreCrate ? 5 : 3};"></span>
           <div class="upgrade-head-body">
             <div class="upgrade-top">
               <span class="upgrade-title">${b.name}</span>
@@ -725,13 +856,32 @@ function renderShop(mode, initialTab = null) {
     });
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'upgrade-btn';
+    btn.className = `upgrade-btn${isCoreCrate ? ' btn-core' : ''}`;
     if (!canFit) {
       btn.textContent = 'PACK STOCK FULL';
       btn.disabled = true;
+    } else if (isCoreCrate) {
+      const shortC = Math.max(0, b.coreCost - (save.relicCores || 0));
+      btn.textContent = shortC > 0 ? `NEED ${shortC}◆ CORE` : `OPEN CRATE — ${b.coreCost}◆`;
+      btn.disabled = shortC > 0;
+      btn.addEventListener('click', () => {
+        audio.unlock();
+        if ((save.relicCores || 0) < b.coreCost) return;
+        save.relicCores -= b.coreCost;
+        for (const [id, qty] of Object.entries(b.items)) {
+          const cdef = CONSUMABLE_DEFS.find((c) => c.id === id);
+          const cap = cdef ? cdef.maxCarry : 3;
+          save.inventory[id] = Math.min(cap, (save.inventory[id] || 0) + qty);
+        }
+        writeSave(save);
+        audio.playPurchase();
+        showToast(`Opened ${b.name}!`, 2.2);
+        renderShop(mode);
+      });
     } else {
-      btn.textContent = `BUY CRATE — $${b.cost}`;
-      btn.disabled = save.bankedCash < b.cost;
+      const short = Math.max(0, b.cost - save.bankedCash);
+      btn.textContent = short > 0 ? `NEED $${short} MORE` : `BUY CRATE — $${b.cost}`;
+      btn.disabled = short > 0;
       btn.addEventListener('click', () => {
         audio.unlock();
         if (save.bankedCash < b.cost) return;
@@ -751,10 +901,11 @@ function renderShop(mode, initialTab = null) {
     bundleGrid.appendChild(card);
   }
 
-  // Tab 3b: Single-Run Consumables with Real 3D PNG Icons
+  // Tab 3b: Single-Run Consumables (Buy + Sell 50% Refund)
   consumableGrid.innerHTML = '';
   for (const def of CONSUMABLE_DEFS) {
     const count = save.inventory[def.id] || 0;
+    const sellPrice = Math.round(def.cost * 0.5);
     const ico = CONSUMABLE_ICON_MAP[def.id] || { sheet: 'ico-items', idx: 0 };
     const card = document.createElement('div');
     card.className = 'upgrade-card';
@@ -772,6 +923,8 @@ function renderShop(mode, initialTab = null) {
         </div>
       </div>
     `;
+    const row = document.createElement('div');
+    row.className = 'consumable-actions';
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'upgrade-btn';
@@ -779,8 +932,9 @@ function renderShop(mode, initialTab = null) {
       btn.textContent = 'STOCK FULL';
       btn.disabled = true;
     } else {
-      btn.textContent = `BUY — $${def.cost}`;
-      btn.disabled = save.bankedCash < def.cost;
+      const short = Math.max(0, def.cost - save.bankedCash);
+      btn.textContent = short > 0 ? `NEED $${short}` : `BUY — $${def.cost}`;
+      btn.disabled = short > 0;
       btn.addEventListener('click', () => {
         audio.unlock();
         if (save.bankedCash < def.cost || count >= def.maxCarry) return;
@@ -791,7 +945,27 @@ function renderShop(mode, initialTab = null) {
         renderShop(mode);
       });
     }
-    card.appendChild(btn);
+    row.appendChild(btn);
+
+    if (count > 0) {
+      const sellBtn = document.createElement('button');
+      sellBtn.type = 'button';
+      sellBtn.className = 'upgrade-btn btn-sell';
+      sellBtn.textContent = `SELL +$${sellPrice}`;
+      sellBtn.addEventListener('click', () => {
+        audio.unlock();
+        if ((save.inventory[def.id] || 0) <= 0) return;
+        save.inventory[def.id] -= 1;
+        save.bankedCash += sellPrice;
+        writeSave(save);
+        audio.playPickup(false);
+        showToast(`Sold 1x ${def.name} for +$${sellPrice}`, 1.8);
+        renderShop(mode);
+      });
+      row.appendChild(sellBtn);
+    }
+
+    card.appendChild(row);
     consumableGrid.appendChild(card);
   }
 }
@@ -800,6 +974,8 @@ function playTransition(cfg) {
   transSector.textContent = cfg.sector === 0 ? 'TRAINING BAY' : `SECTOR ${String(cfg.sector).padStart(2, '0')}`;
   transBiome.textContent = cfg.biome.name;
   transContract.textContent = `${cfg.contract.name} • QUOTA $${cfg.quota}`;
+  const bKey = ['bunker', 'hospital', 'subway', 'reactor'].includes(cfg.biome?.id) ? cfg.biome.id : 'bunker';
+  if (transBg) transBg.style.backgroundImage = `url('./assets/bg_${bKey}.png')`;
   transitionOverlay.classList.remove('hidden');
   transitionOverlay.style.animation = 'none';
   void transitionOverlay.offsetWidth;
@@ -914,7 +1090,7 @@ function startSector(sectorNum, daily = false) {
   hideAllOverlays();
   setGameplayChromeVisible(true);
   syncSettingsLabels();
-  pauseContractLine.textContent = `CONTRACT: ${cfg.contract.name} — ${cfg.contract.desc}`;
+  pauseContractLine.textContent = `${cfg.sector === 0 ? 'TUTORIAL' : `S${String(cfg.sector).padStart(2, '0')}`} • ${cfg.contract.name}`;
   audio.playElevatorDescent();
   playTransition(cfg);
 
@@ -925,9 +1101,12 @@ function startSector(sectorNum, daily = false) {
       3.4
     );
     if (cfg.isBossSector) {
-      showRadioCallout('HQ: WARNING — APEX WARDEN BOSS DETECTED ON THIS FLOOR!', 4.2);
+      showRadioCallout('HQ: CRITICAL — APEX WARDEN DETECTED ON THIS FLOOR!', 4.8, 'vo_boss');
+    } else {
+      showRadioCallout('HQ: OPERATOR DEPLOYED — MEET SALVAGE QUOTA & STAY QUIET.', 4.0, 'vo_deploy');
     }
   }
+  audio.setLobbyMusic(false);
 }
 
 function resumeSavedShift() {
@@ -955,7 +1134,7 @@ function resumeSavedShift() {
   hideAllOverlays();
   setGameplayChromeVisible(true);
   syncSettingsLabels();
-  pauseContractLine.textContent = `CONTRACT: ${cfg.contract.name} — ${cfg.contract.desc}`;
+  pauseContractLine.textContent = `${cfg.sector === 0 ? 'TUTORIAL' : `S${String(cfg.sector).padStart(2, '0')}`} • ${cfg.contract.name}`;
   showToast(`Resumed Sector ${String(currentSector).padStart(2, '0')} ($${runState.player.bagValue})`, 3.0);
 }
 
@@ -1292,19 +1471,35 @@ function handleEvents(events) {
     else if (ev.type === 'door') audio.playDoor(ev.open, ev.slam, ev.pan, ev.distFactor);
     else if (ev.type === 'door_bang') audio.playDoorBang(ev.pan, ev.distFactor, ev.occluded);
     else if (ev.type === 'breaker') audio.playBreaker();
-    else if (ev.type === 'emp') audio.playEmp();
-    else if (ev.type === 'flare') audio.playFlare();
-    else if (ev.type === 'cctv_hack') audio.playCctvHack();
+    else if (ev.type === 'emp') {
+      audio.playEmp();
+      if (runState) renderer.addFloatingText(runState.player.x, runState.player.y, 'EMP BLAST!', '#38bdf8');
+    }
+    else if (ev.type === 'flare') {
+      audio.playFlare();
+      if (runState) renderer.addFloatingText(runState.player.x, runState.player.y, 'FLARE LIT', '#fb923c');
+    }
+    else if (ev.type === 'cctv_hack') {
+      audio.playCctvHack();
+      if (runState) renderer.addFloatingText(runState.player.x, runState.player.y, 'CCTV HACKED!', '#38bdf8');
+    }
     else if (ev.type === 'trap_snap') {
       audio.playTrapSnap(ev.pan, ev.distFactor);
       vibrate(35);
     } else if (ev.type === 'trap_disarm') {
       audio.playTrapDisarm();
       vibrate(15);
-    } else if (ev.type === 'smoke_hiss') audio.playSmokeHiss();
+      if (runState) renderer.addFloatingText(runState.player.x, runState.player.y, `+$${runState.stats?.trapScrapBonus || 45} SCRAP`, '#4ade80');
+    } else if (ev.type === 'smoke_hiss') {
+      audio.playSmokeHiss();
+      if (runState) renderer.addFloatingText(runState.player.x, runState.player.y, 'SMOKE SCREEN', '#cbd5e1');
+    }
     else if (ev.type === 'sensor_ping') audio.playSensorPing(ev.pan, ev.distFactor);
     else if (ev.type === 'lurker_growl') audio.playLurkerGrowl(ev.pan, ev.distFactor, ev.occluded);
-    else if (ev.type === 'keycard_beep') audio.playKeycardBeep();
+    else if (ev.type === 'keycard_beep') {
+      audio.playKeycardBeep();
+      if (runState) renderer.addFloatingText(runState.player.x, runState.player.y, 'KEYCARD!', '#fbbf24');
+    }
     else if (ev.type === 'beam_mode') audio.playBeamMode(ev.mode);
     else if (ev.type === 'watcher_static') audio.playWatcherStatic(ev.intensity);
     else if (ev.type === 'husk_scrape') audio.playHuskScrape(ev.pan, ev.distFactor);
@@ -1316,6 +1511,14 @@ function handleEvents(events) {
     } else if (ev.type === 'pickup') {
       audio.playPickup(ev.isBattery);
       vibrate(20);
+      if (runState) {
+        renderer.addFloatingText(
+          runState.player.x,
+          runState.player.y,
+          ev.isBattery ? '+55% CELL' : ev.value ? `+$${ev.value}` : 'LOOT +$',
+          ev.isBattery ? '#4ade80' : '#fbbf24'
+        );
+      }
     } else if (ev.type === 'locker') {
       audio.playLocker(ev.enter);
       vibrate(15);
@@ -1334,17 +1537,35 @@ function handleEvents(events) {
       audio.playWardenRoar(ev.pan, ev.distFactor);
       vibrate([60, 40, 80]);
     } else if (ev.type === 'radio') {
-      showRadioCallout(ev.callout, 3.8);
+      const txt = ev.callout || '';
+      const voKey = /LIFT/i.test(txt)
+        ? 'vo_lift'
+        : /SHIELD/i.test(txt)
+          ? 'vo_shield'
+          : /VAULT/i.test(txt)
+            ? 'vo_vault'
+            : /WARDEN/i.test(txt)
+              ? 'vo_boss'
+              : null;
+      showRadioCallout(txt, 4.2, voKey);
     } else if (ev.type === 'consume_item') {
       save.inventory[ev.id] = Math.max(0, (save.inventory[ev.id] || 0) - 1);
       writeSave(save);
     } else if (ev.type === 'toast') {
       showToast(ev.text);
+      if (runState && /\$(\d+)/.test(ev.text)) {
+        const m = ev.text.match(/\+?\$(\d+)/);
+        if (m) renderer.addFloatingText(runState.player.x, runState.player.y - 10, `+$${m[1]}`, '#fbbf24');
+      } else if (runState && /RIG SHIELD/i.test(ev.text)) {
+        renderer.addFloatingText(runState.player.x, runState.player.y - 10, 'SHIELD HIT!', '#f43f5e');
+      }
     } else if (ev.type === 'dying') {
       audio.playDeath();
       vibrate([120, 40, 180]);
     } else if (ev.type === 'extracted') {
       audio.playExtractSuccess();
+      setTimeout(() => audio.playVoiceover('vo_extract'), 450);
+      audio.setLobbyMusic(true);
       vibrate([40, 40, 90]);
       clearMidRun();
       const baseBag = runState.player.bagValue;
@@ -1367,8 +1588,12 @@ function handleEvents(events) {
       const closeCallBonus = (runState.closeCalls || 0) * 25;
       const bossBounty = cfg.isBossSector ? 350 : 0;
       const earned = baseBag + surplusBonus + contractBonus + streakBonus + closeCallBonus + bossBounty;
+      const coresEarned = prevSector > 0
+        ? 1 + (runState.player.usedVault ? 1 : 0) + (cfg.isBossSector ? 2 : 0)
+        : 0;
+      save.relicCores = (save.relicCores || 0) + coresEarned;
 
-      // 1-3★ Sector Mastery Stars & Operator XP Leveling (LV.1 -> LV.5)
+      // 1-3★ Sector Mastery Stars, Sector-Unlocked Story Files & Operator XP Leveling (LV.1 -> LV.5)
       let earnedStars = 1;
       if (prevSector > 0) {
         if (runState.stalkerAlerts === 0 || surplus >= 100) earnedStars += 1;
@@ -1376,6 +1601,17 @@ function handleEvents(events) {
         const prevStars = save.sectorStars?.[String(prevSector)] || 0;
         if (!save.sectorStars) save.sectorStars = {};
         save.sectorStars[String(prevSector)] = Math.max(prevStars, earnedStars);
+
+        // Unlock matching Sector Story Chapter on first clear!
+        if (!save.clearedSectors) save.clearedSectors = {};
+        const wasCleared = Boolean(save.clearedSectors[String(prevSector)]);
+        save.clearedSectors[String(prevSector)] = true;
+        if (!wasCleared) {
+          const unlockedCh = STORY_CHAPTER_DEFS.find((c) => c.reqSector === prevSector);
+          if (unlockedCh) {
+            showToast(`NEW STORY FILE UNLOCKED: ${unlockedCh.code} — ${unlockedCh.title}!`, 4.6);
+          }
+        }
       }
       const suitKey = runState.suitId || save.equippedSuit || 'scavenger';
       if (!save.operatorXp) save.operatorXp = {};
@@ -1398,6 +1634,7 @@ function handleEvents(events) {
         streakBonus,
         closeCallBonus,
         bossBounty,
+        coresEarned,
         earnedStars,
         xpGain,
         isDaily: isDailyMode,
@@ -1544,6 +1781,7 @@ function tick(now) {
     if (runState.phase === 'PLAYING') updateHUD();
   } else {
     renderer.renderAttractBackdrop(now / 1000);
+    audio.setLobbyMusic(true);
   }
 
   requestAnimationFrame(tick);
@@ -1919,11 +2157,48 @@ document.getElementById('btnOpenShopFromTitle').addEventListener('click', () => 
   currentSector = 1;
   renderShop('PREP', 'suits');
 });
+if (btnQuickMale) {
+  btnQuickMale.addEventListener('click', () => {
+    audio.unlock();
+    save.ownedSuits.scavenger = true;
+    save.equippedSuit = 'scavenger';
+    writeSave(save);
+    audio.playPickup(false);
+    refreshTitleUI();
+    showToast('Equipped Male Starter: VEX (Scavenger)', 1.8);
+  });
+}
+if (btnQuickFemale) {
+  btnQuickFemale.addEventListener('click', () => {
+    audio.unlock();
+    save.ownedSuits.medic = true;
+    save.equippedSuit = 'medic';
+    writeSave(save);
+    audio.playPickup(false);
+    refreshTitleUI();
+    showToast('Equipped Female Starter: DR. KIRA (RIG 3/3 Shield)', 1.8);
+  });
+}
 if (btnLobbySwitchOp) {
   btnLobbySwitchOp.addEventListener('click', () => {
     audio.unlock();
     currentSector = 1;
     renderShop('PREP', 'suits');
+  });
+}
+if (btnQuickRestock) {
+  btnQuickRestock.addEventListener('click', () => {
+    audio.unlock();
+    const restock = computeRestockPlan();
+    if (restock.plan.length === 0 || save.bankedCash < restock.totalCost) return;
+    save.bankedCash -= restock.totalCost;
+    for (const def of restock.plan) {
+      save.inventory[def.id] = Math.min(def.maxCarry, (save.inventory[def.id] || 0) + 1);
+    }
+    writeSave(save);
+    audio.playPurchase();
+    showToast(`Restocked ${restock.plan.map((d) => d.name).join(', ')}!`, 2.4);
+    renderShop(shopMode, 'gear');
   });
 }
 tabShopSuits.addEventListener('click', () => switchShopTab('suits'));
@@ -1958,6 +2233,108 @@ if (btnCloseSectorMap) {
     hideAllOverlays();
     refreshTitleUI();
     titleOverlay.classList.remove('hidden');
+  });
+}
+
+// Sector-Unlocked 6-Chapter Story Archive
+let activeStoryId = null;
+
+function openStoryReader(chId) {
+  const unlocked = getUnlockedStoryChapters();
+  const ch = unlocked.find((c) => c.id === chId) || unlocked[0];
+  if (!ch) return;
+  activeStoryId = ch.id;
+  if (!save.readStory) save.readStory = {};
+  save.readStory[ch.id] = true;
+  writeSave(save);
+
+  storyChapter.textContent = `${ch.code} • SECTOR 0${ch.reqSector} CLEARED`;
+  storyBackdrop.style.backgroundImage = `url('${ch.bg}')`;
+  storyTitle.textContent = ch.title;
+  storyText.textContent = ch.text;
+
+  const idx = unlocked.findIndex((c) => c.id === ch.id);
+  const hasNext = idx >= 0 && idx < unlocked.length - 1;
+  btnStoryNext.textContent = hasNext ? 'NEXT UNLOCKED ▶' : 'BACK TO ARCHIVE ✓';
+  storyDots.innerHTML = STORY_CHAPTER_DEFS.map((item) => {
+    const isUnl = Boolean(save.clearedSectors?.[String(item.reqSector)]);
+    const cls = item.id === ch.id ? 'active' : isUnl ? 'done' : '';
+    return `<span class="coach-dot ${cls}"></span>`;
+  }).join('');
+
+  storyArchivePane.classList.add('hidden');
+  storyReaderPane.classList.remove('hidden');
+}
+
+function renderStoryArchive() {
+  const unlockedCount = getUnlockedStoryChapters().length;
+  if (storyProgress) storyProgress.textContent = `${unlockedCount} / ${STORY_CHAPTER_DEFS.length}`;
+  storyReaderPane.classList.add('hidden');
+  storyArchivePane.classList.remove('hidden');
+  storyGrid.innerHTML = '';
+
+  for (const ch of STORY_CHAPTER_DEFS) {
+    const unlocked = Boolean(save.clearedSectors?.[String(ch.reqSector)]);
+    const isNew = unlocked && !save.readStory?.[ch.id];
+    const card = document.createElement('div');
+    card.className = `story-card${unlocked ? ' unlocked' : ' locked'}`;
+    card.innerHTML = `
+      <div>
+        <img class="story-thumb" src="${ch.bg}" alt="${ch.title}" />
+        <div class="upgrade-top">
+          <span class="upgrade-title">${ch.code}</span>
+          ${isNew ? '<span class="story-new-pill">NEW</span>' : `<span class="upgrade-lvl">${unlocked ? 'DECRYPTED' : `SECTOR 0${ch.reqSector}`}</span>`}
+        </div>
+        <p class="upgrade-desc">${unlocked ? ch.title : `Encrypted transmission. Extract from Sector 0${ch.reqSector} to unlock this story file.`}</p>
+      </div>
+    `;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'upgrade-btn';
+    if (unlocked) {
+      btn.textContent = 'READ TRANSMISSION ▶';
+      btn.addEventListener('click', () => {
+        audio.unlock();
+        openStoryReader(ch.id);
+      });
+    } else {
+      btn.textContent = `CLEAR SECTOR 0${ch.reqSector} TO UNLOCK`;
+      btn.disabled = true;
+    }
+    card.appendChild(btn);
+    storyGrid.appendChild(card);
+  }
+}
+
+if (btnOpenStory) {
+  btnOpenStory.addEventListener('click', () => {
+    audio.unlock();
+    hideAllOverlays();
+    renderStoryArchive();
+    storyOverlay.classList.remove('hidden');
+  });
+}
+if (btnCloseStory) {
+  btnCloseStory.addEventListener('click', () => {
+    hideAllOverlays();
+    refreshTitleUI();
+    titleOverlay.classList.remove('hidden');
+  });
+}
+if (btnStoryBackList) {
+  btnStoryBackList.addEventListener('click', () => {
+    renderStoryArchive();
+  });
+}
+if (btnStoryNext) {
+  btnStoryNext.addEventListener('click', () => {
+    const unlocked = getUnlockedStoryChapters();
+    const idx = unlocked.findIndex((c) => c.id === activeStoryId);
+    if (idx >= 0 && idx < unlocked.length - 1) {
+      openStoryReader(unlocked[idx + 1].id);
+    } else {
+      renderStoryArchive();
+    }
   });
 }
 
@@ -2125,47 +2502,9 @@ document.getElementById('btnDeathShop').addEventListener('click', () => {
 btnShareExtract.addEventListener('click', () => shareReportCard(lastReport));
 btnShareDeath.addEventListener('click', () => shareReportCard(lastReport));
 
-const btnInstallApp = document.getElementById('btnInstallApp');
-const btnDownloadApk = document.getElementById('btnDownloadApk');
-let deferredInstallPrompt = null;
-
-if (
-  btnDownloadApk &&
-  (location.protocol === 'http:' || location.protocol === 'https:') &&
-  !window.Capacitor
-) {
-  fetch('./dist/BLACKOUT-SHIFT-debug.apk', { method: 'HEAD' })
-    .then((res) => {
-      if (res.ok) btnDownloadApk.classList.remove('hidden');
-    })
-    .catch(() => {});
-}
-
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
-  });
-}
-
-window.addEventListener('beforeinstallprompt', (e) => {
-  e.preventDefault();
-  deferredInstallPrompt = e;
-  if (btnInstallApp) btnInstallApp.classList.remove('hidden');
-});
-
-window.addEventListener('appinstalled', () => {
-  deferredInstallPrompt = null;
-  if (btnInstallApp) btnInstallApp.classList.add('hidden');
-  showToast('BLACKOUT SHIFT installed to device!');
-});
-
-if (btnInstallApp) {
-  btnInstallApp.addEventListener('click', async () => {
-    if (!deferredInstallPrompt) return;
-    deferredInstallPrompt.prompt();
-    await deferredInstallPrompt.userChoice.catch(() => null);
-    deferredInstallPrompt = null;
-    btnInstallApp.classList.add('hidden');
   });
 }
 

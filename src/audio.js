@@ -19,6 +19,95 @@ class SoundEngine {
     this.creakTimer = 10;
     this.musicStep = 0;
     this.musicTimer = 0.25;
+    this.studioBuffers = {};
+    this.studioLoading = false;
+    this.musicLoops = null;
+    this.voSource = null;
+  }
+
+  async loadStudioPack() {
+    if (!this.ctx || this.studioLoading) return;
+    this.studioLoading = true;
+    const files = {
+      vo_deploy: './assets/audio/vo_deploy.wav',
+      vo_lift: './assets/audio/vo_lift.wav',
+      vo_shield: './assets/audio/vo_shield.wav',
+      vo_vault: './assets/audio/vo_vault.wav',
+      vo_boss: './assets/audio/vo_boss.wav',
+      vo_extract: './assets/audio/vo_extract.wav',
+      music_lobby: './assets/audio/music_lobby.wav',
+      music_stealth: './assets/audio/music_stealth.wav',
+      music_chase: './assets/audio/music_chase.wav',
+      sfx_jumpscare: './assets/audio/sfx_jumpscare.wav',
+      sfx_extract_fanfare: './assets/audio/sfx_extract_fanfare.wav',
+    };
+    await Promise.all(
+      Object.entries(files).map(async ([k, url]) => {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) return;
+          const arr = await res.arrayBuffer();
+          this.studioBuffers[k] = await this.ctx.decodeAudioData(arr);
+        } catch {
+          // Graceful procedural fallback if offline/blocked
+        }
+      })
+    );
+    this._ensureStudioMusicLoops();
+  }
+
+  _ensureStudioMusicLoops() {
+    if (!this.ctx || !this.musicBus || this.musicLoops) return;
+    if (!this.studioBuffers.music_stealth && !this.studioBuffers.music_lobby) return;
+    this.musicLoops = {};
+    for (const key of ['music_lobby', 'music_stealth', 'music_chase']) {
+      const buf = this.studioBuffers[key];
+      if (!buf) continue;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const g = this.ctx.createGain();
+      g.gain.value = 0;
+      src.connect(g);
+      g.connect(this.musicBus);
+      src.start();
+      this.musicLoops[key] = { src, gain: g };
+    }
+  }
+
+  playVoiceover(key) {
+    if (!this._canPlay()) return;
+    const buf = this.studioBuffers[key];
+    if (!buf) {
+      this.playRadioChirp();
+      return;
+    }
+    try {
+      if (this.voSource) this.voSource.stop();
+    } catch {
+      // Ignore already stopped
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const g = this.ctx.createGain();
+    g.gain.value = 0.88;
+    src.connect(g);
+    g.connect(this.sfxBus);
+    src.start();
+    this.voSource = src;
+  }
+
+  setLobbyMusic(active) {
+    if (!this.ctx || !this.musicLoops) return;
+    const now = this.ctx.currentTime;
+    const lobby = this.musicLoops.music_lobby;
+    if (lobby) {
+      lobby.gain.gain.setTargetAtTime(active && !this.muted ? 0.42 : 0, now, 0.35);
+    }
+    if (active) {
+      if (this.musicLoops.music_stealth) this.musicLoops.music_stealth.gain.gain.setTargetAtTime(0, now, 0.3);
+      if (this.musicLoops.music_chase) this.musicLoops.music_chase.gain.gain.setTargetAtTime(0, now, 0.3);
+    }
   }
 
   unlock() {
@@ -46,6 +135,7 @@ class SoundEngine {
       this.musicBus.connect(this.masterComp);
 
       this._createReverbBus();
+      this.loadStudioPack();
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -873,6 +963,16 @@ class SoundEngine {
 
   playDeath() {
     if (!this._canPlay()) return;
+    if (this.studioBuffers.sfx_jumpscare) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.studioBuffers.sfx_jumpscare;
+      const g = this.ctx.createGain();
+      g.gain.value = 0.92;
+      src.connect(g);
+      g.connect(this.sfxBus || this.ctx.destination);
+      src.start();
+      return;
+    }
     const t = this.ctx.currentTime;
     const out = this._createPanGain(0, 1, true);
     [135, 205, 88].forEach((f, i) => {
@@ -908,6 +1008,16 @@ class SoundEngine {
 
   playExtractSuccess() {
     if (!this._canPlay()) return;
+    if (this.studioBuffers.sfx_extract_fanfare) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.studioBuffers.sfx_extract_fanfare;
+      const g = this.ctx.createGain();
+      g.gain.value = 0.85;
+      src.connect(g);
+      g.connect(this.sfxBus || this.ctx.destination);
+      src.start();
+      return;
+    }
     const t = this.ctx.currentTime;
     const out = this._createPanGain(0, 1, true);
     [329.63, 440, 554.37, 659.25, 880].forEach((freq, i) => {
@@ -1068,10 +1178,22 @@ class SoundEngine {
     o.stop(t + 0.095);
   }
 
-  // Adaptive Stealth-to-Chase Horror Synth Music Engine
+  // Adaptive Stealth-to-Chase Horror Synth & Studio Stereo Stem Engine
   updateMusic(dt, intensity = 0) {
     if (!this._canPlay() || !this.ambientRunning || !this.musicBus || this.musicVol <= 0.02) return;
     const clamped = Math.max(0, Math.min(1, intensity));
+    if (this.musicLoops && (this.musicLoops.music_stealth || this.musicLoops.music_chase)) {
+      const now = this.ctx.currentTime;
+      const chaseMix = Math.max(0, Math.min(1, (clamped - 0.35) / 0.55));
+      if (this.musicLoops.music_lobby) this.musicLoops.music_lobby.gain.gain.setTargetAtTime(0, now, 0.25);
+      if (this.musicLoops.music_stealth) {
+        this.musicLoops.music_stealth.gain.gain.setTargetAtTime((1 - chaseMix * 0.72) * 0.48, now, 0.25);
+      }
+      if (this.musicLoops.music_chase) {
+        this.musicLoops.music_chase.gain.gain.setTargetAtTime(chaseMix * 0.58, now, 0.18);
+      }
+      return;
+    }
     const stepDur = clamped >= 0.45 ? 0.22 - (clamped - 0.45) * 0.09 : 0.56 - clamped * 0.22;
     this.musicTimer -= dt;
     if (this.musicTimer > 0) return;

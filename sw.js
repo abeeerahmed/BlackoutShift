@@ -1,4 +1,4 @@
-const CACHE_NAME = 'blackout-shift-v4';
+const CACHE_NAME = 'blackout-shift-v10';
 
 const PRECACHE_URLS = [
   './',
@@ -20,6 +20,21 @@ const PRECACHE_URLS = [
   './assets/icon-192.png',
   './assets/icon-512.png',
   './assets/title_bg.png',
+  './assets/bg_bunker.png',
+  './assets/bg_hospital.png',
+  './assets/bg_subway.png',
+  './assets/bg_reactor.png',
+  './assets/audio/vo_deploy.wav',
+  './assets/audio/vo_lift.wav',
+  './assets/audio/vo_shield.wav',
+  './assets/audio/vo_vault.wav',
+  './assets/audio/vo_boss.wav',
+  './assets/audio/vo_extract.wav',
+  './assets/audio/music_lobby.wav',
+  './assets/audio/music_stealth.wav',
+  './assets/audio/music_chase.wav',
+  './assets/audio/sfx_jumpscare.wav',
+  './assets/audio/sfx_extract_fanfare.wav',
   './assets/jumpscare_stalker.png',
   './assets/jumpscare_watcher.png',
   './assets/jumpscare_husk.png',

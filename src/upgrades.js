@@ -156,31 +156,37 @@ export const SUIT_DEFS = [
   {
     id: 'scavenger',
     codename: 'VEX',
+    gender: 'MALE',
     name: 'Standard Scavenger',
     role: 'BALANCED SURVIVOR',
     cost: 0,
+    coreCost: 0,
     accent: '#f59e0b',
     stats: { speed: 3, stealth: 3, shield: 2, battery: 3 },
     perk: '+1 Free Flare Every Shift',
-    desc: 'Balanced survival rig with dependable mobility and +1 free Flare Stick each run.',
+    desc: 'Default Male Operator. Balanced survival rig with dependable mobility and +1 free Flare Stick each run.',
   },
   {
     id: 'medic',
     codename: 'DR. KIRA',
+    gender: 'FEMALE',
     name: 'Bio-Field Medic',
     role: 'ARMORED SURVIVOR',
-    cost: 280,
+    cost: 0,
+    coreCost: 0,
     accent: '#ef4444',
     stats: { speed: 3, stealth: 3, shield: 5, battery: 3 },
     perk: 'RIG 3/3 Shield + Fast Stamina',
-    desc: 'Trauma exo-armor: survives TWO emergency hits (RIG 3/3!) and regenerates stamina faster.',
+    desc: 'Default Female Operator. Trauma exo-armor survives TWO hits (RIG 3/3!) with faster stamina recovery.',
   },
   {
     id: 'engineer',
     codename: 'JAX',
+    gender: 'MALE',
     name: 'Tech Sapper',
     role: 'HACKER & TRAPPER',
-    cost: 360,
+    cost: 340,
+    coreCost: 3,
     accent: '#fb923c',
     stats: { speed: 3, stealth: 3, shield: 3, battery: 4 },
     perk: '2x Fast Hack/Disarm (+$65) + Sensor',
@@ -189,9 +195,11 @@ export const SUIT_DEFS = [
   {
     id: 'hazmat',
     codename: 'DR. SATO',
+    gender: 'MALE',
     name: 'Hazmat Bio-Tech',
     role: 'REACTOR SPECIALIST',
     cost: 440,
+    coreCost: 4,
     accent: '#34d399',
     stats: { speed: 3, stealth: 3, shield: 3, battery: 5 },
     perk: 'Shock Immune + 25% Beam + Cell',
@@ -200,9 +208,11 @@ export const SUIT_DEFS = [
   {
     id: 'ghost',
     codename: 'NYX',
+    gender: 'FEMALE',
     name: 'Phantom Recon',
     role: 'SHADOW STEALTH',
     cost: 580,
+    coreCost: 6,
     accent: '#38bdf8',
     stats: { speed: 4, stealth: 5, shield: 2, battery: 4 },
     perk: '-28% Noise + 20% Sneak + Smoke',
@@ -211,9 +221,11 @@ export const SUIT_DEFS = [
   {
     id: 'specops',
     codename: 'CMDR. KANE',
+    gender: 'MALE',
     name: 'Apex Spec-Ops',
     role: 'ELITE EXTRACTOR',
     cost: 760,
+    coreCost: 8,
     accent: '#f43f5e',
     stats: { speed: 5, stealth: 4, shield: 4, battery: 4 },
     perk: '+Sprint Speed + 2 Bolts + EMP',
@@ -226,6 +238,7 @@ export const BUNDLE_DEFS = [
     id: 'tactical_crate',
     name: 'Tactical Extraction Crate',
     cost: 195,
+    coreCost: 0,
     saveText: 'SAVE $45',
     items: { flare: 1, emp: 1, cell: 1 },
     desc: '1x Flare Stick + 1x EMP Charge + 1x Spare Cell.',
@@ -234,11 +247,101 @@ export const BUNDLE_DEFS = [
     id: 'stealth_crate',
     name: 'Phantom Stealth Crate',
     cost: 195,
+    coreCost: 0,
     saveText: 'SAVE $45',
     items: { smoke: 1, sensor: 1, adrenaline: 1 },
     desc: '1x Smoke Canister + 1x Motion Sensor + 1x Adrenaline.',
   },
+  {
+    id: 'relic_supply_crate',
+    name: 'Apex Relic Drop (Core Crate)',
+    cost: 0,
+    coreCost: 1,
+    saveText: '1◆ CORE',
+    items: { flare: 1, emp: 1, cell: 1, smoke: 1 },
+    desc: 'Elite Drop: 1x Flare + 1x EMP + 1x Spare Cell + 1x Smoke!',
+  },
 ];
+
+export const STORY_CHAPTER_DEFS = [
+  {
+    id: 'ch1',
+    reqSector: 1,
+    code: 'CHAPTER 01',
+    title: 'DECK 01 — THE SILENT ALARM',
+    bg: './assets/bg_bunker.png',
+    text: 'At 03:14, Site-09 power failed across all six subterranean decks. Vex and Dr. Kira recovered the first salvage batch from the Deconstructed Bunker — and discovered the blind acoustic Stalkers were never natural.',
+  },
+  {
+    id: 'ch2',
+    reqSector: 2,
+    code: 'CHAPTER 02',
+    title: 'DECK 02 — STATUES IN THE BEAM',
+    bg: './assets/jumpscare_husk.png',
+    text: 'Deeper inside Lower Containment, emergency floodlights revealed pale porcelain test-shells frozen mid-stride. The moment a flashlight leaves their cracked faces, they sprint faster than any human.',
+  },
+  {
+    id: 'ch3',
+    reqSector: 3,
+    code: 'CHAPTER 03',
+    title: 'DECK 03 — QUARANTINE BREACH',
+    bg: './assets/bg_hospital.png',
+    text: 'The Abandoned Medical Wing logs confirm Project Blackout was an acoustic-predator containment trial. Shattered isolation pods line the halls, and camouflaged Lurkers now nest beside fallen keycards.',
+  },
+  {
+    id: 'ch4',
+    reqSector: 4,
+    code: 'CHAPTER 04',
+    title: 'DECK 04 — THE APEX WARDEN',
+    bg: './assets/jumpscare_warden.png',
+    text: 'In the Flooded Subway Line, the facility’s own armored security juggernaut — THE WARDEN — broke its tether. Surviving its crimson roar shockwaves proves Operators can outsmart even the Apex enforcer.',
+  },
+  {
+    id: 'ch5',
+    reqSector: 5,
+    code: 'CHAPTER 05',
+    title: 'DECK 05 — FLOODED TUNNELS',
+    bg: './assets/bg_subway.png',
+    text: 'Maintenance blackboxes recovered from the derailed metro line reveal an override conduit leading straight to the Deep Bio-Reactor. The company sealed the lift shafts to bury the evidence forever.',
+  },
+  {
+    id: 'ch6',
+    reqSector: 6,
+    code: 'CHAPTER 06',
+    title: 'DECK 06 — CORE MELTDOWN',
+    bg: './assets/bg_reactor.png',
+    text: 'With the Deep Bio-Reactor Relic extracted, Vex, Kira, and the surviving specialist squad now hold proof of Site-09’s cover-up. Every descent deeper into the blackout is now on your terms.',
+  },
+];
+
+export function getUpgradePreview(save, def) {
+  const lvl = save.upgrades?.[def.id] || 0;
+  if (lvl >= def.maxLevel) return 'MAX PERFORMANCE REACHED';
+  if (def.id === 'lens') {
+    const a = 295 + lvl * 45;
+    const b = 295 + (lvl + 1) * 45;
+    return `Beam: ${a} → ${b}px • Drain ↓15%`;
+  }
+  if (def.id === 'boots') {
+    const a = Math.round((1 - lvl * 0.13) * 100);
+    const b = Math.round((1 - (lvl + 1) * 0.13) * 100);
+    return `Noise: ${a}% → ${b}% • Sneak +12%`;
+  }
+  if (def.id === 'exo') {
+    const a = 100 + lvl * 22;
+    const b = 100 + (lvl + 1) * 22;
+    return `Stamina: ${a} → ${b} • Lighter Carry`;
+  }
+  if (def.id === 'decoys') {
+    return `Start Bolts: ${2 + lvl} → ${3 + lvl}`;
+  }
+  if (def.id === 'sonar') {
+    const a = Math.max(12, 28 - lvl * 5);
+    const b = Math.max(12, 28 - (lvl + 1) * 5);
+    return `Cooldown: ${a}s → ${b}s • Range +90px`;
+  }
+  return def.desc;
+}
 
 export const DAILY_MISSION_DEFS = [
   { id: 'm_loot', name: 'Salvage Sweep', goal: 3, reward: 150, desc: 'Grab 3 salvage items in any shift.' },
@@ -294,7 +397,8 @@ export function getCareerRank(totalExtracts) {
 }
 
 const DEFAULT_SAVE = {
-  bankedCash: 0,
+  bankedCash: 100,
+  relicCores: 1,
   bestSector: 1,
   totalExtracts: 0,
   streak: 0,
@@ -303,12 +407,14 @@ const DEFAULT_SAVE = {
   equippedSuit: 'scavenger',
   ownedSuits: {
     scavenger: true,
-    medic: false,
+    medic: true,
     engineer: false,
     hazmat: false,
     ghost: false,
     specops: false,
   },
+  clearedSectors: {},
+  readStory: {},
   operatorXp: {
     scavenger: 0,
     medic: 0,
@@ -338,6 +444,7 @@ const DEFAULT_SAVE = {
     closeCalls: 0,
   },
   settings: {
+    renderMode: '3d',
     graphics: 'high',
     sfxVol: 0.9,
     ambVol: 0.7,
@@ -377,9 +484,13 @@ export function loadSave() {
     }
     if (!raw) return structuredClone(DEFAULT_SAVE);
     const parsed = JSON.parse(raw);
+    const cleared = { ...(parsed.clearedSectors || {}) };
+    const best = Math.max(1, Number(parsed.bestSector) || 1);
+    for (let s = 1; s < best; s++) cleared[String(s)] = true;
     return {
-      bankedCash: Number(parsed.bankedCash) || 0,
-      bestSector: Math.max(1, Number(parsed.bestSector) || 1),
+      bankedCash: parsed.bankedCash !== undefined ? Number(parsed.bankedCash) || 0 : DEFAULT_SAVE.bankedCash,
+      relicCores: parsed.relicCores !== undefined ? Number(parsed.relicCores) || 0 : DEFAULT_SAVE.relicCores,
+      bestSector: best,
       totalExtracts: Number(parsed.totalExtracts) || 0,
       streak: Number(parsed.streak) || 0,
       bestStreak: Number(parsed.bestStreak) || 0,
@@ -389,7 +500,10 @@ export function loadSave() {
         ...DEFAULT_SAVE.ownedSuits,
         ...(parsed.ownedSuits || {}),
         scavenger: true,
+        medic: true,
       },
+      clearedSectors: cleared,
+      readStory: { ...(parsed.readStory || {}) },
       operatorXp: {
         ...DEFAULT_SAVE.operatorXp,
         ...(parsed.operatorXp || {}),

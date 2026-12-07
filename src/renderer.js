@@ -30,6 +30,7 @@ export class GameRenderer {
     this.showMinimap = true;
     this.hazardPattern = null;
     this.grainPattern = null;
+    this.floatingTexts = [];
 
     this.dustMotes = Array.from({ length: 64 }, () => ({
       dx: (Math.random() - 0.5) * 900,
@@ -90,34 +91,48 @@ export class GameRenderer {
     return true;
   }
 
+  addFloatingText(x, y, text, color = '#4ade80') {
+    const nearby = this.floatingTexts.filter((f) => Math.hypot(f.x - x, f.y - (y - 34)) < 55).length;
+    this.floatingTexts.push({ x, y: y - 34 - nearby * 15, text, color, life: 1.15, maxLife: 1.15 });
+    if (this.floatingTexts.length > 24) this.floatingTexts.shift();
+  }
+
   _drawPlayerSprite(ctx, p, beamActive, time, suitId) {
     const speed = Math.hypot(p.vx || 0, p.vy || 0);
-    const walkBob = speed > 8 && !p.crouching ? Math.abs(Math.sin(p.walkPhase)) * 1.8 : 0;
+    const moving = speed > 8;
+    const stride = moving ? Math.sin(p.walkPhase) : 0;
+    const walkBob = moving && !p.crouching ? Math.abs(stride) * 2.6 : 0;
+    const breath = !moving ? Math.sin(time * 2.8) * 0.018 : 0;
+    const squashX = moving ? 1 - Math.abs(stride) * 0.032 : 1 - breath * 0.6;
+    const squashY = moving ? 1 + Math.abs(stride) * 0.042 : 1 + breath;
+    const tilt = moving ? Math.max(-0.085, Math.min(0.085, (p.vx || 0) / 1400)) : 0;
 
     if (p.crouching) {
       ctx.save();
       ctx.setLineDash([4, 4]);
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.ellipse(p.x, p.y + 5, 20, 11, 0, 0, Math.PI * 2);
+      ctx.ellipse(p.x, p.y + 5, 21, 11.5, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
     ctx.save();
-    // Grounded elliptical shadow at player's feet
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
+    // Grounded elliptical shadow at player's feet (scales subtly with stride bounce)
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
     ctx.beginPath();
-    ctx.ellipse(p.x, p.y + 7, p.crouching ? 17 : 15, p.crouching ? 9 : 7.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(p.x, p.y + 7, (p.crouching ? 17 : 15) * (1 - walkBob * 0.025), (p.crouching ? 9 : 7.5), 0, 0, Math.PI * 2);
     ctx.fill();
 
     const suitSheet = (suitId && assets.playerSuits?.[suitId]) || assets.sheets.player;
     if (suitSheet) {
       const { col, row } = getPlayerFrame(p, time);
-      const drawSize = 68;
+      const drawSize = 76;
       ctx.save();
       ctx.translate(p.x, p.y + 8 - walkBob);
+      ctx.rotate(tilt);
+      ctx.scale(squashX, squashY);
       drawSheetCell(ctx, suitSheet, col, row, 128, drawSize, drawSize, 0.5, 0.78);
       ctx.restore();
 
@@ -131,21 +146,23 @@ export class GameRenderer {
       if (p.carryWeight > 0.14) {
         ctx.fillStyle = p.carryWeight > 0.35 ? '#ef4444' : '#f59e0b';
         ctx.beginPath();
-        ctx.arc(p.x - Math.cos(p.aimAngle) * 10, p.y - 16, 3.2, 0, Math.PI * 2);
+        ctx.arc(p.x - Math.cos(p.aimAngle) * 10, p.y - 16 - walkBob * 0.5, 3.2, 0, Math.PI * 2);
         ctx.fill();
       }
       if (beamActive) {
         const hx = p.x + Math.cos(p.aimAngle) * 16;
-        const hy = p.y - (p.crouching ? 9 : 16) + Math.sin(p.aimAngle) * 8;
-        ctx.fillStyle =
-          p.beamMode === 'high'
-            ? 'rgba(255, 255, 235, 0.95)'
-            : p.beamMode === 'stealth'
-              ? 'rgba(251, 191, 36, 0.65)'
-              : 'rgba(254, 240, 138, 0.85)';
+        const hy = p.y - (p.crouching ? 9 : 16) + Math.sin(p.aimAngle) * 8 - walkBob * 0.5;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const lg = ctx.createRadialGradient(hx, hy, 1, hx, hy, p.beamMode === 'high' ? 14 : 10);
+        lg.addColorStop(0, 'rgba(255, 252, 224, 0.92)');
+        lg.addColorStop(0.5, 'rgba(253, 224, 130, 0.38)');
+        lg.addColorStop(1, 'rgba(253, 224, 130, 0)');
+        ctx.fillStyle = lg;
         ctx.beginPath();
-        ctx.arc(hx, hy, p.beamMode === 'high' ? 4.4 : 3.4, 0, Math.PI * 2);
+        ctx.arc(hx, hy, p.beamMode === 'high' ? 14 : 10, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
       }
     } else {
       ctx.fillStyle = p.crouching ? '#60a5fa' : '#f59e0b';
@@ -161,16 +178,16 @@ export class GameRenderer {
     const frame = getMonsterFrame(m, time);
     const drawSize =
       m.type === 'warden'
-        ? 88
+        ? 96
         : m.type === 'stalker'
-          ? 74
+          ? 80
           : m.type === 'watcher'
-            ? 70
+            ? 76
             : m.type === 'lurker'
               ? m.disguised
                 ? 56
-                : 70
-              : 68;
+                : 76
+              : 74;
     const hoverBob = m.type === 'watcher' ? Math.sin(time * 3.5 + m.x) * 3.5 : 0;
     const shakeX =
       (m.type === 'husk' || m.type === 'lurker') && m.wakeTimer > 0
@@ -237,7 +254,13 @@ export class GameRenderer {
       ctx.stroke();
     }
 
-    ctx.translate(m.x + shakeX, m.y + 8 + hoverBob + lungeY);
+    const chasePulse = m.state === 'CHASE' && m.stunTimer <= 0 && !m.frozen ? Math.sin(time * 13 + m.x) : 0;
+    const mScaleX = 1 - Math.abs(chasePulse) * 0.04;
+    const mScaleY = 1 + Math.abs(chasePulse) * 0.055;
+    const mTilt = m.state === 'CHASE' && m.stunTimer <= 0 && !m.frozen ? Math.cos(m.angle || 0) * 0.07 : 0;
+    ctx.translate(m.x + shakeX, m.y + 8 + hoverBob + lungeY - Math.abs(chasePulse) * 2.2);
+    ctx.rotate(mTilt);
+    ctx.scale(mScaleX, mScaleY);
     if (sheet) {
       drawSheetCell(ctx, sheet, frame.col, frame.row, 128, drawSize, drawSize, 0.5, 0.78);
     } else {
@@ -574,8 +597,8 @@ export class GameRenderer {
     const isPortrait = this.viewH > this.viewW;
     const camAnchorY = isPortrait ? 0.42 : 0.5;
 
-    const leadX = p.hidingLocker ? 0 : Math.cos(p.aimAngle) * 38;
-    const leadY = p.hidingLocker ? 0 : Math.sin(p.aimAngle) * 38;
+    const leadX = p.hidingLocker ? 0 : Math.cos(p.aimAngle) * 46;
+    const leadY = p.hidingLocker ? 0 : Math.sin(p.aimAngle) * 46;
     const targetCamX = p.x + leadX - viewWorldW * 0.5;
     const targetCamY = p.y + leadY - viewWorldH * camAnchorY;
     if (!this.camInit) {
@@ -1204,9 +1227,10 @@ export class GameRenderer {
       }
     }
 
-    const haloRad = p.hidingLocker ? 52 : 76;
-    const haloGrad = dctx.createRadialGradient(p.x, p.y, 8, p.x, p.y, haloRad);
-    haloGrad.addColorStop(0, 'rgba(0, 0, 0, 0.85)');
+    const haloRad = p.hidingLocker ? 56 : 96;
+    const haloGrad = dctx.createRadialGradient(p.x, p.y, 12, p.x, p.y, haloRad);
+    haloGrad.addColorStop(0, 'rgba(0, 0, 0, 0.96)');
+    haloGrad.addColorStop(0.58, 'rgba(0, 0, 0, 0.62)');
     haloGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
     dctx.fillStyle = haloGrad;
     dctx.beginPath();
@@ -1341,6 +1365,58 @@ export class GameRenderer {
     ctx.save();
     ctx.scale(this.zoom, this.zoom);
     ctx.translate(ox, oy);
+
+    // Eerie Monster Eye / Optic Glints Piercing the Shadows (with line-of-sight)
+    for (const m of state.monsters) {
+      if (m.disguised || m.stunTimer > 0) continue;
+      const md = Math.hypot(m.x - p.x, m.y - p.y);
+      if (md > 240 || !hasLineOfSight(p.x, p.y, m.x, m.y, activeSegs)) continue;
+      const alpha = Math.min(0.9, (1 - md / 240) * (m.state === 'CHASE' ? 1.25 : 0.72));
+      const glintCol =
+        m.type === 'watcher'
+          ? `rgba(216, 114, 255, ${alpha})`
+          : m.type === 'lurker'
+            ? `rgba(251, 191, 36, ${alpha})`
+            : m.type === 'husk'
+              ? `rgba(226, 232, 240, ${alpha * 0.55})`
+              : `rgba(244, 63, 94, ${alpha})`;
+      const gx = m.x + Math.cos(m.angle || 0) * 6;
+      const gy = m.y - (m.type === 'warden' ? 24 : 16);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const eg = ctx.createRadialGradient(gx, gy, 1, gx, gy, m.type === 'warden' ? 16 : 11);
+      eg.addColorStop(0, glintCol);
+      eg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = eg;
+      ctx.beginPath();
+      ctx.arc(gx, gy, m.type === 'warden' ? 16 : 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Floating World-Space Action & Loot Popups
+    if (this.floatingTexts.length > 0) {
+      ctx.save();
+      ctx.font = '800 11px Consolas, monospace';
+      ctx.textAlign = 'center';
+      for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+        const ft = this.floatingTexts[i];
+        ft.life -= dt;
+        ft.y -= 28 * dt;
+        if (ft.life <= 0) {
+          this.floatingTexts.splice(i, 1);
+          continue;
+        }
+        const a = Math.min(1, (ft.life / ft.maxLife) * 1.6);
+        ctx.globalAlpha = a;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(4, 7, 12, 0.9)';
+        ctx.strokeText(ft.text, ft.x, ft.y);
+        ctx.fillStyle = ft.color;
+        ctx.fillText(ft.text, ft.x, ft.y);
+      }
+      ctx.restore();
+    }
 
     if (state.extraction.active) {
       const rot = state.time * 4.8;
