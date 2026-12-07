@@ -81,6 +81,17 @@ const deathOverlay = document.getElementById('deathOverlay');
 const pauseOverlay = document.getElementById('pauseOverlay');
 const codexOverlay = document.getElementById('codexOverlay');
 const settingsOverlay = document.getElementById('settingsOverlay');
+const guideOverlay = document.getElementById('guideOverlay');
+const btnOpenGuide = document.getElementById('btnOpenGuide');
+const btnPauseGuide = document.getElementById('btnPauseGuide');
+const tabGuideBasics = document.getElementById('tabGuideBasics');
+const tabGuideItems = document.getElementById('tabGuideItems');
+const tabGuideThreats = document.getElementById('tabGuideThreats');
+const guideBasicsPane = document.getElementById('guideBasicsPane');
+const guideItemsPane = document.getElementById('guideItemsPane');
+const guideThreatsPane = document.getElementById('guideThreatsPane');
+const btnGuideStartTraining = document.getElementById('btnGuideStartTraining');
+const btnCloseGuide = document.getElementById('btnCloseGuide');
 const transitionOverlay = document.getElementById('transitionOverlay');
 const transSector = document.getElementById('transSector');
 const transBiome = document.getElementById('transBiome');
@@ -172,6 +183,7 @@ let autosaveTimer = 0;
 let packOpen = false;
 let touchOverride = null;
 let settingsReturnTo = 'title';
+let guideReturnTo = 'title';
 let resetConfirmPending = false;
 let lastAimTapTime = 0;
 let transitionTimeout = null;
@@ -250,6 +262,7 @@ function hideAllOverlays() {
   pauseOverlay.classList.add('hidden');
   codexOverlay.classList.add('hidden');
   settingsOverlay.classList.add('hidden');
+  guideOverlay.classList.add('hidden');
 }
 
 function setGameplayChromeVisible(visible) {
@@ -559,7 +572,11 @@ function startSector(sectorNum, daily = false) {
     currentSector === 0
       ? generateTutorialMap(cfg)
       : generateMap(cfg, rng);
-  runState = createRunState(map, cfg, stats, save.inventory, rng);
+  const startInv =
+    currentSector === 0
+      ? { ...save.inventory, flare: Math.max(1, save.inventory.flare || 0), emp: Math.max(1, save.inventory.emp || 0) }
+      : save.inventory;
+  runState = createRunState(map, cfg, stats, startInv, rng);
   runState.suitId = save.equippedSuit || 'scavenger';
   autosaveTimer = 0;
   renderer.camInit = false;
@@ -1169,6 +1186,11 @@ window.addEventListener('keydown', (e) => {
   if (!runState || runState.phase !== 'PLAYING') return;
 
   if (e.code === 'Escape' || e.code === 'KeyP') {
+    if (!guideOverlay.classList.contains('hidden')) {
+      guideOverlay.classList.add('hidden');
+      if (guideReturnTo === 'pause') pauseOverlay.classList.remove('hidden');
+      return;
+    }
     if (!settingsOverlay.classList.contains('hidden')) {
       settingsOverlay.classList.add('hidden');
       if (settingsReturnTo === 'pause') pauseOverlay.classList.remove('hidden');
@@ -1492,6 +1514,43 @@ function openSettingsModal(returnTo) {
   else pauseOverlay.classList.add('hidden');
   settingsOverlay.classList.remove('hidden');
 }
+
+function switchGuideTab(tab) {
+  tabGuideBasics.classList.toggle('active', tab === 'basics');
+  tabGuideItems.classList.toggle('active', tab === 'items');
+  tabGuideThreats.classList.toggle('active', tab === 'threats');
+  guideBasicsPane.classList.toggle('hidden', tab !== 'basics');
+  guideItemsPane.classList.toggle('hidden', tab !== 'items');
+  guideThreatsPane.classList.toggle('hidden', tab !== 'threats');
+}
+
+function openGuideModal(returnTo) {
+  guideReturnTo = returnTo;
+  switchGuideTab('basics');
+  if (returnTo === 'title') hideAllOverlays();
+  else pauseOverlay.classList.add('hidden');
+  guideOverlay.classList.remove('hidden');
+}
+
+btnOpenGuide.addEventListener('click', () => {
+  audio.unlock();
+  openGuideModal('title');
+});
+btnPauseGuide.addEventListener('click', () => openGuideModal('pause'));
+tabGuideBasics.addEventListener('click', () => switchGuideTab('basics'));
+tabGuideItems.addEventListener('click', () => switchGuideTab('items'));
+tabGuideThreats.addEventListener('click', () => switchGuideTab('threats'));
+btnGuideStartTraining.addEventListener('click', () => startSector(0, false));
+btnCloseGuide.addEventListener('click', () => {
+  guideOverlay.classList.add('hidden');
+  if (guideReturnTo === 'pause' && runState && runState.phase === 'PLAYING') {
+    pauseOverlay.classList.remove('hidden');
+  } else {
+    hideAllOverlays();
+    refreshTitleUI();
+    titleOverlay.classList.remove('hidden');
+  }
+});
 
 btnOpenSettings.addEventListener('click', () => openSettingsModal('title'));
 btnPauseSettings.addEventListener('click', () => openSettingsModal('pause'));

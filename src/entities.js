@@ -1047,14 +1047,16 @@ function updateTutorialHint(state) {
   if (!state.map.isTutorial) return;
   const p = state.player;
   if (state.extraction.active) {
-    state.tutorialHint = 'FINAL STEP: Stay inside the Lift Bay until the elevator arrives!';
+    state.tutorialHint = 'STEP 4: Stay inside the Lift Bay until the elevator opens! Use EMP or Bolt if chased.';
   } else if (p.bagValue >= state.sectorConfig.quota) {
-    state.tutorialHint = 'STEP 3: Quota met! Sneak back to the Lift Bay and press [E] to Extract.';
+    state.tutorialHint = 'STEP 3: Quota met! Return to the Lift Bay console & tap USE / [E] to call the lift.';
   } else if (state.closestMonsterDist < 180) {
-    state.tutorialHint = 'TIP: Red ripples = blind Stalker! Crouch [C] or hide in a Locker [E].';
+    state.tutorialHint = 'TIP: Red ripples = blind Stalker! Tap SNEAK [C], toss a BOLT [G], or hide in a Locker.';
+  } else if (state.map.doors[0] && !state.map.doors[0].open) {
+    state.tutorialHint = 'STEP 1: Walk to the bulkhead door & tap USE / [E] to open it.';
   } else {
     state.tutorialHint =
-      'STEP 1: Open the door [E], crouch [C] over glass, grab the Fusion Cell ($140).';
+      'STEP 2: Tap SNEAK [C] over glass, grab the Fusion Cell ($140). Bonus: Hack CCTV or sneak-disarm Trap!';
   }
 }
 

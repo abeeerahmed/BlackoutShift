@@ -906,8 +906,12 @@ export function generateTutorialMap(sectorConfig) {
     breaker: null,
     hazards,
     steamVents,
-    terminals: [],
-    traps: [],
+    terminals: [
+      { id: 1, tx: 12, ty: 3, x: 12.5 * TILE, y: 3.5 * TILE, used: false },
+    ],
+    traps: [
+      { id: 1, tx: 10, ty: 2, x: 10.5 * TILE, y: 2.5 * TILE, armed: true },
+    ],
     keycards: [],
     ceilingLights: [
       { id: 1, x: 3.5 * TILE, y: 5.5 * TILE, r: 95, color: '#f59e0b', phase: 1.5, broken: true, lit: 0 },
