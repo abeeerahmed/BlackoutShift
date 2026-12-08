@@ -5,12 +5,12 @@ export function getPlayerFrame(player, time) {
 
   let col = 0;
   if (player.hidingLocker || speed < 8) {
-    col = player.crouching ? 6 : Math.floor(time * 2.0) % 2;
+    col = player.crouching ? 6 : Math.floor(time * 2.2) % 2;
   } else if (player.crouching) {
-    const stepIdx = Math.floor((player.walkPhase / Math.PI) * 2) % 2;
+    const stepIdx = Math.floor((player.walkPhase / Math.PI) * 2.2) % 2;
     col = 6 + ((stepIdx + 2) % 2);
   } else {
-    const stepIdx = Math.floor((player.walkPhase / Math.PI) * 2) % 4;
+    const stepIdx = Math.floor((player.walkPhase / Math.PI) * 2.4) % 4;
     col = 2 + ((stepIdx + 4) % 4);
   }
   return { col, row };
@@ -51,26 +51,26 @@ export function getMonsterFrame(monster, time) {
   if (monster.type === 'stalker') {
     col =
       monster.state === 'CHASE' || monster.bashing
-        ? 3 + (Math.floor(time * 12) % 3)
-        : Math.floor(time * 6) % 3;
+        ? 3 + (Math.floor(time * 13) % 3)
+        : Math.floor(time * 6.5) % 3;
   } else if (monster.type === 'watcher') {
     col =
       monster.state === 'CHASE'
-        ? 3 + (Math.floor(time * 8) % 3)
-        : Math.floor(time * 4) % 3;
+        ? 3 + (Math.floor(time * 9) % 3)
+        : Math.floor(time * 4.5) % 3;
   } else if (monster.type === 'husk') {
     if (monster.frozen || monster.stunTimer > 0) col = 0;
     else if (monster.wakeTimer > 0) col = 1;
-    else col = 2 + (Math.floor(time * 12) % 4);
+    else col = 2 + (Math.floor(time * 13) % 4);
   } else if (monster.type === 'lurker') {
-    if (monster.disguised) col = Math.floor(time * 2) % 2;
+    if (monster.disguised) col = Math.floor(time * 2.4) % 2;
     else if (monster.wakeTimer > 0) col = 2;
-    else col = 3 + (Math.floor(time * 11) % 3);
+    else col = 3 + (Math.floor(time * 12) % 3);
   } else if (monster.type === 'warden') {
     col =
       monster.state === 'CHASE' || monster.bashing
-        ? 3 + (Math.floor(time * 9) % 3)
-        : Math.floor(time * 4.5) % 3;
+        ? 3 + (Math.floor(time * 10) % 3)
+        : Math.floor(time * 5) % 3;
   }
   return { col, row };
 }

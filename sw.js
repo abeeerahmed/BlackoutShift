@@ -1,4 +1,4 @@
-const CACHE_NAME = 'blackout-shift-v11';
+const CACHE_NAME = 'blackout-shift-v12';
 
 const PRECACHE_URLS = [
   './',

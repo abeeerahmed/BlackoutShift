@@ -31,6 +31,8 @@ export class GameRenderer {
     this.hazardPattern = null;
     this.grainPattern = null;
     this.floatingTexts = [];
+    this.footPuffs = [];
+    this._puffTimer = 0;
 
     this.dustMotes = Array.from({ length: 64 }, () => ({
       dx: (Math.random() - 0.5) * 900,
@@ -101,11 +103,30 @@ export class GameRenderer {
     const speed = Math.hypot(p.vx || 0, p.vy || 0);
     const moving = speed > 8;
     const stride = moving ? Math.sin(p.walkPhase) : 0;
-    const walkBob = moving && !p.crouching ? Math.abs(stride) * 2.6 : 0;
-    const breath = !moving ? Math.sin(time * 2.8) * 0.018 : 0;
-    const squashX = moving ? 1 - Math.abs(stride) * 0.032 : 1 - breath * 0.6;
-    const squashY = moving ? 1 + Math.abs(stride) * 0.042 : 1 + breath;
-    const tilt = moving ? Math.max(-0.085, Math.min(0.085, (p.vx || 0) / 1400)) : 0;
+    const walkBob = moving ? Math.abs(stride) * (p.sprinting ? 3.8 : p.crouching ? 1.4 : 2.8) : 0;
+    const breath = !moving ? Math.sin(time * 3.0) * 0.022 : 0;
+    const squashX = moving
+      ? 1 - Math.abs(stride) * (p.sprinting ? 0.05 : 0.032) + (p.crouching ? 0.035 : 0)
+      : 1 - breath * 0.65 + (p.crouching ? 0.03 : 0);
+    const squashY = moving
+      ? 1 + Math.abs(stride) * (p.sprinting ? 0.062 : 0.042) - (p.crouching ? 0.045 : 0)
+      : 1 + breath - (p.crouching ? 0.04 : 0);
+    const tilt = moving ? Math.max(-0.11, Math.min(0.11, (p.vx || 0) / (p.sprinting ? 1100 : 1450))) : 0;
+
+    // Subtle sprint / fast-step dust puffs behind combat boots
+    if (p.sprinting && moving && time - this._puffTimer > 0.14) {
+      this._puffTimer = time;
+      this.footPuffs.push({
+        x: p.x - Math.cos(p.aimAngle) * 10 + (Math.random() - 0.5) * 6,
+        y: p.y + 6 + (Math.random() - 0.5) * 4,
+        r: 4.5,
+        maxR: 13,
+        life: 0.38,
+        maxLife: 0.38,
+        col: 'rgba(148, 163, 184, 0.34)',
+      });
+      if (this.footPuffs.length > 28) this.footPuffs.shift();
+    }
 
     if (p.crouching) {
       ctx.save();
@@ -690,6 +711,26 @@ export class GameRenderer {
       }
     }
 
+    if (this.footPuffs.length > 0) {
+      for (let i = this.footPuffs.length - 1; i >= 0; i--) {
+        const pf = this.footPuffs[i];
+        pf.life -= dt;
+        if (pf.life <= 0) {
+          this.footPuffs.splice(i, 1);
+          continue;
+        }
+        const prog = 1 - pf.life / pf.maxLife;
+        const rad = pf.r + (pf.maxR - pf.r) * prog;
+        ctx.save();
+        ctx.globalAlpha = (1 - prog) * 0.72;
+        ctx.fillStyle = pf.col;
+        ctx.beginPath();
+        ctx.arc(pf.x, pf.y, rad, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
     if (state.footprints) {
       for (const fp of state.footprints) {
         ctx.save();
@@ -979,11 +1020,13 @@ export class GameRenderer {
     const beamActive = p.flashlightOn && !p.hidingLocker && p.battery > 0;
     const effectiveRange = beamParams.range * (0.75 + 0.25 * flickerNoise);
     const effectiveHalfAngle = beamParams.halfAngle;
+    const pMoveSpd = Math.hypot(p.vx || 0, p.vy || 0);
+    const beamSway = pMoveSpd > 12 && !p.crouching ? Math.sin(p.walkPhase) * (p.sprinting ? 0.026 : 0.014) : 0;
     const coneVerts = beamActive
       ? computeFlashlightCone(
           p.x,
           p.y,
-          p.aimAngle,
+          p.aimAngle + beamSway,
           effectiveHalfAngle,
           effectiveRange,
           activeSegs
