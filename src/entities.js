@@ -4,6 +4,7 @@ import {
   TILE,
   bfsNextStep,
   getActiveSegments,
+  getLootRarity,
   invalidateSegments,
   resolveCircleWorldCollision,
 } from './map.js';
@@ -71,6 +72,8 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
     maxHp: stats.maxHp || 2,
     invulnTimer: 0,
     lootGrabbedCount: 0,
+    lastLootTime: -99,
+    lootCombo: 0,
     battery: 100,
     stamina: stats.maxStamina,
     maxStamina: stats.maxStamina,
@@ -508,6 +511,7 @@ export function throwDecoyBolt(state) {
     life: 0.55,
   });
   state.events.push({ type: 'click', on: true });
+  state.events.push({ type: 'decoy_thrown' });
 }
 
 export function triggerSonar(state) {
@@ -554,7 +558,7 @@ export function dropHeaviestLoot(state) {
 
   emitRipple(state, p.x, p.y, 175 * state.stats.noiseScale, '#f59e0b', 'player', true);
   spawnParticles(state, p.x, p.y, dropped.color, 6);
-  state.events.push({ type: 'click', on: false });
+  state.events.push({ type: 'loot_drop', rarity: getLootRarity(dropped) });
   state.events.push({
     type: 'toast',
     text: `Dropped ${dropped.name} ($${dropped.value}) — running lighter!`,
@@ -618,7 +622,7 @@ export function useConsumable(state, id) {
     }
     p.inventory.cell -= 1;
     p.battery = Math.min(100, p.battery + 65);
-    state.events.push({ type: 'pickup', isBattery: true });
+    state.events.push({ type: 'pickup', isBattery: true, itemKind: 'battery' });
     state.events.push({ type: 'consume_item', id: 'cell' });
     state.events.push({ type: 'toast', text: 'Spare Cell loaded (+65% beam battery).' });
     return true;
@@ -628,7 +632,7 @@ export function useConsumable(state, id) {
     p.inventory.adrenaline -= 1;
     p.adrenalineTimer = 6.0;
     p.stamina = p.maxStamina;
-    state.events.push({ type: 'pickup', isBattery: false });
+    state.events.push({ type: 'pickup', isBattery: false, itemKind: 'adrenaline' });
     state.events.push({ type: 'consume_item', id: 'adrenaline' });
     state.events.push({ type: 'toast', text: 'ADRENALINE: 6s infinite stamina + speed!' });
     return true;
@@ -818,15 +822,33 @@ function completeLootPickup(state, item) {
   if (item.collected) return;
   item.collected = true;
   p.lootGrabbedCount = (p.lootGrabbedCount || 0) + 1;
+  const rarity = getLootRarity(item);
+  if (state.time - (p.lastLootTime ?? -99) <= 12) {
+    p.lootCombo = Math.min(4, (p.lootCombo || 0) + 1);
+  } else {
+    p.lootCombo = 0;
+  }
+  p.lastLootTime = state.time;
+
   p.bagItems.push(item);
   syncBagTotals(p);
-  spawnParticles(state, item.x, item.y, item.color, 12);
+  const particleCounts = { common: 10, uncommon: 12, rare: 15, epic: 18, legendary: 24 };
+  spawnParticles(state, item.x, item.y, item.color, particleCounts[rarity] || 12);
   addFloater(state, item.x, item.y, `+$${item.value} ${item.name.toUpperCase()}`, item.color);
-  state.events.push({ type: 'pickup', isBattery: false });
-  if (
+  const quotaMet =
     p.bagValue >= state.sectorConfig.quota &&
-    p.bagValue - item.value < state.sectorConfig.quota
-  ) {
+    p.bagValue - item.value < state.sectorConfig.quota;
+  state.events.push({
+    type: 'pickup',
+    isBattery: false,
+    rarity,
+    value: item.value,
+    color: item.color,
+    name: item.name,
+    combo: p.lootCombo,
+    quotaMet,
+  });
+  if (quotaMet) {
     state.events.push({
       type: 'toast',
       text: 'QUOTA MET! Return to the Lift Bay or keep looting for extra cash.',
@@ -941,7 +963,7 @@ export function performInteract(state) {
     invalidateSegments(state.map);
     addFloater(state, d.x, d.y, 'SILENT UNLOCK!', '#4ade80');
     spawnParticles(state, d.x, d.y, '#fbbf24', 12);
-    state.events.push({ type: 'keycard_beep' });
+    state.events.push({ type: 'keycard_beep', vaultUnlock: true });
     state.events.push({ type: 'radio', callout: 'HQ: VAULT CLEARANCE ACCEPTED — GRAB THE RELIC!' });
     state.events.push({ type: 'toast', text: 'Keycard accepted! Vault unlocked silently.' });
     return;
@@ -1007,7 +1029,7 @@ export function performInteract(state) {
     const item = action.target;
     if (item.weight >= 0.22) {
       p.channel = { kind: 'loot', target: item, progress: 0, duration: 0.55 };
-      state.events.push({ type: 'click', on: true });
+      state.events.push({ type: 'loot_channel', rarity: getLootRarity(item) });
       return;
     }
     completeLootPickup(state, item);
@@ -1019,7 +1041,7 @@ export function performInteract(state) {
     p.battery = Math.min(100, p.battery + 55);
     spawnParticles(state, action.target.x, action.target.y, '#4ade80', 10);
     addFloater(state, action.target.x, action.target.y, '+55% BATTERY', '#4ade80');
-    state.events.push({ type: 'pickup', isBattery: true });
+    state.events.push({ type: 'pickup', isBattery: true, itemKind: 'battery', source: 'field' });
     return;
   }
 
@@ -1132,7 +1154,7 @@ function updateTutorialHint(state) {
   if (step > prevStep) {
     state.tutorialStep = step;
     addFloater(state, p.x, p.y - 16, 'STEP DONE!', '#4ade80');
-    state.events.push({ type: 'pickup', isBattery: true });
+    state.events.push({ type: 'pickup', isBattery: false, itemKind: 'tutorial' });
   }
 
   const steps = [
@@ -1392,6 +1414,9 @@ export function stepSimulation(state, input, dt) {
         state.events.push({
           type: 'footstep',
           intensity: p.sprinting ? 0.9 : p.crouching ? 0.2 : 0.5,
+          biomeId: state.sectorConfig?.biome?.id || 'bunker',
+          stance: p.sprinting ? 'sprint' : p.crouching ? 'crouch' : 'walk',
+          wet: p.wetTimer > 0,
         });
       }
       p.noiseLevel = inActiveSteam
@@ -1741,6 +1766,8 @@ export function stepSimulation(state, input, dt) {
       if ((!p.hidingLocker || m.sawChaseLocker) && distToPlayer < 46) {
         if (m.state !== 'CHASE') {
           state.stalkerAlerts += 1;
+          const sp = computeSpatial(p.x, p.y, m.x, m.y, 620, activeSegs);
+          state.events.push({ type: 'monster_alert', monster: m, ...sp });
           state.threatPings.push({ x: m.x, y: m.y, color: '#ef4444', life: 1.5, maxLife: 1.5 });
         }
         m.state = 'CHASE';
@@ -1756,6 +1783,7 @@ export function stepSimulation(state, input, dt) {
     } else if (m.wasCloseChase && (distToPlayer > 165 || m.state === 'PATROL')) {
       m.wasCloseChase = false;
       state.closeCalls += 1;
+      state.events.push({ type: 'close_call' });
     }
 
     if (m.state === 'CHASE' && p.hidingLocker && !m.sawChaseLocker) {
@@ -1908,7 +1936,30 @@ export function stepSimulation(state, input, dt) {
         emitRipple(state, m.x, m.y, rRad, rCol, 'monster', false);
         if (distToPlayer < 520) {
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 520, activeSegs);
-          state.events.push({ type: 'monster_step', monsterType: m.type, ...sp });
+          state.events.push({
+            type: 'monster_step',
+            monsterType: m.type,
+            chasing: m.state === 'CHASE',
+            ...sp,
+          });
+        }
+      }
+
+      // Periodic spatialized monster vocal growls when stalking or chasing nearby
+      if (typeof m.growlTimer !== 'number') {
+        m.growlTimer = 2.4 + Math.random() * 4.8;
+      }
+      m.growlTimer -= dt * (m.state === 'CHASE' ? 1.55 : 1.0);
+      if (m.growlTimer <= 0) {
+        m.growlTimer = m.state === 'CHASE' ? 3.4 + Math.random() * 2.4 : 6.2 + Math.random() * 4.6;
+        if (distToPlayer < 480) {
+          const sp = computeSpatial(p.x, p.y, m.x, m.y, 480, activeSegs);
+          state.events.push({
+            type: 'monster_growl',
+            monsterType: m.type,
+            mood: m.state === 'CHASE' ? 'chase' : 'ambient',
+            ...sp,
+          });
         }
       }
     }
@@ -2139,27 +2190,61 @@ export function hydrateRunState(snap, stats, sectorConfig, inventory = {}, rng =
   }
   map.segments = segs;
   const st = createRunState(map, sectorConfig, stats, inventory, rng);
-  st.suitId = snap.suitId || stats.suitId || 'scavenger';
-  Object.assign(st.player, snap.player);
+  const validSuits = new Set(['scavenger', 'medic', 'engineer', 'hazmat', 'ghost', 'specops']);
+  const validBeamModes = new Set(['normal', 'high', 'stealth']);
+  const numOr = (v, fb) => (typeof v === 'number' && Number.isFinite(v) ? v : fb);
+
+  st.suitId =
+    typeof snap.suitId === 'string' && validSuits.has(snap.suitId)
+      ? snap.suitId
+      : stats.suitId || 'scavenger';
+
+  const sp = snap.player && typeof snap.player === 'object' ? snap.player : {};
+  st.player.x = numOr(sp.x, st.player.x);
+  st.player.y = numOr(sp.y, st.player.y);
+  st.player.aimAngle = numOr(sp.aimAngle, st.player.aimAngle);
+  st.player.beamMode =
+    typeof sp.beamMode === 'string' && validBeamModes.has(sp.beamMode) ? sp.beamMode : 'normal';
+  st.player.flashlightOn = Boolean(sp.flashlightOn);
+  st.player.hp = Math.max(1, Math.min(st.player.maxHp, Math.floor(numOr(sp.hp, st.player.hp))));
+  st.player.battery = Math.max(0, Math.min(100, numOr(sp.battery, st.player.battery)));
+  st.player.stamina = Math.max(0, Math.min(st.player.maxStamina, numOr(sp.stamina, st.player.stamina)));
+  st.player.decoys = Math.max(0, Math.min(20, Math.floor(numOr(sp.decoys, st.player.decoys))));
+  st.player.hasKeycard = Boolean(sp.hasKeycard);
+  st.player.disarmCount = Math.max(0, Math.floor(numOr(sp.disarmCount, 0)));
+  st.player.hackCount = Math.max(0, Math.floor(numOr(sp.hackCount, 0)));
+  st.player.usedVault = Boolean(sp.usedVault);
+  st.player.usedKeycardVault = Boolean(sp.usedKeycardVault);
+
   const lootMap = new Map(st.map.loot.map((l) => [l.id, l]));
-  st.player.bagItems = (snap.player.bagItems || []).map((bi) => lootMap.get(bi.id) || bi);
-  st.player.scrapValue = snap.player.scrapValue || 0;
+  st.player.bagItems = Array.isArray(sp.bagItems)
+    ? sp.bagItems.map((bi) => (bi && lootMap.has(bi.id) ? lootMap.get(bi.id) : null)).filter(Boolean)
+    : [];
+  st.player.scrapValue = Math.max(0, Math.floor(numOr(sp.scrapValue, 0)));
   syncBagTotals(st.player);
-  if (snap.extraction) {
-    Object.assign(st.extraction, snap.extraction);
+
+  if (snap.extraction && typeof snap.extraction === 'object') {
+    st.extraction.active = Boolean(snap.extraction.active);
+    st.extraction.timer = Math.max(0, numOr(snap.extraction.timer, st.extraction.timer));
+    st.extraction.alarmTimer = Math.max(0, numOr(snap.extraction.alarmTimer, st.extraction.alarmTimer));
+    st.extraction.doorAnim = Math.max(0, Math.min(1, numOr(snap.extraction.doorAnim, 0)));
   }
   st.player.visualAngle = st.player.aimAngle;
   if (Array.isArray(snap.monsters) && snap.monsters.length === st.monsters.length) {
     snap.monsters.forEach((sm, idx) => {
-      st.monsters[idx].x = sm.x;
-      st.monsters[idx].y = sm.y;
-      st.monsters[idx].angle = sm.angle;
-      st.monsters[idx].visualAngle = sm.angle;
+      if (!sm || typeof sm !== 'object') return;
+      st.monsters[idx].x = numOr(sm.x, st.monsters[idx].x);
+      st.monsters[idx].y = numOr(sm.y, st.monsters[idx].y);
+      st.monsters[idx].angle = numOr(sm.angle, st.monsters[idx].angle);
+      st.monsters[idx].visualAngle = st.monsters[idx].angle;
       st.monsters[idx].disguised = Boolean(sm.disguised);
     });
   }
-  st.closeCalls = snap.closeCalls || 0;
-  st.stalkerAlerts = snap.stalkerAlerts || 0;
-  st.seenTypes = snap.seenTypes || [];
+  st.closeCalls = Math.max(0, Math.floor(numOr(snap.closeCalls, 0)));
+  st.stalkerAlerts = Math.max(0, Math.floor(numOr(snap.stalkerAlerts, 0)));
+  const validMonsters = new Set(['stalker', 'watcher', 'husk', 'lurker', 'warden']);
+  st.seenTypes = Array.isArray(snap.seenTypes)
+    ? snap.seenTypes.filter((t) => typeof t === 'string' && validMonsters.has(t))
+    : [];
   return st;
 }

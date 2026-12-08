@@ -1,19 +1,46 @@
 export function getPlayerFrame(player, time) {
-  const norm = (((player.aimAngle || 0) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-  const row = Math.round(norm / (Math.PI / 4)) % 8;
+  const angle = Number.isFinite(player.visualAngle) ? player.visualAngle : player.aimAngle || 0;
+  const cosA = Math.cos(angle);
+  const sinA = Math.sin(angle);
   const speed = Math.hypot(player.vx || 0, player.vy || 0);
+  const moving = !player.hidingLocker && speed >= 8;
+  const phase = Number.isFinite(player.walkPhase) ? player.walkPhase : 0;
 
+  const flipX = cosA < -0.12;
+  const facingBack = !player.crouching && sinA < -0.68 && Math.abs(cosA) < 0.74;
+
+  let row = 0;
   let col = 0;
-  if (player.hidingLocker || speed < 8) {
-    col = player.crouching ? 6 : Math.floor(time * 2.2) % 2;
-  } else if (player.crouching) {
-    const stepIdx = Math.floor((player.walkPhase / Math.PI) * 2.2) % 2;
-    col = 6 + ((stepIdx + 2) % 2);
+  if (player.crouching) {
+    row = 3;
+    if (moving) {
+      const idx = Math.floor((phase / Math.PI) * 2.4) % 6;
+      col = (idx + 6) % 6;
+    } else {
+      col = Math.floor(time * 2.2) % 2;
+    }
+  } else if (facingBack) {
+    row = 4;
+    if (moving) {
+      const idx = Math.floor((phase / Math.PI) * 2.6) % 6;
+      col = (idx + 6) % 6;
+    } else {
+      col = Math.floor(time * 2.4) % 6;
+    }
+  } else if (!moving) {
+    row = 0;
+    col = Math.floor(time * 4.2) % 6;
+  } else if (player.sprinting) {
+    row = 2;
+    const idx = Math.floor((phase / Math.PI) * 3.0) % 6;
+    col = (idx + 6) % 6;
   } else {
-    const stepIdx = Math.floor((player.walkPhase / Math.PI) * 2.4) % 4;
-    col = 2 + ((stepIdx + 4) % 4);
+    row = 1;
+    const idx = Math.floor((phase / Math.PI) * 2.6) % 6;
+    col = (idx + 6) % 6;
   }
-  return { col, row };
+
+  return { col, row, flipX };
 }
 
 export function drawSheetCell(

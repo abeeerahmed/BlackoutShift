@@ -271,21 +271,37 @@
     </div>
   </section>
 
-  <!-- Daily Missions / Bounties Overlay -->
+  <!-- Rotating Daily Quests / Bounties Overlay -->
   <section id="missionsOverlay" class="overlay hidden">
     <div class="panel panel-wide">
       <div class="tag-row">
-        <span class="hazard-tag">DAILY BOUNTIES</span>
+        <span class="hazard-tag">ROTATING DAILY QUESTS</span>
         <div class="currency-strip">
           <span class="bank-tag">CREDITS: <strong id="missionsBank">$100</strong></span>
           <span class="bank-tag core-tag">CORES: <strong id="missionsCores" class="core-val">1◆</strong></span>
         </div>
       </div>
-      <h2>DAILY MISSIONS</h2>
-      <p id="missionsResetNote" class="subtitle">Complete shift objectives to claim bonus Credits &amp; +1◆ Relic Core per bounty.</p>
+      <h2>DAILY QUEST BOARD</h2>
+      <div class="missions-meta-bar">
+        <span id="missionsDateTag" class="quest-meta-chip">ROTATION • ----</span>
+        <span id="missionsCountdown" class="quest-meta-chip quest-countdown-chip">RESETS IN --h --m --s</span>
+        <span id="missionsRerollChip" class="quest-meta-chip quest-reroll-chip">1 FREE REROLL LEFT</span>
+      </div>
+      <p id="missionsResetNote" class="subtitle">3 fresh challenges rotate daily at 00:00 UTC. Complete all 3 for the Daily Sweep Bonus.</p>
       <div id="missionsGrid" class="missions-grid"></div>
+      <div id="dailySweepBanner" class="daily-sweep-banner">
+        <div class="daily-sweep-info">
+          <div class="daily-sweep-head">
+            <span class="daily-sweep-title">DAILY SWEEP BONUS</span>
+            <span id="dailySweepProgressText" class="daily-sweep-count">0 / 3 COMPLETED</span>
+          </div>
+          <p class="upgrade-desc">Finish all 3 rotating quests to claim +$180 Credits &amp; +1◆ Relic Core.</p>
+          <div class="mission-prog-track"><div id="dailySweepBar" class="mission-prog-fill" style="width:0%"></div></div>
+        </div>
+        <button id="btnClaimDailySweep" class="upgrade-btn daily-sweep-btn" type="button" disabled>COMPLETE ALL 3</button>
+      </div>
       <div class="panel-actions">
-        <button id="btnCloseMissions" class="btn-primary" type="button">CLOSE MISSIONS</button>
+        <button id="btnCloseMissions" class="btn-primary" type="button">CLOSE QUESTS</button>
       </div>
     </div>
   </section>

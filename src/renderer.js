@@ -1,8 +1,9 @@
-import { drawSheetCell, drawSheetFrame, getMonsterFrame, getPlayerFrame } from './animator.js';
+import { drawSheetCell, drawSheetFrame, getPlayerFrame } from './animator.js';
 import { assets } from './assets.js';
 import { getBeamParams } from './entities.js';
 import { GRID_W, GRID_H, TILE, getActiveSegments } from './map.js';
 import { computeFlashlightCone, hasLineOfSight, pointInCone } from './raycast.js';
+import { drawArticulatedMonster, drawArticulatedPlayer } from './spriteEngine.js';
 import {
   getBiomeTextures,
   getFilmGrainCanvas,
@@ -141,106 +142,86 @@ export class GameRenderer {
 
     ctx.save();
     // Grounded elliptical shadow at player's feet (scales subtly with stride bounce)
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.62)';
     ctx.beginPath();
     ctx.ellipse(p.x, p.y + 7, (p.crouching ? 17 : 15) * (1 - walkBob * 0.025), (p.crouching ? 9 : 7.5), 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const suitSheet = (suitId && assets.playerSuits?.[suitId]) || assets.sheets.player;
-    if (suitSheet) {
-      const { col, row } = getPlayerFrame(p, time);
-      const drawSize = 76;
-      ctx.save();
-      ctx.translate(p.x, p.y + 8 - walkBob);
-      ctx.rotate(tilt);
-      ctx.scale(squashX, squashY);
-      drawSheetCell(ctx, suitSheet, col, row, 128, drawSize, drawSize, 0.5, 0.78);
-      ctx.restore();
-
-      if (p.invulnTimer > 0) {
-        ctx.strokeStyle = `rgba(56, 189, 248, ${0.4 + Math.abs(Math.sin(time * 22)) * 0.55})`;
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.ellipse(p.x, p.y - 4, 22, 16, 0, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      if (p.carryWeight > 0.14) {
-        ctx.fillStyle = p.carryWeight > 0.35 ? '#ef4444' : '#f59e0b';
-        ctx.beginPath();
-        ctx.arc(p.x - Math.cos(p.aimAngle) * 10, p.y - 16 - walkBob * 0.5, 3.2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      if (beamActive) {
-        const hx = p.x + Math.cos(p.aimAngle) * 16;
-        const hy = p.y - (p.crouching ? 9 : 16) + Math.sin(p.aimAngle) * 8 - walkBob * 0.5;
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        const lg = ctx.createRadialGradient(hx, hy, 1, hx, hy, p.beamMode === 'high' ? 14 : 10);
-        lg.addColorStop(0, 'rgba(255, 252, 224, 0.92)');
-        lg.addColorStop(0.5, 'rgba(253, 224, 130, 0.38)');
-        lg.addColorStop(1, 'rgba(253, 224, 130, 0)');
-        ctx.fillStyle = lg;
-        ctx.beginPath();
-        ctx.arc(hx, hy, p.beamMode === 'high' ? 14 : 10, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
+    // Pixel-art operator sprite sheet (with seamless fallback to articulated rig before load)
+    const suitSheet = assets.playerSuits[suitId] || assets.sheets.player;
+    ctx.save();
+    ctx.translate(p.x, p.y + 8 - walkBob * 0.35);
+    ctx.rotate(tilt * 0.45);
+    if (suitSheet && suitSheet.width >= 768 && suitSheet.height >= 640) {
+      const { col, row, flipX } = getPlayerFrame(p, time);
+      ctx.scale((flipX ? -1 : 1) * squashX, squashY);
+      const prevSmooth = ctx.imageSmoothingEnabled;
+      ctx.imageSmoothingEnabled = false;
+      drawSheetCell(ctx, suitSheet, col, row, 128, 56, 56, 0.5, 0.92);
+      ctx.imageSmoothingEnabled = prevSmooth;
     } else {
-      ctx.fillStyle = p.crouching ? '#60a5fa' : '#f59e0b';
+      ctx.scale(squashX, squashY);
+      drawArticulatedPlayer(ctx, p, beamActive, time, suitId);
+    }
+    ctx.restore();
+
+    if (p.invulnTimer > 0) {
+      ctx.strokeStyle = `rgba(56, 189, 248, ${0.42 + Math.abs(Math.sin(time * 22)) * 0.55})`;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+      ctx.ellipse(p.x, p.y - 6, 22, 17, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (p.carryWeight > 0.14) {
+      ctx.fillStyle = p.carryWeight > 0.35 ? '#ef4444' : '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(p.x - Math.cos(p.aimAngle) * 10, p.y - 18 - walkBob * 0.5, 3.2, 0, Math.PI * 2);
       ctx.fill();
+    }
+    if (beamActive) {
+      const hx = p.x + Math.cos(p.aimAngle) * 17;
+      const hy = p.y - (p.crouching ? 10 : 17) + Math.sin(p.aimAngle) * 8 - walkBob * 0.4;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const lg = ctx.createRadialGradient(hx, hy, 1, hx, hy, p.beamMode === 'high' ? 15 : 11);
+      lg.addColorStop(0, 'rgba(255, 252, 224, 0.94)');
+      lg.addColorStop(0.5, 'rgba(253, 224, 130, 0.4)');
+      lg.addColorStop(1, 'rgba(253, 224, 130, 0)');
+      ctx.fillStyle = lg;
+      ctx.beginPath();
+      ctx.arc(hx, hy, p.beamMode === 'high' ? 15 : 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
     ctx.restore();
   }
 
   _drawMonsterSprite(ctx, m, time) {
-    const sheet = assets.sheets[m.type];
-    const frame = getMonsterFrame(m, time);
-    const drawSize =
-      m.type === 'warden'
-        ? 96
-        : m.type === 'stalker'
-          ? 80
-          : m.type === 'watcher'
-            ? 76
-            : m.type === 'lurker'
-              ? m.disguised
-                ? 56
-                : 76
-              : 74;
-    const hoverBob = m.type === 'watcher' ? Math.sin(time * 3.5 + m.x) * 3.5 : 0;
+    const hoverBob = m.type === 'watcher' ? Math.sin(time * 3.5 + m.x) * 2.2 : 0;
     const shakeX =
       (m.type === 'husk' || m.type === 'lurker') && m.wakeTimer > 0
-        ? (Math.random() - 0.5) * 4
+        ? (Math.random() - 0.5) * 4.5
         : 0;
     const lungeY = m.bashing ? Math.abs(Math.sin(time * 18)) * -4 : 0;
 
+    // Articulated ghost afterimage trails for Husk / chasing predators
     if (m.trail && m.trail.length > 0 && (m.type === 'husk' || m.state === 'CHASE')) {
       for (let i = 0; i < m.trail.length; i++) {
         const tr = m.trail[i];
-        const a = ((i + 1) / (m.trail.length + 1)) * 0.28;
+        const a = ((i + 1) / (m.trail.length + 1)) * 0.24;
         ctx.save();
         ctx.globalAlpha = a;
         ctx.translate(tr.x, tr.y + 8);
-        if (sheet && Number.isInteger(tr.row) && Number.isInteger(tr.col)) {
-          drawSheetCell(ctx, sheet, tr.col, tr.row, 128, drawSize * 0.94, drawSize * 0.94, 0.5, 0.78);
-        } else if (sheet) {
-          drawSheetCell(ctx, sheet, frame.col, frame.row, 128, drawSize * 0.94, drawSize * 0.94, 0.5, 0.78);
-        } else {
-          ctx.fillStyle = m.type === 'husk' ? '#e2e8f0' : '#7f1d1d';
-          ctx.beginPath();
-          ctx.arc(0, -8, m.radius * 0.9, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        ctx.scale(0.95, 0.95);
+        drawArticulatedMonster(ctx, m, time - (m.trail.length - i) * 0.04);
         ctx.restore();
       }
     }
 
     ctx.save();
-    ctx.fillStyle = m.type === 'watcher' ? 'rgba(20, 6, 36, 0.45)' : 'rgba(0, 0, 0, 0.58)';
+    ctx.fillStyle = m.type === 'watcher' ? 'rgba(20, 6, 36, 0.52)' : 'rgba(0, 0, 0, 0.62)';
     ctx.beginPath();
-    ctx.ellipse(m.x, m.y + 7, m.radius + 4, (m.radius + 2) * 0.55, 0, 0, Math.PI * 2);
+    ctx.ellipse(m.x, m.y + 7, m.radius + 5, (m.radius + 3) * 0.55, 0, 0, Math.PI * 2);
     ctx.fill();
 
     if (m.type === 'warden') {
@@ -248,7 +229,7 @@ export class GameRenderer {
       ctx.strokeStyle = `rgba(244, 63, 94, ${0.45 + 0.45 * wPulse})`;
       ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.ellipse(m.x, m.y + 5, m.radius + 11 + wPulse * 4, (m.radius + 8) * 0.62, 0, 0, Math.PI * 2);
+      ctx.ellipse(m.x, m.y + 5, m.radius + 12 + wPulse * 4, (m.radius + 9) * 0.62, 0, 0, Math.PI * 2);
       ctx.stroke();
     } else if (m.type === 'stalker' && m.state === 'CHASE') {
       ctx.fillStyle = 'rgba(239, 68, 68, 0.24)';
@@ -256,47 +237,68 @@ export class GameRenderer {
       ctx.ellipse(m.x, m.y + 4, m.radius + 11, (m.radius + 8) * 0.65, 0, 0, Math.PI * 2);
       ctx.fill();
     } else if (m.type === 'watcher') {
-      ctx.strokeStyle = 'rgba(192, 132, 252, 0.48)';
+      ctx.strokeStyle = 'rgba(192, 132, 252, 0.52)';
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.ellipse(m.x, m.y + 5, m.radius + 7 + Math.sin(time * 9) * 2, (m.radius + 5) * 0.58, 0, 0, Math.PI * 2);
+      ctx.ellipse(m.x, m.y + 5, m.radius + 8 + Math.sin(time * 9) * 2, (m.radius + 5) * 0.58, 0, 0, Math.PI * 2);
       ctx.stroke();
     } else if (m.type === 'husk' && m.frozen) {
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.ellipse(m.x, m.y + 5, m.radius + 7, (m.radius + 5) * 0.6, 0, 0, Math.PI * 2);
       ctx.stroke();
     } else if (m.type === 'lurker' && !m.disguised) {
-      ctx.strokeStyle = 'rgba(245, 158, 11, 0.65)';
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.68)';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.ellipse(m.x, m.y + 5, m.radius + 8, (m.radius + 6) * 0.6, 0, 0, Math.PI * 2);
+      ctx.ellipse(m.x, m.y + 5, m.radius + 9, (m.radius + 6) * 0.6, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
     const chasePulse = m.state === 'CHASE' && m.stunTimer <= 0 && !m.frozen ? Math.sin(time * 13 + m.x) : 0;
-    const mScaleX = 1 - Math.abs(chasePulse) * 0.04;
-    const mScaleY = 1 + Math.abs(chasePulse) * 0.055;
-    const mTilt = m.state === 'CHASE' && m.stunTimer <= 0 && !m.frozen ? Math.cos(m.angle || 0) * 0.07 : 0;
-    ctx.translate(m.x + shakeX, m.y + 8 + hoverBob + lungeY - Math.abs(chasePulse) * 2.2);
+    const mScaleX = 1 - Math.abs(chasePulse) * 0.035;
+    const mScaleY = 1 + Math.abs(chasePulse) * 0.05;
+    const mTilt = m.state === 'CHASE' && m.stunTimer <= 0 && !m.frozen ? Math.cos(m.angle || 0) * 0.06 : 0;
+    ctx.translate(m.x + shakeX, m.y + 8 + hoverBob + lungeY - Math.abs(chasePulse) * 1.8);
     ctx.rotate(mTilt);
     ctx.scale(mScaleX, mScaleY);
-    if (sheet) {
-      drawSheetCell(ctx, sheet, frame.col, frame.row, 128, drawSize, drawSize, 0.5, 0.78);
-    } else {
-      ctx.fillStyle = m.type === 'stalker' ? '#dc2626' : m.type === 'watcher' ? '#7e22ce' : '#e2e8f0';
-      ctx.beginPath();
-      ctx.arc(0, -8, m.radius, 0, Math.PI * 2);
-      ctx.fill();
+
+    drawArticulatedMonster(ctx, m, time);
+
+    // Rising furnace ember sparks for The Warden
+    if (m.type === 'warden' && this.quality !== 'low') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 3; i++) {
+        const ep = (time * 1.6 + i * 0.33) % 1;
+        ctx.fillStyle = `rgba(251, 113, 133, ${(1 - ep) * 0.85})`;
+        ctx.beginPath();
+        ctx.arc(Math.sin(time * 4 + i * 2.4) * 10, -24 - ep * 22, 1.8 * (1 - ep * 0.5), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
+    // Crackling EMP Stun Arcs
     if (m.stunTimer > 0) {
       ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.ellipse(0, -10, m.radius + 8, m.radius + 4, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -14, m.radius + 8, m.radius + 4, 0, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineWidth = 1.4;
+      for (let a = 0; a < 3; a++) {
+        const ang = time * 14 + a * 2.1;
+        const rx = Math.cos(ang) * (m.radius + 6);
+        const ry = -14 + Math.sin(ang) * (m.radius + 2);
+        ctx.beginPath();
+        ctx.moveTo(rx * 0.5, ry - 4);
+        ctx.lineTo(rx, ry);
+        ctx.lineTo(rx * 0.8 + (Math.random() - 0.5) * 6, ry + 6);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -650,16 +652,18 @@ export class GameRenderer {
     const startTy = Math.max(0, Math.floor((this.camY - 64) / TILE));
     const endTy = Math.min(gh - 1, Math.ceil((this.camY + viewWorldH + 64) / TILE));
 
-    // Painted PNG Floors + Contact Shadows
+    // Painted HD PBR Floors + Contact Shadows
+    const floorCellW = floorImg ? Math.max(64, Math.floor(floorImg.width / 4)) : 64;
+    const floorCellH = floorImg ? Math.max(64, Math.floor(floorImg.height / 4)) : 64;
     for (let ty = startTy; ty <= endTy; ty++) {
       for (let tx = startTx; tx <= endTx; tx++) {
         if (map.grid[ty][tx] === 0) {
           const x = tx * TILE;
           const y = ty * TILE;
           if (floorImg) {
-            const sx = (tx % 4) * 64;
-            const sy = (ty % 4) * 64;
-            ctx.drawImage(floorImg, sx, sy, 64, 64, x, y, TILE, TILE);
+            const sx = (tx % 4) * floorCellW;
+            const sy = (ty % 4) * floorCellH;
+            ctx.drawImage(floorImg, sx, sy, floorCellW, floorCellH, x, y, TILE, TILE);
           } else if (procTex) {
             ctx.drawImage(procTex.floors[(tx * 7 + ty * 13) & 3], x, y);
           } else {
@@ -972,7 +976,11 @@ export class GameRenderer {
       }
     }
 
-    // 2.5D Extruded PNG Walls + Front Bulkhead Faces
+    // 2.5D Extruded HD PBR Walls + Front Bulkhead Faces + Beveled Top Rim
+    const wallTopCellW = wallTopImg ? Math.max(64, Math.floor(wallTopImg.width / 4)) : 64;
+    const wallTopCellH = wallTopImg ? Math.max(64, Math.floor(wallTopImg.height / 4)) : 64;
+    const wallFrontCellW = wallFrontImg ? Math.max(64, Math.floor(wallFrontImg.width / 4)) : 64;
+    const wallFrontCellH = wallFrontImg ? wallFrontImg.height : 64;
     for (let ty = startTy; ty <= endTy; ty++) {
       for (let tx = startTx; tx <= endTx; tx++) {
         if (map.grid[ty][tx] === 1) {
@@ -980,11 +988,15 @@ export class GameRenderer {
           const y = ty * TILE;
           const hasFloorBelow = ty < gh - 1 && map.grid[ty + 1][tx] === 0;
           if (wallTopImg) {
-            const sx = (tx % 4) * 64;
-            const sy = (ty % 4) * 64;
-            ctx.drawImage(wallTopImg, sx, sy, 64, 64, x, y, TILE, TILE);
+            const sx = (tx % 4) * wallTopCellW;
+            const sy = (ty % 4) * wallTopCellH;
+            ctx.drawImage(wallTopImg, sx, sy, wallTopCellW, wallTopCellH, x, y, TILE, TILE);
             if (hasFloorBelow && wallFrontImg) {
-              ctx.drawImage(wallFrontImg, sx, 0, 64, 64, x, y + TILE - 16, TILE, 16);
+              const fsx = (tx % 4) * wallFrontCellW;
+              ctx.drawImage(wallFrontImg, fsx, 0, wallFrontCellW, wallFrontCellH, x, y + TILE - 16, TILE, 16);
+              // Crisp architectural rim bevel where wall roof meets bulkhead face
+              ctx.fillStyle = 'rgba(226, 232, 240, 0.16)';
+              ctx.fillRect(x, y + TILE - 16, TILE, 1.2);
             }
           } else if (procTex) {
             ctx.drawImage(procTex.wall, x, y);
@@ -1617,8 +1629,8 @@ export class GameRenderer {
             : biomeId === 'reactor'
               ? 'rgba(52, 211, 153, 0.32)'
               : 'rgba(251, 191, 36, 0.24)';
-      const spanW = this.width / this.zoom + 120;
-      const spanH = this.height / this.zoom + 120;
+      const spanW = this.viewW / this.zoom + 120;
+      const spanH = this.viewH / this.zoom + 120;
       const baseX = this.camX - spanW * 0.5;
       const baseY = this.camY - spanH * 0.5;
       ctx.save();

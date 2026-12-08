@@ -88,6 +88,7 @@ function buildFloorVariant(biomeId, variantIdx) {
     bunker: { rgb: [28, 33, 41], altRgb: [22, 27, 34], seam: '#090c11', rust: 'rgba(180,83,9,0.16)' },
     hospital: { rgb: [21, 36, 43], altRgb: [17, 30, 36], seam: '#081217', rust: 'rgba(56,189,248,0.1)' },
     subway: { rgb: [22, 24, 35], altRgb: [17, 19, 28], seam: '#07080e', rust: 'rgba(56,189,248,0.08)' },
+    reactor: { rgb: [18, 32, 30], altRgb: [14, 25, 24], seam: '#060d0c', rust: 'rgba(16,185,129,0.14)' },
   };
   const pal = palettes[biomeId] || palettes.bunker;
   const rgb = variantIdx % 2 === 0 ? pal.rgb : pal.altRgb;
@@ -190,6 +191,7 @@ function buildWallTile(biomeId) {
     bunker: { rgb: [28, 34, 44], hi: '#3f4b5e', edge: '#080b0f' },
     hospital: { rgb: [22, 40, 49], hi: '#345869', edge: '#070f14' },
     subway: { rgb: [24, 25, 39], hi: '#3c3e5e', edge: '#06070c' },
+    reactor: { rgb: [19, 36, 34], hi: '#2f5c55', edge: '#050c0b' },
   };
   const pal = palettes[biomeId] || palettes.bunker;
 
@@ -226,6 +228,7 @@ function buildWallFrontTile(biomeId) {
     bunker: { top: '#1e242f', bot: '#0b0e13', trim: '#d97706' },
     hospital: { top: '#18303b', bot: '#0a161c', trim: '#38bdf8' },
     subway: { top: '#191b29', bot: '#08090f', trim: '#64748b' },
+    reactor: { top: '#142c29', bot: '#071211', trim: '#10b981' },
   };
   const pal = palettes[biomeId] || palettes.bunker;
 

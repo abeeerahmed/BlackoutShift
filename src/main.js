@@ -14,14 +14,26 @@ import {
   triggerSonar,
   useConsumable,
 } from './entities.js';
+import { computeHudStatChanges } from './hudFeedback.js';
 import { generateMap, generateTutorialMap } from './map.js';
 import { GameRenderer } from './renderer.js';
 import { createRng, getDailyDateKey, getDailySeed } from './rng.js';
 import {
+  DAILY_SWEEP_BONUS,
+  applyQuestDelta,
+  claimDailyQuest,
+  claimDailySweepBonus,
+  formatTimeUntilNextUtcDay,
+  getActiveDailyQuests,
+  getClaimableDailyCount,
+  isDailySweepReady,
+  rerollDailyQuest,
+  syncDailyMissionState,
+} from './dailyQuests.js';
+import {
   ACHIEVEMENT_DEFS,
   BUNDLE_DEFS,
   CONSUMABLE_DEFS,
-  DAILY_MISSION_DEFS,
   SECTOR_MAP_DEFS,
   SHIFT_CONTRACTS,
   STORY_CHAPTER_DEFS,
@@ -59,6 +71,7 @@ const hudBatteryBar = document.getElementById('hudBatteryBar');
 const hudStaminaBar = document.getElementById('hudStaminaBar');
 const hudNoiseState = document.getElementById('hudNoiseState');
 const hudRigState = document.getElementById('hudRigState');
+const statusCard = document.querySelector('.status-card');
 const noiseEqBars = Array.from(document.querySelectorAll('#noiseEq i'));
 const coachBar = document.getElementById('coachBar');
 const coachDots = document.getElementById('coachDots');
@@ -150,8 +163,16 @@ const missionBadge = document.getElementById('missionBadge');
 const missionsOverlay = document.getElementById('missionsOverlay');
 const missionsBank = document.getElementById('missionsBank');
 const missionsCores = document.getElementById('missionsCores');
+const missionsDateTag = document.getElementById('missionsDateTag');
+const missionsCountdown = document.getElementById('missionsCountdown');
+const missionsRerollChip = document.getElementById('missionsRerollChip');
 const missionsGrid = document.getElementById('missionsGrid');
+const dailySweepBanner = document.getElementById('dailySweepBanner');
+const dailySweepProgressText = document.getElementById('dailySweepProgressText');
+const dailySweepBar = document.getElementById('dailySweepBar');
+const btnClaimDailySweep = document.getElementById('btnClaimDailySweep');
 const btnCloseMissions = document.getElementById('btnCloseMissions');
+let missionsTimerId = null;
 const btnOpenSectorMap = document.getElementById('btnOpenSectorMap');
 const sectorMapOverlay = document.getElementById('sectorMapOverlay');
 const sectorStarsTotal = document.getElementById('sectorStarsTotal');
@@ -328,6 +349,7 @@ function hideAllOverlays() {
   titleOverlay.classList.add('hidden');
   shopOverlay.classList.add('hidden');
   missionsOverlay.classList.add('hidden');
+  stopMissionsCountdown();
   sectorMapOverlay.classList.add('hidden');
   if (storyOverlay) storyOverlay.classList.add('hidden');
   deathOverlay.classList.add('hidden');
@@ -382,55 +404,124 @@ function syncSettingsLabels() {
 
 function ensureDailyMissions() {
   const today = getDailyDateKey();
-  if (!save.missions || save.missions.dateKey !== today) {
-    save.missions = { dateKey: today, progress: {}, claimed: {} };
+  const prevKey = save.missions?.dateKey;
+  const prevIds = Array.isArray(save.missions?.questIds) ? save.missions.questIds.join(',') : '';
+  const synced = syncDailyMissionState(save.missions, today);
+  save.missions = synced;
+  if (prevKey !== today || prevIds !== synced.questIds.join(',')) {
     writeSave(save);
   }
+  return synced;
 }
 
-function advanceMissions({ loot = 0, tech = 0, extract = 0 } = {}) {
-  ensureDailyMissions();
-  const prog = save.missions.progress;
-  if (loot > 0) prog.m_loot = (prog.m_loot || 0) + loot;
-  if (tech > 0) prog.m_tech = (prog.m_tech || 0) + tech;
-  if (extract > 0) prog.m_extract = (prog.m_extract || 0) + extract;
+function advanceMissions(delta = {}) {
+  const today = getDailyDateKey();
+  const res = applyQuestDelta(save.missions, delta, today);
+  save.missions = res.missions;
+  writeSave(save);
+  if (res.newlyCompleted.length > 0) {
+    for (const q of res.newlyCompleted) {
+      const rewardTxt = q.coreReward > 0 ? `+$${q.reward} & +${q.coreReward}◆` : `+$${q.reward}`;
+      showToast(`DAILY QUEST COMPLETE: ${q.name} (${rewardTxt}) — Claim in Missions!`, 3.8);
+    }
+    audio.playPickup('keycard');
+  }
+  if (missionsOverlay && !missionsOverlay.classList.contains('hidden')) {
+    renderMissionsModal();
+  }
 }
 
 function getClaimableMissionCount() {
   ensureDailyMissions();
-  let count = 0;
-  for (const m of DAILY_MISSION_DEFS) {
-    const val = save.missions.progress?.[m.id] || 0;
-    const claimed = Boolean(save.missions.claimed?.[m.id]);
-    if (val >= m.goal && !claimed) count += 1;
+  return getClaimableDailyCount(save.missions, getDailyDateKey());
+}
+
+function stopMissionsCountdown() {
+  if (missionsTimerId !== null) {
+    clearInterval(missionsTimerId);
+    missionsTimerId = null;
   }
-  return count;
+}
+
+function updateMissionsCountdown() {
+  const today = getDailyDateKey();
+  if (save.missions?.dateKey !== today) {
+    ensureDailyMissions();
+    renderMissionsModal();
+    return;
+  }
+  if (missionsCountdown) {
+    missionsCountdown.textContent = `RESETS IN ${formatTimeUntilNextUtcDay()}`;
+  }
+}
+
+function startMissionsCountdown() {
+  stopMissionsCountdown();
+  updateMissionsCountdown();
+  missionsTimerId = setInterval(updateMissionsCountdown, 1000);
+}
+
+function createEl(tag, className = '', text = null) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== null && text !== undefined) node.textContent = String(text);
+  return node;
+}
+
+function setLabeledStrong(el, label, value) {
+  if (!el) return;
+  el.replaceChildren(document.createTextNode(`${label} `), createEl('strong', '', value));
 }
 
 function renderMissionsModal() {
   ensureDailyMissions();
   missionsBank.textContent = `$${save.bankedCash}`;
   if (missionsCores) missionsCores.textContent = `${save.relicCores || 0}◆`;
-  missionsGrid.innerHTML = '';
-  for (const m of DAILY_MISSION_DEFS) {
+  if (missionsDateTag) missionsDateTag.textContent = `ROTATION • ${save.missions.dateKey}`;
+  if (missionsCountdown) missionsCountdown.textContent = `RESETS IN ${formatTimeUntilNextUtcDay()}`;
+  const rerollsLeft = save.missions.rerollsLeft || 0;
+  if (missionsRerollChip) {
+    missionsRerollChip.textContent =
+      rerollsLeft > 0 ? `${rerollsLeft} FREE REROLL LEFT` : 'DAILY REROLL USED';
+  }
+
+  const activeQuests = getActiveDailyQuests(save.missions);
+  let completedCount = 0;
+  missionsGrid.replaceChildren();
+
+  activeQuests.forEach((m, slotIdx) => {
     const val = Math.min(m.goal, save.missions.progress?.[m.id] || 0);
+    const completed = val >= m.goal;
+    if (completed) completedCount += 1;
     const claimed = Boolean(save.missions.claimed?.[m.id]);
-    const ready = val >= m.goal && !claimed;
+    const ready = completed && !claimed;
     const pct = Math.round((val / m.goal) * 100);
-    const card = document.createElement('div');
-    card.className = `mission-card${ready ? ' ready' : ''}`;
+    const card = createEl('div', `mission-card${ready ? ' ready' : claimed ? ' claimed' : ''}`);
     const coreBonus = m.coreReward || 0;
-    const rewardLabel = coreBonus > 0 ? `+$${m.reward} &amp; +${coreBonus}◆` : `+$${m.reward}`;
-    card.innerHTML = `
-      <div>
-        <div class="upgrade-top">
-          <span class="upgrade-title">${m.name}</span>
-          <span class="upgrade-lvl">${rewardLabel}</span>
-        </div>
-        <p class="upgrade-desc">${m.desc} (${val}/${m.goal})</p>
-        <div class="mission-prog-track"><div class="mission-prog-fill" style="width:${pct}%"></div></div>
-      </div>
-    `;
+    const rewardLabel = coreBonus > 0 ? `+$${m.reward} & +${coreBonus}◆` : `+$${m.reward}`;
+
+    const body = createEl('div');
+    const tierRow = createEl('div', 'quest-tier-row');
+    tierRow.append(
+      createEl('span', `quest-tier-tag tier-${m.tier}`, `${m.tier.toUpperCase()} QUEST`),
+      createEl('span', 'upgrade-lvl', rewardLabel)
+    );
+    const top = createEl('div', 'upgrade-top');
+    top.append(createEl('span', 'upgrade-title', m.name));
+    const unitPrefix = m.metric === 'bagValue' ? '$' : '';
+    const desc = createEl(
+      'p',
+      'upgrade-desc',
+      `${m.desc} (${unitPrefix}${val}/${unitPrefix}${m.goal})`
+    );
+    const track = createEl('div', 'mission-prog-track');
+    const fill = createEl('div', 'mission-prog-fill');
+    fill.style.width = `${pct}%`;
+    track.appendChild(fill);
+    body.append(tierRow, top, desc, track);
+    card.appendChild(body);
+
+    const actions = createEl('div', 'mission-card-actions');
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'upgrade-btn';
@@ -441,25 +532,76 @@ function renderMissionsModal() {
       btn.textContent = coreBonus > 0 ? `CLAIM +$${m.reward} & +${coreBonus}◆` : `CLAIM +$${m.reward}`;
       btn.addEventListener('click', () => {
         audio.unlock();
-        save.missions.claimed[m.id] = true;
-        save.bankedCash += m.reward;
-        if (coreBonus > 0) save.relicCores = (save.relicCores || 0) + coreBonus;
+        const res = claimDailyQuest(save.missions, m.id, getDailyDateKey());
+        if (!res.ok) return;
+        save.missions = res.missions;
+        save.bankedCash += res.reward;
+        if (res.coreReward > 0) save.relicCores = (save.relicCores || 0) + res.coreReward;
         writeSave(save);
         audio.playExtractSuccess();
         showToast(
-          coreBonus > 0
-            ? `Bounty Claimed: +$${m.reward} & +${coreBonus}◆ Relic Core!`
-            : `Bounty Claimed: +$${m.reward}!`,
+          res.coreReward > 0
+            ? `Quest Claimed: +$${res.reward} & +${res.coreReward}◆ Relic Core!`
+            : `Quest Claimed: +$${res.reward} Credits!`,
           2.8
         );
         renderMissionsModal();
       });
     } else {
-      btn.textContent = `IN PROGRESS (${val}/${m.goal})`;
+      btn.textContent = `IN PROGRESS (${unitPrefix}${val}/${unitPrefix}${m.goal})`;
       btn.disabled = true;
     }
-    card.appendChild(btn);
+    actions.appendChild(btn);
+
+    if (!claimed && !ready) {
+      const rerollBtn = document.createElement('button');
+      rerollBtn.type = 'button';
+      rerollBtn.className = 'mission-reroll-btn';
+      rerollBtn.textContent = '↻ SWAP';
+      rerollBtn.title = rerollsLeft > 0 ? 'Swap for a different quest of the same tier (1/day)' : 'Daily reroll used';
+      rerollBtn.disabled = rerollsLeft <= 0;
+      rerollBtn.addEventListener('click', () => {
+        audio.unlock();
+        const res = rerollDailyQuest(save.missions, slotIdx, getDailyDateKey());
+        if (!res.ok) return;
+        save.missions = res.missions;
+        writeSave(save);
+        audio.playClick(true);
+        showToast(`Quest swapped: ${res.quest.name} (+$${res.quest.reward})`, 2.4);
+        renderMissionsModal();
+      });
+      actions.appendChild(rerollBtn);
+    }
+
+    card.appendChild(actions);
     missionsGrid.appendChild(card);
+  });
+
+  // Update Daily Sweep Bonus Banner
+  const sweepReady = isDailySweepReady(save.missions);
+  const sweepClaimed = Boolean(save.missions.bonusClaimed);
+  if (dailySweepBanner) {
+    dailySweepBanner.classList.toggle('ready', sweepReady);
+    dailySweepBanner.classList.toggle('claimed', sweepClaimed);
+  }
+  if (dailySweepProgressText) {
+    dailySweepProgressText.textContent = `${completedCount} / ${activeQuests.length} COMPLETED`;
+  }
+  if (dailySweepBar) {
+    const pct = activeQuests.length > 0 ? Math.round((completedCount / activeQuests.length) * 100) : 0;
+    dailySweepBar.style.width = `${pct}%`;
+  }
+  if (btnClaimDailySweep) {
+    if (sweepClaimed) {
+      btnClaimDailySweep.textContent = 'SWEEP CLAIMED ✓';
+      btnClaimDailySweep.disabled = true;
+    } else if (sweepReady) {
+      btnClaimDailySweep.textContent = `CLAIM +$${DAILY_SWEEP_BONUS.reward} & +${DAILY_SWEEP_BONUS.coreReward}◆`;
+      btnClaimDailySweep.disabled = false;
+    } else {
+      btnClaimDailySweep.textContent = `COMPLETE ALL 3 (${completedCount}/3)`;
+      btnClaimDailySweep.disabled = true;
+    }
   }
 }
 
@@ -475,28 +617,30 @@ function renderSectorMap() {
     totalStars += Math.min(3, save.sectorStars?.[String(def.sector)] || 0);
   }
   sectorStarsTotal.textContent = `${totalStars} / ${SECTOR_MAP_DEFS.length * 3} ★`;
-  sectorMapGrid.innerHTML = '';
+  sectorMapGrid.replaceChildren();
 
   for (const def of SECTOR_MAP_DEFS) {
     const unlocked = def.sector <= Math.max(1, save.bestSector || 1);
     const stars = Math.min(3, save.sectorStars?.[String(def.sector)] || 0);
-    let starsHtml = '';
-    for (let i = 1; i <= 3; i++) {
-      starsHtml += i <= stars ? '★' : '<span class="star-off">★</span>';
-    }
-    const card = document.createElement('div');
-    card.className = `sector-floor-card${def.boss ? ' boss' : ''}${unlocked ? '' : ' locked'}`;
+    const card = createEl('div', `sector-floor-card${def.boss ? ' boss' : ''}${unlocked ? '' : ' locked'}`);
     card.style.setProperty('--sec-accent', biomeColors[def.biome] || '#f59e0b');
-    card.innerHTML = `
-      <div>
-        <img class="sector-thumb" src="./assets/bg_${def.biome}.png" alt="${def.name}" />
-        <div class="upgrade-top">
-          <span class="upgrade-title">${def.code} • ${def.name}${def.boss ? '<span class="boss-tag-pill">BOSS</span>' : ''}</span>
-          <span class="sector-stars">${starsHtml}</span>
-        </div>
-        <p class="upgrade-desc">${def.threats}</p>
-      </div>
-    `;
+
+    const body = createEl('div');
+    const thumb = createEl('img', 'sector-thumb');
+    thumb.src = `./assets/bg_${def.biome}.png`;
+    thumb.alt = def.name;
+    const top = createEl('div', 'upgrade-top');
+    const title = createEl('span', 'upgrade-title', `${def.code} • ${def.name}`);
+    if (def.boss) title.appendChild(createEl('span', 'boss-tag-pill', 'BOSS'));
+    const starsSpan = createEl('span', 'sector-stars');
+    for (let i = 1; i <= 3; i++) {
+      if (i <= stars) starsSpan.appendChild(document.createTextNode('★'));
+      else starsSpan.appendChild(createEl('span', 'star-off', '★'));
+    }
+    top.append(title, starsSpan);
+    const desc = createEl('p', 'upgrade-desc', def.threats);
+    body.append(thumb, top, desc);
+    card.appendChild(body);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'upgrade-btn';
@@ -524,9 +668,9 @@ function refreshTitleUI() {
   ensureDailyMissions();
   titleBank.textContent = `$${save.bankedCash}`;
   if (titleCores) titleCores.textContent = `${save.relicCores || 0}◆`;
-  titleBestPill.innerHTML = `BEST <strong>S${String(save.bestSector).padStart(2, '0')}</strong>`;
-  titleRankPill.innerHTML = `RANK <strong>${getCareerRank(save.totalExtracts)}</strong>`;
-  titleStreakPill.innerHTML = `STREAK <strong>${save.streak || 0}</strong>`;
+  setLabeledStrong(titleBestPill, 'BEST', `S${String(save.bestSector).padStart(2, '0')}`);
+  setLabeledStrong(titleRankPill, 'RANK', getCareerRank(save.totalExtracts));
+  setLabeledStrong(titleStreakPill, 'STREAK', String(save.streak || 0));
 
   // Update Lobby Operator Showcase Card + Level & XP bar + Male/Female Instant Switcher
   const activeOp = SUIT_DEFS.find((s) => s.id === save.equippedSuit) || SUIT_DEFS[0];
@@ -545,11 +689,22 @@ function refreshTitleUI() {
     btnTutorialRun.classList.toggle('dock-pulse', !save.tutorialDone);
   }
 
-  // Daily Missions claimable badge
+  // Rotating Daily Quests claimable badge & live tile summary
   const claimable = getClaimableMissionCount();
   if (missionBadge) {
     missionBadge.textContent = String(claimable);
     missionBadge.classList.toggle('hidden', claimable <= 0);
+  }
+  if (btnOpenMissions) {
+    const sub = btnOpenMissions.querySelector('small');
+    if (sub) {
+      const activeQ = getActiveDailyQuests(save.missions);
+      const doneQ = activeQ.filter((q) => (save.missions.progress?.[q.id] || 0) >= q.goal).length;
+      sub.textContent =
+        claimable > 0
+          ? `${claimable} Reward${claimable > 1 ? 's' : ''} Ready to Claim!`
+          : `${doneQ}/${activeQ.length} Daily Quests • +$${DAILY_SWEEP_BONUS.reward} Bonus`;
+    }
   }
 
   // Story Archive unlocked count & unread badge
@@ -606,9 +761,15 @@ function switchShopTab(tab) {
   shopGearPane.classList.toggle('hidden', tab !== 'gear');
 }
 
-function renderStatBar(label, val) {
+function createStatBarEl(label, val) {
   const pct = Math.min(100, Math.max(15, (val / 5) * 100));
-  return `<div class="op-stat-row"><span>${label}</span><div class="op-stat-track"><div class="op-stat-fill" style="width:${pct}%"></div></div></div>`;
+  const row = createEl('div', 'op-stat-row');
+  const track = createEl('div', 'op-stat-track');
+  const fill = createEl('div', 'op-stat-fill');
+  fill.style.width = `${pct}%`;
+  track.appendChild(fill);
+  row.append(createEl('span', '', label), track);
+  return row;
 }
 
 function computeRestockPlan() {
@@ -673,33 +834,39 @@ function renderShop(mode, initialTab = null) {
   }
 
   // Tab 1: 6 Playable Operators (Dual-Currency Recruit: Credits OR Relic Cores)
-  suitGrid.innerHTML = '';
+  suitGrid.replaceChildren();
   for (const def of SUIT_DEFS) {
     const owned = Boolean(save.ownedSuits?.[def.id]);
     const equipped = save.equippedSuit === def.id;
     const lvInfo = getOperatorLevelInfo(save.operatorXp?.[def.id] || 0);
     const isStarter = def.cost === 0;
-    const card = document.createElement('div');
-    card.className = `shop-op-card${equipped ? ' equipped' : ''}`;
+    const card = createEl('div', `shop-op-card${equipped ? ' equipped' : ''}`);
     card.style.setProperty('--op-accent', def.accent || '#f59e0b');
-    card.innerHTML = `
-      <div class="shop-op-top">
-        <img class="op-portrait-lg" src="./assets/portrait_${def.id}.png" alt="${def.name}" />
-        <div class="shop-op-meta">
-          <div class="op-card-top"><div class="shop-op-code">${def.codename} • ${def.gender}${isStarter ? '<span class="op-starter-tag">FREE</span>' : ''}</div><span class="op-lv-pill">LV.${lvInfo.level}</span></div>
-          <div class="shop-op-name">${def.name}</div>
-          <span class="op-perk-pill">${def.perk}</span>
-          <div class="op-xp-track"><div class="op-xp-fill" style="width:${lvInfo.pct}%"></div></div>
-        </div>
-      </div>
-      <div class="op-stat-bars">
-        ${renderStatBar('SPD', def.stats.speed)}
-        ${renderStatBar('STLT', def.stats.stealth)}
-        ${renderStatBar('SHLD', def.stats.shield)}
-        ${renderStatBar('BAT', def.stats.battery)}
-      </div>
-      <p class="upgrade-desc">${def.desc}</p>
-    `;
+
+    const opTop = createEl('div', 'shop-op-top');
+    const portrait = createEl('img', 'op-portrait-lg');
+    portrait.src = `./assets/portrait_${def.id}.png`;
+    portrait.alt = def.name;
+    const meta = createEl('div', 'shop-op-meta');
+    const cardTop = createEl('div', 'op-card-top');
+    const code = createEl('div', 'shop-op-code', `${def.codename} • ${def.gender}`);
+    if (isStarter) code.appendChild(createEl('span', 'op-starter-tag', 'FREE'));
+    cardTop.append(code, createEl('span', 'op-lv-pill', `LV.${lvInfo.level}`));
+    const xpTrack = createEl('div', 'op-xp-track');
+    const xpFill = createEl('div', 'op-xp-fill');
+    xpFill.style.width = `${lvInfo.pct}%`;
+    xpTrack.appendChild(xpFill);
+    meta.append(cardTop, createEl('div', 'shop-op-name', def.name), createEl('span', 'op-perk-pill', def.perk), xpTrack);
+    opTop.append(portrait, meta);
+
+    const bars = createEl('div', 'op-stat-bars');
+    bars.append(
+      createStatBarEl('SPD', def.stats.speed),
+      createStatBarEl('STLT', def.stats.stealth),
+      createStatBarEl('SHLD', def.stats.shield),
+      createStatBarEl('BAT', def.stats.battery)
+    );
+    card.append(opTop, bars, createEl('p', 'upgrade-desc', def.desc));
     if (equipped) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -769,34 +936,28 @@ function renderShop(mode, initialTab = null) {
   }
 
   // Tab 2: 5 Permanent Upgrades with Live Before -> After Stat Preview & Affordability Clarity
-  upgradeGrid.innerHTML = '';
+  upgradeGrid.replaceChildren();
   for (const def of UPGRADE_DEFS) {
     const lvl = save.upgrades[def.id] || 0;
     const cost = getUpgradeCost(def, lvl);
     const preview = getUpgradePreview(save, def);
     const ico = UPGRADE_ICON_MAP[def.id] || { sheet: 'ico-items', idx: 0 };
-    let pipsHtml = '';
+    const card = createEl('div', 'upgrade-card');
+    const body = createEl('div');
+    const headRow = createEl('div', 'upgrade-head-row');
+    const icoSpan = createEl('span', `sprite-ico sprite-ico-sm ${ico.sheet}`);
+    icoSpan.style.setProperty('--idx', String(ico.idx));
+    const headBody = createEl('div', 'upgrade-head-body');
+    const top = createEl('div', 'upgrade-top');
+    top.append(createEl('span', 'upgrade-title', def.name), createEl('span', 'upgrade-lvl', `LVL ${lvl}/${def.maxLevel}`));
+    const pips = createEl('div', 'level-pips');
     for (let i = 0; i < def.maxLevel; i++) {
-      pipsHtml += `<span class="level-pip${i < lvl ? ' filled' : ''}"></span>`;
+      pips.appendChild(createEl('span', `level-pip${i < lvl ? ' filled' : ''}`));
     }
-    const card = document.createElement('div');
-    card.className = 'upgrade-card';
-    card.innerHTML = `
-      <div>
-        <div class="upgrade-head-row">
-          <span class="sprite-ico sprite-ico-sm ${ico.sheet}" style="--idx:${ico.idx};"></span>
-          <div class="upgrade-head-body">
-            <div class="upgrade-top">
-              <span class="upgrade-title">${def.name}</span>
-              <span class="upgrade-lvl">LVL ${lvl}/${def.maxLevel}</span>
-            </div>
-            <div class="level-pips">${pipsHtml}</div>
-          </div>
-        </div>
-        <span class="upgrade-preview-pill">${preview}</span>
-        <p class="upgrade-desc">${def.desc}</p>
-      </div>
-    `;
+    headBody.append(top, pips);
+    headRow.append(icoSpan, headBody);
+    body.append(headRow, createEl('span', 'upgrade-preview-pill', preview), createEl('p', 'upgrade-desc', def.desc));
+    card.appendChild(body);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'upgrade-btn';
@@ -838,25 +999,21 @@ function renderShop(mode, initialTab = null) {
   }
 
   // Tab 3a: Discounted Supply Crate Bundles (Credits & Relic Cores)
-  bundleGrid.innerHTML = '';
+  bundleGrid.replaceChildren();
   for (const b of BUNDLE_DEFS) {
     const isCoreCrate = (b.coreCost || 0) > 0;
-    const card = document.createElement('div');
-    card.className = 'upgrade-card bundle-card';
-    card.innerHTML = `
-      <div>
-        <div class="upgrade-head-row">
-          <span class="sprite-ico sprite-ico-sm ico-items" style="--idx:${isCoreCrate ? 5 : 3};"></span>
-          <div class="upgrade-head-body">
-            <div class="upgrade-top">
-              <span class="upgrade-title">${b.name}</span>
-              <span class="bundle-save-badge">${b.saveText}</span>
-            </div>
-            <p class="upgrade-desc">${b.desc}</p>
-          </div>
-        </div>
-      </div>
-    `;
+    const card = createEl('div', 'upgrade-card bundle-card');
+    const body = createEl('div');
+    const headRow = createEl('div', 'upgrade-head-row');
+    const icoSpan = createEl('span', 'sprite-ico sprite-ico-sm ico-items');
+    icoSpan.style.setProperty('--idx', String(isCoreCrate ? 5 : 3));
+    const headBody = createEl('div', 'upgrade-head-body');
+    const top = createEl('div', 'upgrade-top');
+    top.append(createEl('span', 'upgrade-title', b.name), createEl('span', 'bundle-save-badge', b.saveText));
+    headBody.append(top, createEl('p', 'upgrade-desc', b.desc));
+    headRow.append(icoSpan, headBody);
+    body.appendChild(headRow);
+    card.appendChild(body);
     const canFit = Object.entries(b.items).some(([id]) => {
       const cdef = CONSUMABLE_DEFS.find((c) => c.id === id);
       return (save.inventory[id] || 0) < (cdef ? cdef.maxCarry : 3);
@@ -909,27 +1066,23 @@ function renderShop(mode, initialTab = null) {
   }
 
   // Tab 3b: Single-Run Consumables (Buy + Sell 50% Refund)
-  consumableGrid.innerHTML = '';
+  consumableGrid.replaceChildren();
   for (const def of CONSUMABLE_DEFS) {
     const count = save.inventory[def.id] || 0;
     const sellPrice = Math.round(def.cost * 0.5);
     const ico = CONSUMABLE_ICON_MAP[def.id] || { sheet: 'ico-items', idx: 0 };
-    const card = document.createElement('div');
-    card.className = 'upgrade-card';
-    card.innerHTML = `
-      <div>
-        <div class="upgrade-head-row">
-          <span class="sprite-ico sprite-ico-sm ${ico.sheet}" style="--idx:${ico.idx};"></span>
-          <div class="upgrade-head-body">
-            <div class="upgrade-top">
-              <span class="upgrade-title">${def.name}</span>
-              <span class="upgrade-lvl">${count}/${def.maxCarry}</span>
-            </div>
-            <p class="upgrade-desc">${def.desc}</p>
-          </div>
-        </div>
-      </div>
-    `;
+    const card = createEl('div', 'upgrade-card');
+    const body = createEl('div');
+    const headRow = createEl('div', 'upgrade-head-row');
+    const icoSpan = createEl('span', `sprite-ico sprite-ico-sm ${ico.sheet}`);
+    icoSpan.style.setProperty('--idx', String(ico.idx));
+    const headBody = createEl('div', 'upgrade-head-body');
+    const top = createEl('div', 'upgrade-top');
+    top.append(createEl('span', 'upgrade-title', def.name), createEl('span', 'upgrade-lvl', `${count}/${def.maxCarry}`));
+    headBody.append(top, createEl('p', 'upgrade-desc', def.desc));
+    headRow.append(icoSpan, headBody);
+    body.appendChild(headRow);
+    card.appendChild(body);
     const row = document.createElement('div');
     row.className = 'consumable-actions';
     const btn = document.createElement('button');
@@ -1035,34 +1188,34 @@ function renderCodex(activeTab = 'bestiary') {
     },
   ];
 
-  bestiaryGrid.innerHTML = '';
+  bestiaryGrid.replaceChildren();
   for (const m of monsterCatalog) {
     const rec = save.bestiary?.[m.id] || { seen: 0, deaths: 0 };
-    const card = document.createElement('div');
-    card.className = 'codex-card';
-    card.innerHTML = `
-      <img class="codex-thumb" src="./assets/jumpscare_${m.id}.png" alt="${m.name}" />
-      <div class="codex-body">
-        <div class="codex-title">${m.name}</div>
-        <div class="codex-meta">${m.role} • SEEN ${rec.seen} • KIA ${rec.deaths}</div>
-        <p class="codex-desc">${m.tip}</p>
-      </div>
-    `;
+    const card = createEl('div', 'codex-card');
+    const thumb = createEl('img', 'codex-thumb');
+    thumb.src = `./assets/jumpscare_${m.id}.png`;
+    thumb.alt = m.name;
+    const body = createEl('div', 'codex-body');
+    body.append(
+      createEl('div', 'codex-title', m.name),
+      createEl('div', 'codex-meta', `${m.role} • SEEN ${rec.seen} • KIA ${rec.deaths}`),
+      createEl('p', 'codex-desc', m.tip)
+    );
+    card.append(thumb, body);
     bestiaryGrid.appendChild(card);
   }
 
-  achievementsGrid.innerHTML = '';
+  achievementsGrid.replaceChildren();
   for (const a of ACHIEVEMENT_DEFS) {
     const unlocked = Boolean(save.achievements?.[a.id]);
-    const card = document.createElement('div');
-    card.className = `codex-card${unlocked ? ' unlocked' : ''}`;
-    card.innerHTML = `
-      <div class="codex-body">
-        <div class="codex-title">${a.name}</div>
-        <div class="codex-meta">${unlocked ? 'UNLOCKED' : `LOCKED • REWARD +$${a.reward}`}</div>
-        <p class="codex-desc">${a.desc}</p>
-      </div>
-    `;
+    const card = createEl('div', `codex-card${unlocked ? ' unlocked' : ''}`);
+    const body = createEl('div', 'codex-body');
+    body.append(
+      createEl('div', 'codex-title', a.name),
+      createEl('div', 'codex-meta', unlocked ? 'UNLOCKED' : `LOCKED • REWARD +$${a.reward}`),
+      createEl('p', 'codex-desc', a.desc)
+    );
+    card.appendChild(body);
     achievementsGrid.appendChild(card);
   }
 }
@@ -1092,6 +1245,7 @@ function startSector(sectorNum, daily = false) {
   touchState.lastManualAim = null;
   touchState.crouchToggle = false;
   touchState.sprintHold = false;
+  hudPrevState = null;
   document.body.classList.remove('rig-crit');
 
   hideAllOverlays();
@@ -1136,6 +1290,7 @@ function resumeSavedShift() {
   touchState.lastManualAim = null;
   touchState.crouchToggle = false;
   touchState.sprintHold = false;
+  hudPrevState = null;
   document.body.classList.remove('rig-crit');
 
   hideAllOverlays();
@@ -1278,6 +1433,70 @@ function getShortContextLabel(prompt) {
   }
 }
 
+let hudPrevState = null;
+const HUD_PULSE_CLASSES = [
+  'hud-pulse-up',
+  'hud-pulse-down',
+  'hud-card-up',
+  'hud-card-down',
+  'hud-card-milestone',
+  'hud-bar-up',
+  'hud-bar-down',
+];
+const hudPulseTimers = new WeakMap();
+
+function triggerHudPulse(el, cls) {
+  if (!el) return;
+  const prevTimer = hudPulseTimers.get(el);
+  if (prevTimer) clearTimeout(prevTimer);
+  el.classList.remove(...HUD_PULSE_CLASSES);
+  // Force clean animation restart only when a discrete stat change occurs
+  void el.offsetWidth;
+  el.classList.add(cls);
+  const cleanup = () => {
+    el.classList.remove(cls);
+    hudPulseTimers.delete(el);
+  };
+  el.addEventListener('animationend', cleanup, { once: true });
+  hudPulseTimers.set(el, setTimeout(cleanup, 900));
+}
+
+function applyHudPulseEvents(events) {
+  for (const ev of events) {
+    const isUp = ev.dir === 'up';
+    if (ev.key === 'bag') {
+      triggerHudPulse(hudBag, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
+      triggerHudPulse(hudQuotaBar, isUp ? 'hud-bar-up' : 'hud-bar-down');
+      triggerHudPulse(quotaPill, isUp ? 'hud-card-up' : 'hud-card-down');
+    } else if (ev.key === 'quota') {
+      triggerHudPulse(quotaPill, ev.dir === 'milestone' ? 'hud-card-milestone' : 'hud-card-down');
+    } else if (ev.key === 'decoys') {
+      triggerHudPulse(hudDecoys, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
+      triggerHudPulse(quotaPill, isUp ? 'hud-card-up' : 'hud-card-down');
+    } else if (ev.key === 'weight') {
+      triggerHudPulse(hudWeight, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
+    } else if (ev.key === 'rig') {
+      triggerHudPulse(hudRigState, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
+      triggerHudPulse(statusCard, isUp ? 'hud-card-up' : 'hud-card-down');
+    } else if (ev.key === 'battery') {
+      triggerHudPulse(hudBatteryPct, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
+      triggerHudPulse(hudBatteryBar, isUp ? 'hud-bar-up' : 'hud-bar-down');
+      triggerHudPulse(statusCard, isUp ? 'hud-card-up' : 'hud-card-down');
+    } else if (ev.key === 'stamina') {
+      triggerHudPulse(hudStaminaBar, isUp ? 'hud-bar-up' : 'hud-bar-down');
+      triggerHudPulse(hudNoiseState, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
+    } else if (ev.key === 'beamMode') {
+      triggerHudPulse(btnBeamMode, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
+    } else if (ev.key.startsWith('consumable:')) {
+      const itemKey = ev.key.slice('consumable:'.length);
+      const slotEl = document.querySelector(`.q-slot[data-use="${itemKey}"]`);
+      const countEl = slotEl?.querySelector('span:last-child');
+      triggerHudPulse(countEl || slotEl, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
+      if (slotEl) triggerHudPulse(slotEl, isUp ? 'hud-card-up' : 'hud-card-down');
+    }
+  }
+}
+
 function updateHUD() {
   if (!runState) return;
   const p = runState.player;
@@ -1341,6 +1560,13 @@ function updateHUD() {
     el.classList.toggle('empty', (p.inventory[k] || 0) <= 0);
   });
 
+  // Smooth directional pulse animations when any HUD stat drops or increases
+  const hudDiff = computeHudStatChanges(hudPrevState, p, cfg);
+  hudPrevState = hudDiff.nextState;
+  if (hudDiff.events.length > 0) {
+    applyHudPulseEvents(hudDiff.events);
+  }
+
   // Update Touch Action Cluster Buttons
   touchBoltVal.textContent = String(p.decoys);
   touchLightVal.textContent = p.flashlightOn ? 'ON' : 'OFF';
@@ -1378,13 +1604,12 @@ function updateHUD() {
     coachBar.classList.remove('hidden');
     coachTitle.textContent = obj.title;
     coachSub.textContent = obj.sub;
-    let dotsHtml = '';
-    for (let i = 1; i <= obj.total; i++) {
-      const cls = i < obj.step ? 'done' : i === obj.step ? 'active' : '';
-      dotsHtml += `<span class="coach-dot ${cls}"></span>`;
-    }
     if (coachDots.dataset.step !== String(obj.step)) {
-      coachDots.innerHTML = dotsHtml;
+      coachDots.replaceChildren();
+      for (let i = 1; i <= obj.total; i++) {
+        const cls = i < obj.step ? 'done' : i === obj.step ? 'active' : '';
+        coachDots.appendChild(createEl('span', `coach-dot${cls ? ` ${cls}` : ''}`));
+      }
       coachDots.dataset.step = String(obj.step);
     }
     clearCoachHighlights();
@@ -1472,13 +1697,25 @@ function evaluateAchievements(earned, prevSector) {
 function handleEvents(events) {
   for (const ev of events) {
     if (ev.type === 'click') audio.playClick(ev.on);
-    else if (ev.type === 'footstep') audio.playFootstep(ev.intensity);
-    else if (ev.type === 'monster_step') audio.playMonsterStep(ev.monsterType, ev.pan, ev.distFactor, ev.occluded);
+    else if (ev.type === 'footstep') {
+      audio.playFootstep(ev.intensity, {
+        biomeId: ev.biomeId,
+        stance: ev.stance,
+        wet: ev.wet,
+      });
+    } else if (ev.type === 'monster_step') {
+      audio.playMonsterStep(ev.monsterType, ev.pan, ev.distFactor, ev.occluded, ev.chasing);
+    } else if (ev.type === 'monster_growl') {
+      audio.playMonsterGrowl(ev.monsterType, ev.pan, ev.distFactor, ev.occluded, ev.mood);
+    }
     else if (ev.type === 'glass_crunch') audio.playGlassCrunch(ev.pan, ev.distFactor);
     else if (ev.type === 'water_splash') audio.playSplash(ev.pan, ev.distFactor);
     else if (ev.type === 'door') audio.playDoor(ev.open, ev.slam, ev.pan, ev.distFactor);
     else if (ev.type === 'door_bang') audio.playDoorBang(ev.pan, ev.distFactor, ev.occluded);
-    else if (ev.type === 'breaker') audio.playBreaker();
+    else if (ev.type === 'breaker') {
+      audio.playBreaker();
+      if (currentSector > 0) advanceMissions({ vaults: 1 });
+    }
     else if (ev.type === 'emp') {
       audio.playEmp();
       if (runState) renderer.addFloatingText(runState.player.x, runState.player.y, 'EMP BLAST!', '#38bdf8');
@@ -1490,6 +1727,7 @@ function handleEvents(events) {
     else if (ev.type === 'cctv_hack') {
       audio.playCctvHack();
       if (runState) renderer.addFloatingText(runState.player.x, runState.player.y, 'CCTV HACKED!', '#38bdf8');
+      if (currentSector > 0) advanceMissions({ tech: 1 });
     }
     else if (ev.type === 'trap_snap') {
       audio.playTrapSnap(ev.pan, ev.distFactor);
@@ -1498,6 +1736,7 @@ function handleEvents(events) {
       audio.playTrapDisarm();
       vibrate(15);
       if (runState) renderer.addFloatingText(runState.player.x, runState.player.y, `+$${runState.stats?.trapScrapBonus || 45} SCRAP`, '#4ade80');
+      if (currentSector > 0) advanceMissions({ tech: 1 });
     } else if (ev.type === 'smoke_hiss') {
       audio.playSmokeHiss();
       if (runState) renderer.addFloatingText(runState.player.x, runState.player.y, 'SMOKE SCREEN', '#cbd5e1');
@@ -1507,6 +1746,7 @@ function handleEvents(events) {
     else if (ev.type === 'keycard_beep') {
       audio.playKeycardBeep();
       if (runState) renderer.addFloatingText(runState.player.x, runState.player.y, 'KEYCARD!', '#fbbf24');
+      if (ev.vaultUnlock && currentSector > 0) advanceMissions({ vaults: 1 });
     }
     else if (ev.type === 'beam_mode') audio.playBeamMode(ev.mode);
     else if (ev.type === 'watcher_static') audio.playWatcherStatic(ev.intensity);
@@ -1517,32 +1757,85 @@ function handleEvents(events) {
       audio.playHeartbeat(ev.intensity);
       if (ev.intensity > 0.65) vibrate(25);
     } else if (ev.type === 'pickup') {
-      audio.playPickup(ev.isBattery);
-      vibrate(20);
-      if (runState) {
+      if (ev.itemKind === 'tutorial') {
+        audio.playPickup('tutorial');
+        vibrate(18);
+      } else if (ev.isBattery || ev.itemKind === 'battery') {
+        audio.playPickup('battery');
+        vibrate(20);
+      } else if (ev.rarity) {
+        audio.playLootPickup({
+          rarity: ev.rarity,
+          combo: ev.combo || 0,
+          quotaMet: Boolean(ev.quotaMet),
+        });
+        const rarityHaptics = {
+          common: 16,
+          uncommon: 22,
+          rare: [22, 28, 28],
+          epic: [28, 34, 42],
+          legendary: [34, 38, 52, 34, 68],
+        };
+        vibrate(rarityHaptics[ev.rarity] || 20);
+      } else {
+        audio.playPickup(ev.itemKind || 'gear');
+        vibrate(20);
+      }
+      if (runState && ev.itemKind !== 'tutorial') {
         renderer.addFloatingText(
           runState.player.x,
           runState.player.y,
-          ev.isBattery ? '+55% CELL' : ev.value ? `+$${ev.value}` : 'LOOT +$',
-          ev.isBattery ? '#4ade80' : '#fbbf24'
+          ev.isBattery || ev.itemKind === 'battery'
+            ? '+55% CELL'
+            : ev.itemKind === 'adrenaline'
+              ? 'ADRENALINE!'
+              : ev.value
+                ? `+$${ev.value}`
+                : 'LOOT +$',
+          ev.isBattery || ev.itemKind === 'battery'
+            ? '#4ade80'
+            : ev.itemKind === 'adrenaline'
+              ? '#38bdf8'
+              : ev.color || '#fbbf24'
         );
       }
+      if (currentSector > 0) {
+        if (ev.rarity) {
+          const isHighValue =
+            ev.rarity === 'rare' || ev.rarity === 'epic' || ev.rarity === 'legendary';
+          advanceMissions({ loot: 1, rareLoot: isHighValue ? 1 : 0 });
+        } else if (ev.source === 'field' && (ev.isBattery || ev.itemKind === 'battery')) {
+          advanceMissions({ batteries: 1 });
+        }
+      }
+    } else if (ev.type === 'loot_channel') {
+      audio.playLootChannelStart(ev.rarity);
+      vibrate(12);
+    } else if (ev.type === 'loot_drop') {
+      audio.playLootDrop(ev.rarity);
+      vibrate(18);
     } else if (ev.type === 'locker') {
       audio.playLocker(ev.enter);
       vibrate(15);
+      if (ev.enter && currentSector > 0) advanceMissions({ lockerHides: 1 });
+    } else if (ev.type === 'decoy_thrown') {
+      if (currentSector > 0) advanceMissions({ decoysThrown: 1 });
+    } else if (ev.type === 'close_call') {
+      if (currentSector > 0) advanceMissions({ closeCalls: 1 });
     } else if (ev.type === 'decoy_impact') {
       audio.playDecoyImpact(ev.pan, ev.distFactor);
     } else if (ev.type === 'sonar') {
       audio.playSonar();
       vibrate(30);
+      if (currentSector > 0) advanceMissions({ sonarUses: 1 });
     } else if (ev.type === 'alarm') {
       audio.playAlarm();
       vibrate([40, 60, 40]);
     } else if (ev.type === 'monster_alert') {
-      audio.playMonsterAlert(ev.pan, ev.distFactor, ev.occluded);
+      audio.playMonsterAlert(ev.pan, ev.distFactor, ev.occluded, ev.monster?.type || ev.monsterType || 'stalker');
       vibrate(45);
     } else if (ev.type === 'warden_roar') {
-      audio.playWardenRoar(ev.pan, ev.distFactor);
+      audio.playWardenRoar(ev.pan, ev.distFactor, ev.occluded);
       vibrate([60, 40, 80]);
     } else if (ev.type === 'radio') {
       const txt = ev.callout || '';
@@ -1664,11 +1957,16 @@ function handleEvents(events) {
       save.stats.terminalsHacked = (save.stats.terminalsHacked || 0) + (runState.player.hackCount || 0);
       if (runState.player.usedVault) save.stats.vaultsOpened = (save.stats.vaultsOpened || 0) + 1;
       save.stats.closeCalls = (save.stats.closeCalls || 0) + (runState.closeCalls || 0);
-      advanceMissions({
-        loot: runState.player.lootGrabbedCount || 0,
-        tech: (runState.player.disarmCount || 0) + (runState.player.hackCount || 0),
-        extract: prevSector > 0 ? 1 : 0,
-      });
+      if (prevSector > 0) {
+        advanceMissions({
+          extracts: 1,
+          bagValue: baseBag,
+          ghostExtracts: runState.stalkerAlerts === 0 ? 1 : 0,
+          flawlessExtracts: (runState.player.hp ?? 2) >= (runState.player.maxHp ?? 2) ? 1 : 0,
+          overQuotaExtracts: surplus >= 100 ? 1 : 0,
+          dailyExtracts: isDailyMode ? 1 : 0,
+        });
+      }
       recordSeenBestiary();
 
       if (prevSector === 0) {
@@ -1691,11 +1989,7 @@ function handleEvents(events) {
     } else if (ev.type === 'dead') {
       clearMidRun();
       save.streak = 0;
-      advanceMissions({
-        loot: runState.player.lootGrabbedCount || 0,
-        tech: (runState.player.disarmCount || 0) + (runState.player.hackCount || 0),
-        extract: 0,
-      });
+      ensureDailyMissions();
       recordSeenBestiary();
       const killerType = runState.killer?.type || 'stalker';
       if (save.bestiary[killerType]) {
@@ -2233,6 +2527,21 @@ if (btnOpenMissions) {
     hideAllOverlays();
     renderMissionsModal();
     missionsOverlay.classList.remove('hidden');
+    startMissionsCountdown();
+  });
+}
+if (btnClaimDailySweep) {
+  btnClaimDailySweep.addEventListener('click', () => {
+    audio.unlock();
+    const res = claimDailySweepBonus(save.missions, getDailyDateKey());
+    if (!res.ok) return;
+    save.missions = res.missions;
+    save.bankedCash += res.reward;
+    if (res.coreReward > 0) save.relicCores = (save.relicCores || 0) + res.coreReward;
+    writeSave(save);
+    audio.playExtractSuccess();
+    showToast(`DAILY SWEEP CLAIMED: +$${res.reward} Credits & +${res.coreReward}◆ Relic Core!`, 3.4);
+    renderMissionsModal();
   });
 }
 if (btnCloseMissions) {
@@ -2278,11 +2587,12 @@ function openStoryReader(chId) {
   const idx = unlocked.findIndex((c) => c.id === ch.id);
   const hasNext = idx >= 0 && idx < unlocked.length - 1;
   btnStoryNext.textContent = hasNext ? 'NEXT UNLOCKED ▶' : 'BACK TO ARCHIVE ✓';
-  storyDots.innerHTML = STORY_CHAPTER_DEFS.map((item) => {
+  storyDots.replaceChildren();
+  for (const item of STORY_CHAPTER_DEFS) {
     const isUnl = Boolean(save.clearedSectors?.[String(item.reqSector)]);
     const cls = item.id === ch.id ? 'active' : isUnl ? 'done' : '';
-    return `<span class="coach-dot ${cls}"></span>`;
-  }).join('');
+    storyDots.appendChild(createEl('span', `coach-dot${cls ? ` ${cls}` : ''}`));
+  }
 
   storyArchivePane.classList.add('hidden');
   storyReaderPane.classList.remove('hidden');
@@ -2293,23 +2603,30 @@ function renderStoryArchive() {
   if (storyProgress) storyProgress.textContent = `${unlockedCount} / ${STORY_CHAPTER_DEFS.length}`;
   storyReaderPane.classList.add('hidden');
   storyArchivePane.classList.remove('hidden');
-  storyGrid.innerHTML = '';
+  storyGrid.replaceChildren();
 
   for (const ch of STORY_CHAPTER_DEFS) {
     const unlocked = Boolean(save.clearedSectors?.[String(ch.reqSector)]);
     const isNew = unlocked && !save.readStory?.[ch.id];
-    const card = document.createElement('div');
-    card.className = `story-card${unlocked ? ' unlocked' : ' locked'}`;
-    card.innerHTML = `
-      <div>
-        <img class="story-thumb" src="${ch.bg}" alt="${ch.title}" />
-        <div class="upgrade-top">
-          <span class="upgrade-title">${ch.code}</span>
-          ${isNew ? '<span class="story-new-pill">NEW</span>' : `<span class="upgrade-lvl">${unlocked ? 'DECRYPTED' : `SECTOR 0${ch.reqSector}`}</span>`}
-        </div>
-        <p class="upgrade-desc">${unlocked ? ch.title : `Encrypted transmission. Extract from Sector 0${ch.reqSector} to unlock this story file.`}</p>
-      </div>
-    `;
+    const card = createEl('div', `story-card${unlocked ? ' unlocked' : ' locked'}`);
+    const body = createEl('div');
+    const thumb = createEl('img', 'story-thumb');
+    thumb.src = ch.bg;
+    thumb.alt = ch.title;
+    const top = createEl('div', 'upgrade-top');
+    top.appendChild(createEl('span', 'upgrade-title', ch.code));
+    if (isNew) {
+      top.appendChild(createEl('span', 'story-new-pill', 'NEW'));
+    } else {
+      top.appendChild(createEl('span', 'upgrade-lvl', unlocked ? 'DECRYPTED' : `SECTOR 0${ch.reqSector}`));
+    }
+    const desc = createEl(
+      'p',
+      'upgrade-desc',
+      unlocked ? ch.title : `Encrypted transmission. Extract from Sector 0${ch.reqSector} to unlock this story file.`
+    );
+    body.append(thumb, top, desc);
+    card.appendChild(body);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'upgrade-btn';

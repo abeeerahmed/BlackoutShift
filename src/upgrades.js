@@ -1,3 +1,9 @@
+import {
+  DAILY_QUEST_POOL,
+  createDailyMissionState,
+  syncDailyMissionState,
+} from './dailyQuests.js';
+
 const SAVE_KEY = 'blackout_shift_save_v2';
 const LEGACY_SAVE_KEY = 'blackout_shift_save_v1';
 const MIDRUN_KEY = 'blackout_shift_midrun_v1';
@@ -343,11 +349,7 @@ export function getUpgradePreview(save, def) {
   return def.desc;
 }
 
-export const DAILY_MISSION_DEFS = [
-  { id: 'm_loot', name: 'Salvage Sweep', goal: 6, reward: 95, coreReward: 0, desc: 'Grab 6 salvage items across shifts.' },
-  { id: 'm_tech', name: 'Field Tech', goal: 2, reward: 90, coreReward: 0, desc: 'Hack 2 CCTV Terminals or disarm 2 Shock Traps.' },
-  { id: 'm_extract', name: 'Safe Return', goal: 2, reward: 150, coreReward: 1, desc: 'Complete 2 full Extraction shifts.' },
-];
+export const DAILY_MISSION_DEFS = DAILY_QUEST_POOL;
 
 export const ACHIEVEMENT_DEFS = [
   { id: 'first_extract', name: 'First Shift Alive', reward: 65, desc: 'Complete your first extraction.' },
@@ -424,11 +426,7 @@ const DEFAULT_SAVE = {
     specops: 0,
   },
   sectorStars: {},
-  missions: {
-    dateKey: '',
-    progress: { m_loot: 0, m_tech: 0, m_extract: 0 },
-    claimed: {},
-  },
+  missions: createDailyMissionState(),
   achievements: {},
   bestiary: {
     stalker: { seen: 0, deaths: 0 },
@@ -476,6 +474,36 @@ const DEFAULT_SAVE = {
   },
 };
 
+function safeNonNegInt(val, fallback = 0, max = 10000000) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(max, Math.floor(n)));
+}
+
+function safeUnitNum(val, fallback = 0.7) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(1, n));
+}
+
+function safeBoolMap(obj, allowedKeys = null) {
+  const out = {};
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return out;
+  const keys = allowedKeys || Object.keys(obj);
+  for (const k of keys) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    if (Object.prototype.hasOwnProperty.call(obj, k)) {
+      out[k] = Boolean(obj[k]);
+    }
+  }
+  return out;
+}
+
+const VALID_SUIT_IDS = new Set(SUIT_DEFS.map((s) => s.id));
+const VALID_GRAPHICS = new Set(['high', 'med', 'low']);
+const VALID_STORY_IDS = STORY_CHAPTER_DEFS.map((c) => c.id);
+const VALID_ACH_IDS = ACHIEVEMENT_DEFS.map((a) => a.id);
+
 export function loadSave() {
   try {
     let raw = localStorage.getItem(SAVE_KEY);
@@ -484,58 +512,125 @@ export function loadSave() {
     }
     if (!raw) return structuredClone(DEFAULT_SAVE);
     const parsed = JSON.parse(raw);
-    const cleared = { ...(parsed.clearedSectors || {}) };
-    const best = Math.max(1, Number(parsed.bestSector) || 1);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return structuredClone(DEFAULT_SAVE);
+    }
+
+    const best = Math.max(1, safeNonNegInt(parsed.bestSector, 1, 999));
+    const cleared = {};
+    if (parsed.clearedSectors && typeof parsed.clearedSectors === 'object') {
+      for (const [k, v] of Object.entries(parsed.clearedSectors)) {
+        if (/^\d{1,3}$/.test(k) && v) cleared[k] = true;
+      }
+    }
     for (let s = 1; s < best; s++) cleared[String(s)] = true;
+
+    const equippedSuit =
+      typeof parsed.equippedSuit === 'string' && VALID_SUIT_IDS.has(parsed.equippedSuit)
+        ? parsed.equippedSuit
+        : 'scavenger';
+
+    const ownedSuits = { ...DEFAULT_SAVE.ownedSuits };
+    for (const id of VALID_SUIT_IDS) {
+      if (parsed.ownedSuits && Object.prototype.hasOwnProperty.call(parsed.ownedSuits, id)) {
+        ownedSuits[id] = Boolean(parsed.ownedSuits[id]);
+      }
+    }
+    ownedSuits.scavenger = true;
+    ownedSuits.medic = true;
+
+    const operatorXp = {};
+    for (const id of VALID_SUIT_IDS) {
+      operatorXp[id] = safeNonNegInt(parsed.operatorXp?.[id], 0, 1000000);
+    }
+
+    const sectorStars = {};
+    if (parsed.sectorStars && typeof parsed.sectorStars === 'object') {
+      for (const [k, v] of Object.entries(parsed.sectorStars)) {
+        if (/^\d{1,3}$/.test(k)) {
+          sectorStars[k] = safeNonNegInt(v, 0, 3);
+        }
+      }
+    }
+
+    const bestiary = {};
+    for (const mId of ['stalker', 'watcher', 'husk', 'lurker', 'warden']) {
+      bestiary[mId] = {
+        seen: safeNonNegInt(parsed.bestiary?.[mId]?.seen, 0, 999999),
+        deaths: safeNonNegInt(parsed.bestiary?.[mId]?.deaths, 0, 999999),
+      };
+    }
+
+    const upgrades = {};
+    for (const def of UPGRADE_DEFS) {
+      upgrades[def.id] = safeNonNegInt(parsed.upgrades?.[def.id], 0, def.maxLevel);
+    }
+
+    const inventory = {};
+    for (const def of CONSUMABLE_DEFS) {
+      const defVal = DEFAULT_SAVE.inventory[def.id] || 0;
+      const rawVal = parsed.inventory?.[def.id];
+      inventory[def.id] =
+        rawVal !== undefined ? safeNonNegInt(rawVal, defVal, def.maxCarry) : defVal;
+    }
+
+    const missions = syncDailyMissionState(parsed.missions);
+
+    const ps = parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {};
+    const graphics =
+      typeof ps.graphics === 'string' && VALID_GRAPHICS.has(ps.graphics)
+        ? ps.graphics
+        : DEFAULT_SAVE.settings.graphics;
+
     return {
-      bankedCash: parsed.bankedCash !== undefined ? Number(parsed.bankedCash) || 0 : DEFAULT_SAVE.bankedCash,
-      relicCores: parsed.relicCores !== undefined ? Number(parsed.relicCores) || 0 : DEFAULT_SAVE.relicCores,
+      bankedCash:
+        parsed.bankedCash !== undefined
+          ? safeNonNegInt(parsed.bankedCash, DEFAULT_SAVE.bankedCash)
+          : DEFAULT_SAVE.bankedCash,
+      relicCores:
+        parsed.relicCores !== undefined
+          ? safeNonNegInt(parsed.relicCores, DEFAULT_SAVE.relicCores, 99999)
+          : DEFAULT_SAVE.relicCores,
       bestSector: best,
-      totalExtracts: Number(parsed.totalExtracts) || 0,
-      streak: Number(parsed.streak) || 0,
-      bestStreak: Number(parsed.bestStreak) || 0,
+      totalExtracts: safeNonNegInt(parsed.totalExtracts, 0, 999999),
+      streak: safeNonNegInt(parsed.streak, 0, 99999),
+      bestStreak: safeNonNegInt(parsed.bestStreak, 0, 99999),
       tutorialDone: Boolean(parsed.tutorialDone),
-      equippedSuit: parsed.equippedSuit || 'scavenger',
-      ownedSuits: {
-        ...DEFAULT_SAVE.ownedSuits,
-        ...(parsed.ownedSuits || {}),
-        scavenger: true,
-        medic: true,
-      },
+      equippedSuit,
+      ownedSuits,
       clearedSectors: cleared,
-      readStory: { ...(parsed.readStory || {}) },
-      operatorXp: {
-        ...DEFAULT_SAVE.operatorXp,
-        ...(parsed.operatorXp || {}),
+      readStory: safeBoolMap(parsed.readStory, VALID_STORY_IDS),
+      operatorXp,
+      sectorStars,
+      achievements: safeBoolMap(parsed.achievements, VALID_ACH_IDS),
+      bestiary,
+      stats: {
+        trapsDisarmed: safeNonNegInt(parsed.stats?.trapsDisarmed, 0, 999999),
+        terminalsHacked: safeNonNegInt(parsed.stats?.terminalsHacked, 0, 999999),
+        vaultsOpened: safeNonNegInt(parsed.stats?.vaultsOpened, 0, 999999),
+        closeCalls: safeNonNegInt(parsed.stats?.closeCalls, 0, 999999),
       },
-      sectorStars: { ...(parsed.sectorStars || {}) },
-      achievements: { ...(parsed.achievements || {}) },
-      bestiary: {
-        stalker: { ...DEFAULT_SAVE.bestiary.stalker, ...(parsed.bestiary?.stalker || {}) },
-        watcher: { ...DEFAULT_SAVE.bestiary.watcher, ...(parsed.bestiary?.watcher || {}) },
-        husk: { ...DEFAULT_SAVE.bestiary.husk, ...(parsed.bestiary?.husk || {}) },
-        lurker: { ...DEFAULT_SAVE.bestiary.lurker, ...(parsed.bestiary?.lurker || {}) },
-        warden: { ...DEFAULT_SAVE.bestiary.warden, ...(parsed.bestiary?.warden || {}) },
+      settings: {
+        renderMode: '3d',
+        graphics,
+        sfxVol: ps.sfxVol !== undefined ? safeUnitNum(ps.sfxVol, DEFAULT_SAVE.settings.sfxVol) : DEFAULT_SAVE.settings.sfxVol,
+        ambVol: ps.ambVol !== undefined ? safeUnitNum(ps.ambVol, DEFAULT_SAVE.settings.ambVol) : DEFAULT_SAVE.settings.ambVol,
+        musicVol: ps.musicVol !== undefined ? safeUnitNum(ps.musicVol, DEFAULT_SAVE.settings.musicVol) : DEFAULT_SAVE.settings.musicVol,
+        radioComms: ps.radioComms !== false,
+        leftHanded: Boolean(ps.leftHanded),
+        haptics: ps.haptics !== false,
+        showFps: Boolean(ps.showFps),
       },
-      stats: { ...DEFAULT_SAVE.stats, ...(parsed.stats || {}) },
-      settings: { ...DEFAULT_SAVE.settings, ...(parsed.settings || {}) },
-      missions: {
-        dateKey: parsed.missions?.dateKey || '',
-        progress: { ...DEFAULT_SAVE.missions.progress, ...(parsed.missions?.progress || {}) },
-        claimed: { ...(parsed.missions?.claimed || {}) },
-      },
+      missions,
       dailyBest: {
-        ...DEFAULT_SAVE.dailyBest,
-        ...(parsed.dailyBest || {}),
+        dateKey: typeof parsed.dailyBest?.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dailyBest.dateKey)
+          ? parsed.dailyBest.dateKey
+          : '',
+        score: safeNonNegInt(parsed.dailyBest?.score, 0, 9999999),
+        extracted: Boolean(parsed.dailyBest?.extracted),
       },
-      upgrades: {
-        ...DEFAULT_SAVE.upgrades,
-        ...(parsed.upgrades || {}),
-      },
-      inventory: {
-        ...DEFAULT_SAVE.inventory,
-        ...(parsed.inventory || {}),
-      },
+      upgrades,
+      inventory,
     };
   } catch {
     return structuredClone(DEFAULT_SAVE);

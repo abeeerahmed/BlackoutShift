@@ -24,29 +24,82 @@ const MIME_TYPES = {
   '.apk': 'application/vnd.android.package-archive',
 };
 
+const PUBLIC_ROOT_FILES = new Set([
+  '/index.html',
+  '/style.css',
+  '/manifest.json',
+  '/sw.js',
+]);
+const PUBLIC_DIR_PREFIXES = ['/src/', '/assets/'];
+const ROOT_REALPATH = await fs.realpath(__dirname);
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+};
+
+function isAllowedPublicPath(relPath) {
+  if (relPath.includes('\0') || relPath.includes('\\')) return false;
+  const segments = relPath.split('/');
+  if (segments.some((seg) => seg === '..' || seg.startsWith('.'))) return false;
+  if (PUBLIC_ROOT_FILES.has(relPath)) return true;
+  return PUBLIC_DIR_PREFIXES.some((prefix) => relPath.startsWith(prefix));
+}
+
 const server = http.createServer(async (req, res) => {
   try {
-    const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-    let relPath = decodeURIComponent(reqUrl.pathname);
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, {
+        ...SECURITY_HEADERS,
+        'Content-Type': 'text/plain; charset=utf-8',
+        Allow: 'GET, HEAD',
+      });
+      res.end('Method Not Allowed');
+      return;
+    }
+
+    const reqUrl = new URL(req.url || '/', 'http://localhost');
+    let relPath;
+    try {
+      relPath = decodeURIComponent(reqUrl.pathname);
+    } catch {
+      res.writeHead(400, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Bad Request');
+      return;
+    }
     if (relPath === '/') relPath = '/index.html';
 
-    const resolved = path.resolve(__dirname, `.${relPath}`);
-    if (!resolved.startsWith(__dirname + path.sep) && resolved !== path.join(__dirname, 'index.html')) {
-      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    if (!isAllowedPublicPath(relPath)) {
+      res.writeHead(403, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Forbidden');
       return;
     }
 
-    const stat = await fs.stat(resolved).catch(() => null);
-    if (!stat || !stat.isFile()) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    const resolved = path.resolve(__dirname, `.${relPath}`);
+    if (!resolved.startsWith(__dirname + path.sep)) {
+      res.writeHead(403, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Forbidden');
+      return;
+    }
+
+    const realFile = await fs.realpath(resolved).catch(() => null);
+    if (!realFile || !realFile.startsWith(ROOT_REALPATH + path.sep)) {
+      res.writeHead(404, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Not Found');
       return;
     }
 
-    const ext = path.extname(resolved).toLowerCase();
+    const stat = await fs.stat(realFile).catch(() => null);
+    if (!stat || !stat.isFile()) {
+      res.writeHead(404, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+
+    const ext = path.extname(realFile).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
     const headers = {
+      ...SECURITY_HEADERS,
       'Content-Type': contentType,
       'Content-Length': stat.size,
       'Cache-Control': 'no-cache',
@@ -59,12 +112,12 @@ const server = http.createServer(async (req, res) => {
       res.end();
       return;
     }
-    const data = await fs.readFile(resolved);
+    const data = await fs.readFile(realFile);
     res.writeHead(200, headers);
     res.end(data);
-  } catch (err) {
-    res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end(`Server error: ${err.message}`);
+  } catch {
+    res.writeHead(500, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Internal Server Error');
   }
 });
 

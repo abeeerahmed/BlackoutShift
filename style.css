@@ -80,6 +80,12 @@ html, body {
   border-radius: 10px;
   padding: 6px 10px;
   backdrop-filter: blur(8px);
+  transition:
+    border-color 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 260ms ease,
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, box-shadow;
 }
 
 .quota-card {
@@ -107,7 +113,9 @@ html, body {
 }
 
 .quota-nums strong {
+  display: inline-block;
   color: var(--text);
+  transition: color 240ms ease, text-shadow 240ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .quota-track {
@@ -123,11 +131,16 @@ html, body {
   height: 100%;
   width: 0%;
   background: linear-gradient(90deg, #d97706, #fbbf24);
-  transition: width 180ms ease;
+  transition:
+    width 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 280ms ease,
+    box-shadow 280ms ease,
+    filter 220ms ease;
 }
 
 .quota-card.quota-met {
   border-color: rgba(34, 197, 94, 0.65);
+  box-shadow: 0 0 14px rgba(34, 197, 94, 0.22);
 }
 
 .quota-card.quota-met .quota-fill {
@@ -145,13 +158,20 @@ html, body {
   color: var(--muted);
 }
 
+.weight-tag {
+  display: inline-block;
+  transition: color 220ms ease, text-shadow 220ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 .weight-tag.heavy {
   color: var(--amber);
   font-weight: 700;
 }
 
 .bolt-chip strong {
+  display: inline-block;
   color: var(--cyan);
+  transition: color 220ms ease, text-shadow 220ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .status-card {
@@ -171,14 +191,18 @@ html, body {
 }
 
 .status-row .val {
+  display: inline-block;
   color: var(--text);
   font-weight: 700;
+  transition: color 220ms ease, text-shadow 220ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .status-row .val-muted {
+  display: inline-block;
   color: var(--muted);
   font-size: 9px;
   font-weight: 700;
+  transition: color 220ms ease, text-shadow 220ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .bar-track {
@@ -192,7 +216,11 @@ html, body {
 .bar-fill {
   height: 100%;
   width: 100%;
-  transition: width 80ms linear;
+  transition:
+    width 170ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 280ms ease,
+    box-shadow 260ms ease,
+    filter 220ms ease;
 }
 
 .battery-fill {
@@ -201,6 +229,7 @@ html, body {
 
 .battery-fill.low {
   background: linear-gradient(90deg, #ef4444, #f97316);
+  animation: hudBarLowPulse 1.05s ease-in-out infinite;
 }
 
 .stamina-fill {
@@ -208,6 +237,105 @@ html, body {
 }
 .stamina-fill.low {
   background: linear-gradient(90deg, #ef4444, #f59e0b);
+  animation: hudBarLowPulse 1.05s ease-in-out infinite;
+}
+
+/* Smooth Stat Change Pulse Animations */
+.hud-pulse-up {
+  animation: hudStatPulseUp 440ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hud-pulse-down {
+  animation: hudStatPulseDown 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hud-card-up {
+  animation: hudCardPulseUp 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hud-card-down {
+  animation: hudCardPulseDown 460ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hud-card-milestone {
+  animation: hudCardMilestone 780ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hud-bar-up {
+  animation: hudBarFlashUp 460ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hud-bar-down {
+  animation: hudBarFlashDown 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes hudStatPulseUp {
+  0% { transform: scale(1); color: inherit; text-shadow: none; }
+  35% { transform: scale(1.22); color: #86efac; text-shadow: 0 0 10px rgba(74, 222, 128, 0.85); }
+  100% { transform: scale(1); }
+}
+
+@keyframes hudStatPulseDown {
+  0% { transform: scale(1); }
+  30% { transform: scale(0.88); color: #fca5a5; text-shadow: 0 0 10px rgba(239, 68, 68, 0.85); }
+  65% { transform: scale(1.06); color: #f87171; }
+  100% { transform: scale(1); }
+}
+
+@keyframes hudCardPulseUp {
+  0% { box-shadow: 0 0 0 rgba(74, 222, 128, 0); }
+  35% {
+    border-color: rgba(74, 222, 128, 0.78);
+    box-shadow: 0 0 16px rgba(74, 222, 128, 0.34), inset 0 0 10px rgba(74, 222, 128, 0.14);
+    transform: translateY(-1px);
+  }
+  100% { transform: translateY(0); }
+}
+
+@keyframes hudCardPulseDown {
+  0% { transform: translateX(0); }
+  22% {
+    transform: translateX(-2px);
+    border-color: rgba(239, 68, 68, 0.82);
+    box-shadow: 0 0 16px rgba(239, 68, 68, 0.36), inset 0 0 10px rgba(239, 68, 68, 0.16);
+  }
+  52% { transform: translateX(1.5px); }
+  100% { transform: translateX(0); }
+}
+
+@keyframes hudCardMilestone {
+  0% { transform: scale(1); }
+  32% {
+    transform: scale(1.045);
+    border-color: #4ade80;
+    box-shadow: 0 0 24px rgba(74, 222, 128, 0.55), inset 0 0 14px rgba(74, 222, 128, 0.22);
+  }
+  100% { transform: scale(1); }
+}
+
+@keyframes hudBarFlashUp {
+  0% { filter: brightness(1); }
+  40% { filter: brightness(1.55); box-shadow: 0 0 10px rgba(74, 222, 128, 0.75); }
+  100% { filter: brightness(1); }
+}
+
+@keyframes hudBarFlashDown {
+  0% { filter: brightness(1); }
+  35% { filter: brightness(1.45) saturate(1.3); box-shadow: 0 0 10px rgba(239, 68, 68, 0.75); }
+  100% { filter: brightness(1); }
+}
+
+@keyframes hudBarLowPulse {
+  0%, 100% { filter: brightness(1); opacity: 0.92; }
+  50% { filter: brightness(1.38); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-pulse-up,
+  .hud-pulse-down,
+  .hud-card-up,
+  .hud-card-down,
+  .hud-card-milestone,
+  .hud-bar-up,
+  .hud-bar-down,
+  .battery-fill.low,
+  .stamina-fill.low {
+    animation: none !important;
+  }
 }
 
 .noise-eq {
@@ -365,7 +493,11 @@ body.touch-mode kbd {
   align-items: center;
   gap: 5px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  transition: transform 80ms ease;
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease,
+    border-color 220ms ease,
+    box-shadow 220ms ease;
 }
 .q-slot:active { transform: scale(0.92); }
 .q-slot.q-drop {
@@ -381,7 +513,9 @@ body.touch-mode kbd {
 }
 
 .q-slot span {
+  display: inline-block;
   color: var(--amber);
+  transition: color 200ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .q-slot.empty {
@@ -1222,6 +1356,7 @@ kbd {
 .death-stats strong { font-family: var(--font-mono); font-size: 16px; }
 
 .beam-mode-mini {
+  pointer-events: auto;
   background: rgba(245, 158, 11, 0.16);
   border: 1px solid rgba(245, 158, 11, 0.45);
   color: #fde68a;
@@ -1231,6 +1366,11 @@ kbd {
   padding: 1px 6px;
   border-radius: 999px;
   cursor: pointer;
+  transition:
+    background-color 220ms ease,
+    border-color 220ms ease,
+    color 220ms ease,
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .beam-mode-mini.high {
   background: rgba(254, 240, 138, 0.25);
@@ -1508,6 +1648,7 @@ kbd {
 }
 
 .rig-tag {
+  display: inline-block;
   font-family: var(--font-mono);
   font-size: 9px;
   font-weight: 800;
@@ -1516,6 +1657,12 @@ kbd {
   border: 1px solid rgba(74, 222, 128, 0.45);
   padding: 1px 5px;
   border-radius: 999px;
+  transition:
+    color 240ms ease,
+    background-color 240ms ease,
+    border-color 240ms ease,
+    box-shadow 260ms ease,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .rig-tag.crit {
   color: #fecaca;
@@ -1687,6 +1834,7 @@ body.rig-crit .crt-vignette {
   height: 54px;
   border-radius: 9px;
   object-fit: cover;
+  image-rendering: pixelated;
   border: 1.5px solid rgba(245, 158, 11, 0.55);
   background: #070b12;
   flex-shrink: 0;
@@ -1696,6 +1844,7 @@ body.rig-crit .crt-vignette {
   height: 44px;
   border-radius: 9px;
   object-fit: cover;
+  image-rendering: pixelated;
   border: 1px solid rgba(255, 255, 255, 0.22);
   background: #070b12;
   flex-shrink: 0;
@@ -1788,6 +1937,7 @@ body.rig-crit .crt-vignette {
   height: 68px;
   border-radius: 10px;
   object-fit: cover;
+  image-rendering: pixelated;
   border: 2px solid var(--op-accent, #f59e0b);
   background: #06090f;
   flex-shrink: 0;
@@ -1952,6 +2102,141 @@ body.rig-crit .crt-vignette {
   height: 100%;
   background: linear-gradient(90deg, #f59e0b, #4ade80);
   border-radius: 999px;
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.missions-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.quest-meta-chip {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+}
+.quest-countdown-chip {
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+.quest-reroll-chip {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fcd34d;
+}
+.quest-tier-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.quest-tier-tag {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+  background: rgba(148, 163, 184, 0.12);
+}
+.quest-tier-tag.tier-tactical {
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+  background: rgba(14, 116, 144, 0.22);
+}
+.quest-tier-tag.tier-elite {
+  border-color: rgba(245, 158, 11, 0.6);
+  color: #fde68a;
+  background: rgba(180, 83, 9, 0.26);
+}
+.mission-card.claimed {
+  opacity: 0.72;
+  border-color: rgba(148, 163, 184, 0.25);
+}
+.mission-card-actions {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+.mission-card-actions .upgrade-btn {
+  flex: 1;
+}
+.mission-reroll-btn {
+  flex: 0 0 auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fcd34d;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, transform 120ms ease;
+}
+.mission-reroll-btn:hover:not(:disabled) {
+  background: rgba(245, 158, 11, 0.24);
+  border-color: rgba(245, 158, 11, 0.8);
+  transform: translateY(-1px);
+}
+.mission-reroll-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.daily-sweep-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  background: linear-gradient(135deg, rgba(30, 41, 59, 0.72), rgba(15, 23, 42, 0.86));
+}
+.daily-sweep-banner.ready {
+  border-color: rgba(74, 222, 128, 0.8);
+  background: linear-gradient(135deg, rgba(20, 83, 45, 0.44), rgba(113, 63, 18, 0.28));
+  box-shadow: 0 0 22px rgba(74, 222, 128, 0.18);
+}
+.daily-sweep-banner.claimed {
+  opacity: 0.74;
+  border-color: rgba(148, 163, 184, 0.28);
+}
+.daily-sweep-info {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.daily-sweep-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+.daily-sweep-title {
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #fde68a;
+}
+.daily-sweep-count {
+  font-size: 11px;
+  font-weight: 800;
+  color: #4ade80;
+}
+.daily-sweep-btn {
+  flex: 0 0 auto;
+  min-width: 165px;
 }
 
 /* Boss Banner, Tactical Radio Comms, Operator XP & Visual Sector Map */

@@ -19,10 +19,30 @@ const ROOM_NAMES = [
 ];
 
 const LOOT_TIERS = [
-  { name: 'Data Drive', value: 45, weight: 0.06, color: '#38bdf8', radius: 9 },
-  { name: 'Fusion Cell', value: 90, weight: 0.14, color: '#f59e0b', radius: 11 },
-  { name: 'Reactor Core', value: 165, weight: 0.24, color: '#fb7185', radius: 13 },
+  { name: 'Data Drive', rarity: 'common', value: 45, weight: 0.06, color: '#38bdf8', radius: 9 },
+  { name: 'Fusion Cell', rarity: 'uncommon', value: 90, weight: 0.14, color: '#f59e0b', radius: 11 },
+  { name: 'Reactor Core', rarity: 'rare', value: 165, weight: 0.24, color: '#fb7185', radius: 13 },
 ];
+
+export const LOOT_RARITY_ORDER = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
+
+export function getLootRarity(item) {
+  if (!item || typeof item !== 'object') return 'common';
+  if (typeof item.rarity === 'string' && LOOT_RARITY_ORDER.includes(item.rarity)) {
+    return item.rarity;
+  }
+  if (item.name === 'Relic Core') return 'legendary';
+  if (item.name === 'Prototype Core') return 'epic';
+  if (item.name === 'Reactor Core') return 'rare';
+  if (item.name === 'Fusion Cell') return 'uncommon';
+  if (item.name === 'Data Drive') return 'common';
+  const val = Number(item.value) || 0;
+  if (val >= 260) return 'legendary';
+  if (val >= 195) return 'epic';
+  if (val >= 145) return 'rare';
+  if (val >= 75) return 'uncommon';
+  return 'common';
+}
 
 export function isWall(map, tx, ty) {
   const gw = map.gridW || GRID_W;
@@ -492,6 +512,7 @@ export function generateMap(sectorConfig, rng = Math.random) {
         ty: vt.ty,
         collected: false,
         name: isRelic ? 'Relic Core' : 'Prototype Core',
+        rarity: isRelic ? 'legendary' : 'epic',
         value: isRelic ? 310 : 210,
         weight: isRelic ? 0.30 : 0.28,
         color: isRelic ? '#eab308' : '#f43f5e',
@@ -876,6 +897,7 @@ export function generateTutorialMap(sectorConfig) {
       y: 5.5 * TILE,
       collected: false,
       name: 'Fusion Cell',
+      rarity: 'uncommon',
       value: 140,
       weight: 0.14,
       color: '#f59e0b',
