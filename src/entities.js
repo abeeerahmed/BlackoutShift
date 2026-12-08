@@ -75,6 +75,8 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
     stamina: stats.maxStamina,
     maxStamina: stats.maxStamina,
     crouching: false,
+    sneakExhausted: false,
+    sneakCooldown: 0,
     sprinting: false,
     hidingLocker: null,
     bagItems: [],
@@ -120,9 +122,9 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
       state: 'PATROL',
       targetX: sp.x,
       targetY: sp.y,
-      patrolSpeed: (map.isTutorial ? 46 : 64) + sectorConfig.sector * 3,
-      investigateSpeed: (map.isTutorial ? 82 : 112) + sectorConfig.sector * 4,
-      chaseSpeed: (map.isTutorial ? 105 : 142) + sectorConfig.sector * 5,
+      patrolSpeed: (map.isTutorial ? 46 : 72) + sectorConfig.sector * 3.5,
+      investigateSpeed: (map.isTutorial ? 82 : 122) + sectorConfig.sector * 4.5,
+      chaseSpeed: (map.isTutorial ? 105 : 154) + sectorConfig.sector * 5.5,
       stateTimer: 0,
       stepTimer: 0,
       pathTimer: 0,
@@ -155,9 +157,9 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
       state: 'PATROL',
       targetX: sp.x,
       targetY: sp.y,
-      patrolSpeed: 52 + sectorConfig.sector * 2,
-      investigateSpeed: 92 + sectorConfig.sector * 3,
-      chaseSpeed: 132 + sectorConfig.sector * 4,
+      patrolSpeed: 58 + sectorConfig.sector * 2.5,
+      investigateSpeed: 102 + sectorConfig.sector * 3.5,
+      chaseSpeed: 144 + sectorConfig.sector * 4.5,
       stateTimer: 0,
       stepTimer: 0,
       pathTimer: 0,
@@ -190,9 +192,9 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
       state: 'PATROL',
       targetX: sp.x,
       targetY: sp.y,
-      patrolSpeed: 68 + sectorConfig.sector * 2,
-      investigateSpeed: 132 + sectorConfig.sector * 4,
-      chaseSpeed: 170 + sectorConfig.sector * 5,
+      patrolSpeed: 74 + sectorConfig.sector * 2.5,
+      investigateSpeed: 140 + sectorConfig.sector * 4.5,
+      chaseSpeed: 180 + sectorConfig.sector * 5.5,
       stateTimer: 0,
       stepTimer: 0,
       pathTimer: 0,
@@ -262,9 +264,9 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
       state: 'PATROL',
       targetX: sp.x,
       targetY: sp.y,
-      patrolSpeed: 64 + Math.min(20, sectorConfig.sector * 2),
-      investigateSpeed: 122 + Math.min(24, sectorConfig.sector * 3),
-      chaseSpeed: 162 + Math.min(24, sectorConfig.sector * 3),
+      patrolSpeed: 70 + Math.min(22, sectorConfig.sector * 2.5),
+      investigateSpeed: 130 + Math.min(26, sectorConfig.sector * 3.5),
+      chaseSpeed: 172 + Math.min(26, sectorConfig.sector * 3.5),
       roarCooldown: 6.5,
       stateTimer: 0,
       stepTimer: 0,
@@ -1232,18 +1234,47 @@ export function stepSimulation(state, input, dt) {
     }
   }
 
-  // Movement & Stamina
-  p.crouching = Boolean(input.crouch) && !p.hidingLocker;
+  // Movement & Stamina (Both Sprint AND moving Sneak cost stamina!)
+  const isMovingInput = Math.hypot(input.mx, input.my) > 0.08;
+  p.sneakCooldown = Math.max(0, (p.sneakCooldown || 0) - dt);
+  if (p.sneakExhausted && p.sneakCooldown <= 0 && p.stamina >= p.maxStamina * 0.22) {
+    p.sneakExhausted = false;
+  }
+
+  const canSneak = !p.hidingLocker && !p.sneakExhausted && (p.adrenalineTimer > 0 || p.stamina > 2);
+  p.crouching = Boolean(input.crouch) && canSneak;
   const wantsSprint =
-    Boolean(input.sprint) && !p.crouching && !p.hidingLocker && (input.mx !== 0 || input.my !== 0);
+    Boolean(input.sprint) && !p.crouching && !p.hidingLocker && isMovingInput;
+
   if (wantsSprint && (p.adrenalineTimer > 0 || p.stamina > 4)) {
     p.sprinting = true;
     if (p.adrenalineTimer <= 0) {
-      p.stamina = Math.max(0, p.stamina - 28 * dt);
+      p.stamina = Math.max(0, p.stamina - 30 * dt);
     }
+  } else if (p.crouching && isMovingInput) {
+    p.sprinting = false;
+    if (p.adrenalineTimer <= 0) {
+      const baseDrain = stats.crouchDrainRate || 14.5;
+      const loadMult = 1 + p.carryWeight * 0.45;
+      p.stamina = Math.max(0, p.stamina - baseDrain * loadMult * dt);
+      if (p.stamina <= 0.1) {
+        p.stamina = 0;
+        p.crouching = false;
+        p.sneakExhausted = true;
+        p.sneakCooldown = 1.6;
+        emitRipple(state, p.x, p.y, 118 * stats.noiseScale, '#f59e0b', 'player', true);
+        addFloater(state, p.x, p.y, 'WINDED!', '#f59e0b');
+        state.events.push({ type: 'sneak_exhausted' });
+      }
+    }
+  } else if (p.crouching && !isMovingInput) {
+    // Holding still in crouch catches breath slowly
+    p.sprinting = false;
+    p.stamina = Math.min(p.maxStamina, p.stamina + stats.staminaRegen * 0.35 * dt);
   } else {
     p.sprinting = false;
-    p.stamina = Math.min(p.maxStamina, p.stamina + stats.staminaRegen * dt);
+    const lockerMult = p.hidingLocker ? 1.35 : 1.0;
+    p.stamina = Math.min(p.maxStamina, p.stamina + stats.staminaRegen * lockerMult * dt);
   }
 
   const weightSlow = Math.max(0.62, 1 - p.carryWeight * stats.weightPenaltyScale);

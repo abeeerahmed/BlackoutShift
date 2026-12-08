@@ -206,6 +206,9 @@ html, body {
 .stamina-fill {
   background: linear-gradient(90deg, #0284c7, #38bdf8);
 }
+.stamina-fill.low {
+  background: linear-gradient(90deg, #ef4444, #f59e0b);
+}
 
 .noise-eq {
   display: inline-flex;
@@ -617,6 +620,12 @@ body.left-handed .joy-move:not(.floating) {
   box-shadow: 0 0 18px rgba(56, 189, 248, 0.55), inset 0 1px 1px rgba(255, 255, 255, 0.35);
 }
 .arc-crouch.active small { color: #e0f2fe; }
+.arc-crouch.exhausted {
+  opacity: 0.62;
+  border-color: rgba(239, 68, 68, 0.72);
+  background: radial-gradient(circle at 32% 24%, rgba(127, 29, 29, 0.7), rgba(40, 10, 14, 0.92));
+}
+.arc-crouch.exhausted small { color: #fca5a5; }
 
 .arc-sprint { width: 58px; height: 58px; right: 88px; bottom: 6px; }
 .arc-light  { right: 88px; bottom: 76px; }

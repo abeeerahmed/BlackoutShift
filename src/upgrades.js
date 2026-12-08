@@ -68,36 +68,36 @@ export const UPGRADE_DEFS = [
     id: 'lens',
     name: 'Tungsten Lens',
     maxLevel: 3,
-    costs: [180, 320, 520],
+    costs: [320, 680, 1250],
     desc: 'Wider, longer flashlight beam and slower battery drain.',
   },
   {
     id: 'boots',
     name: 'Muffled Soles',
     maxLevel: 3,
-    costs: [160, 290, 480],
-    desc: 'Smaller footstep noise ripples and faster silent crouching.',
+    costs: [280, 620, 1150],
+    desc: 'Smaller noise ripples, faster crouch, and -16% Sneak stamina drain.',
   },
   {
     id: 'exo',
     name: 'Rig Exoskeleton',
     maxLevel: 3,
-    costs: [200, 350, 560],
-    desc: 'Reduces heavy-loot slowdown and boosts stamina & recovery.',
+    costs: [350, 740, 1350],
+    desc: 'Reduces heavy-loot slowdown and boosts max stamina & recovery.',
   },
   {
     id: 'decoys',
     name: 'Bolt Bandolier',
     maxLevel: 3,
-    costs: [150, 270, 440],
+    costs: [260, 560, 1050],
     desc: '+1 starting Decoy Bolt per level (base 2) to lure Stalkers.',
   },
   {
     id: 'sonar',
     name: 'Tactical Sonar',
     maxLevel: 3,
-    costs: [220, 380, 600],
-    desc: 'Longer-range [Q] Sonar Ping and faster cooldown (28s -> 13s).',
+    costs: [380, 780, 1420],
+    desc: 'Longer-range Sonar Ping and faster cooldown (28s -> 13s).',
   },
 ];
 
@@ -106,7 +106,7 @@ export const CONSUMABLE_DEFS = [
     id: 'flare',
     key: '1',
     name: 'Flare Stick',
-    cost: 70,
+    cost: 95,
     maxCarry: 3,
     desc: 'Drops a glowing floor flare (18s) that lights rooms and freezes Husks.',
   },
@@ -114,7 +114,7 @@ export const CONSUMABLE_DEFS = [
     id: 'emp',
     key: '2',
     name: 'EMP Charge',
-    cost: 110,
+    cost: 150,
     maxCarry: 3,
     desc: 'Stuns all nearby monsters within 220px for 4.5 seconds.',
   },
@@ -122,7 +122,7 @@ export const CONSUMABLE_DEFS = [
     id: 'cell',
     key: '3',
     name: 'Spare Cell',
-    cost: 60,
+    cost: 80,
     maxCarry: 3,
     desc: 'Restores +65% flashlight battery instantly anytime.',
   },
@@ -130,15 +130,15 @@ export const CONSUMABLE_DEFS = [
     id: 'adrenaline',
     key: '4',
     name: 'Adrenaline Shot',
-    cost: 85,
+    cost: 115,
     maxCarry: 3,
-    desc: 'Grants 6s infinite stamina and +25% movement speed.',
+    desc: 'Grants 6s infinite stamina (free Run & Sneak) and +25% speed.',
   },
   {
     id: 'sensor',
     key: '5',
     name: 'Motion Sensor',
-    cost: 75,
+    cost: 100,
     maxCarry: 3,
     desc: 'Drops a corridor radar beacon that pings monsters entering 120px.',
   },
@@ -146,7 +146,7 @@ export const CONSUMABLE_DEFS = [
     id: 'smoke',
     key: '6',
     name: 'Smoke Canister',
-    cost: 80,
+    cost: 110,
     maxCarry: 3,
     desc: 'Deploys a 9s smoke screen that breaks Watcher sight & Husk aggro.',
   },
@@ -185,8 +185,8 @@ export const SUIT_DEFS = [
     gender: 'MALE',
     name: 'Tech Sapper',
     role: 'HACKER & TRAPPER',
-    cost: 340,
-    coreCost: 3,
+    cost: 850,
+    coreCost: 6,
     accent: '#fb923c',
     stats: { speed: 3, stealth: 3, shield: 3, battery: 4 },
     perk: '2x Fast Hack/Disarm (+$65) + Sensor',
@@ -198,8 +198,8 @@ export const SUIT_DEFS = [
     gender: 'MALE',
     name: 'Hazmat Bio-Tech',
     role: 'REACTOR SPECIALIST',
-    cost: 440,
-    coreCost: 4,
+    cost: 1350,
+    coreCost: 10,
     accent: '#34d399',
     stats: { speed: 3, stealth: 3, shield: 3, battery: 5 },
     perk: 'Shock Immune + 25% Beam + Cell',
@@ -211,12 +211,12 @@ export const SUIT_DEFS = [
     gender: 'FEMALE',
     name: 'Phantom Recon',
     role: 'SHADOW STEALTH',
-    cost: 580,
-    coreCost: 6,
+    cost: 2100,
+    coreCost: 15,
     accent: '#38bdf8',
     stats: { speed: 4, stealth: 5, shield: 2, battery: 4 },
-    perk: '-28% Noise + 20% Sneak + Smoke',
-    desc: 'Acoustic weave: -28% noise ripples, +20% silent crouch speed & starts with +1 Smoke Canister.',
+    perk: '-28% Noise • -30% Sneak Drain + Smoke',
+    desc: 'Acoustic weave: -28% noise ripples, -30% Sneak stamina drain, +20% crouch speed & +1 Smoke.',
   },
   {
     id: 'specops',
@@ -224,8 +224,8 @@ export const SUIT_DEFS = [
     gender: 'MALE',
     name: 'Apex Spec-Ops',
     role: 'ELITE EXTRACTOR',
-    cost: 760,
-    coreCost: 8,
+    cost: 3200,
+    coreCost: 22,
     accent: '#f43f5e',
     stats: { speed: 5, stealth: 4, shield: 4, battery: 4 },
     perk: '+Sprint Speed + 2 Bolts + EMP',
@@ -237,18 +237,18 @@ export const BUNDLE_DEFS = [
   {
     id: 'tactical_crate',
     name: 'Tactical Extraction Crate',
-    cost: 195,
+    cost: 260,
     coreCost: 0,
-    saveText: 'SAVE $45',
+    saveText: 'SAVE $65',
     items: { flare: 1, emp: 1, cell: 1 },
     desc: '1x Flare Stick + 1x EMP Charge + 1x Spare Cell.',
   },
   {
     id: 'stealth_crate',
     name: 'Phantom Stealth Crate',
-    cost: 195,
+    cost: 260,
     coreCost: 0,
-    saveText: 'SAVE $45',
+    saveText: 'SAVE $65',
     items: { smoke: 1, sensor: 1, adrenaline: 1 },
     desc: '1x Smoke Canister + 1x Motion Sensor + 1x Adrenaline.',
   },
@@ -256,8 +256,8 @@ export const BUNDLE_DEFS = [
     id: 'relic_supply_crate',
     name: 'Apex Relic Drop (Core Crate)',
     cost: 0,
-    coreCost: 1,
-    saveText: '1◆ CORE',
+    coreCost: 2,
+    saveText: '2◆ CORES',
     items: { flare: 1, emp: 1, cell: 1, smoke: 1 },
     desc: 'Elite Drop: 1x Flare + 1x EMP + 1x Spare Cell + 1x Smoke!',
   },
@@ -325,7 +325,7 @@ export function getUpgradePreview(save, def) {
   if (def.id === 'boots') {
     const a = Math.round((1 - lvl * 0.13) * 100);
     const b = Math.round((1 - (lvl + 1) * 0.13) * 100);
-    return `Noise: ${a}% → ${b}% • Sneak +12%`;
+    return `Noise: ${a}% → ${b}% • Sneak Drain ↓16%`;
   }
   if (def.id === 'exo') {
     const a = 100 + lvl * 22;
@@ -344,27 +344,27 @@ export function getUpgradePreview(save, def) {
 }
 
 export const DAILY_MISSION_DEFS = [
-  { id: 'm_loot', name: 'Salvage Sweep', goal: 3, reward: 150, desc: 'Grab 3 salvage items in any shift.' },
-  { id: 'm_tech', name: 'Field Tech', goal: 1, reward: 130, desc: 'Hack 1 CCTV Terminal or disarm 1 Shock Trap.' },
-  { id: 'm_extract', name: 'Safe Return', goal: 1, reward: 220, desc: 'Complete 1 Extraction shift.' },
+  { id: 'm_loot', name: 'Salvage Sweep', goal: 6, reward: 95, coreReward: 0, desc: 'Grab 6 salvage items across shifts.' },
+  { id: 'm_tech', name: 'Field Tech', goal: 2, reward: 90, coreReward: 0, desc: 'Hack 2 CCTV Terminals or disarm 2 Shock Traps.' },
+  { id: 'm_extract', name: 'Safe Return', goal: 2, reward: 150, coreReward: 1, desc: 'Complete 2 full Extraction shifts.' },
 ];
 
 export const ACHIEVEMENT_DEFS = [
-  { id: 'first_extract', name: 'First Shift Alive', reward: 120, desc: 'Complete your first extraction.' },
-  { id: 'ghost_shift', name: 'Ghost Protocol', reward: 180, desc: 'Extract a sector with 0 Stalker chases.' },
-  { id: 'vault_breaker', name: 'Vault Cracker', reward: 160, desc: 'Open a locked Vault door and extract.' },
-  { id: 'close_shave', name: 'Close Shave', reward: 140, desc: 'Escape 3+ close chases in one shift.' },
-  { id: 'trap_master', name: 'Sapper', reward: 150, desc: 'Disarm 3 Shock Traps for scrap cash.' },
-  { id: 'deep_diver', name: 'Reactor Diver', reward: 300, desc: 'Reach Sector 06 (Deep Bio-Reactor).' },
-  { id: 'rich_haul', name: 'Over-Quota', reward: 200, desc: 'Extract with at least $600 in bag value.' },
-  { id: 'daily_survivor', name: 'Daily Operative', reward: 175, desc: 'Extract a Daily Shift contract.' },
-  { id: 'husk_tamer', name: 'Don’t Blink', reward: 160, desc: 'Survive Sector 02+ against Husks.' },
-  { id: 'streak_3', name: 'Hot Streak', reward: 240, desc: 'Achieve a 3-run extraction streak.' },
-  { id: 'cctv_hacker', name: 'Eyes Everywhere', reward: 140, desc: 'Hack 2 Security CCTV Terminals.' },
-  { id: 'keycard_pro', name: 'Silent Clearance', reward: 160, desc: 'Unlock a Vault using a Security Keycard.' },
+  { id: 'first_extract', name: 'First Shift Alive', reward: 65, desc: 'Complete your first extraction.' },
+  { id: 'ghost_shift', name: 'Ghost Protocol', reward: 110, desc: 'Extract a sector with 0 Stalker chases.' },
+  { id: 'vault_breaker', name: 'Vault Cracker', reward: 95, desc: 'Open a locked Vault door and extract.' },
+  { id: 'close_shave', name: 'Close Shave', reward: 85, desc: 'Escape 3+ close chases in one shift.' },
+  { id: 'trap_master', name: 'Sapper', reward: 90, desc: 'Disarm 3 Shock Traps for scrap cash.' },
+  { id: 'deep_diver', name: 'Reactor Diver', reward: 180, desc: 'Reach Sector 06 (Deep Bio-Reactor).' },
+  { id: 'rich_haul', name: 'Over-Quota', reward: 120, desc: 'Extract with at least $420 in bag value.' },
+  { id: 'daily_survivor', name: 'Daily Operative', reward: 100, desc: 'Extract a Daily Shift contract.' },
+  { id: 'husk_tamer', name: 'Don’t Blink', reward: 95, desc: 'Survive Sector 02+ against Husks.' },
+  { id: 'streak_3', name: 'Hot Streak', reward: 150, desc: 'Achieve a 3-run extraction streak.' },
+  { id: 'cctv_hacker', name: 'Eyes Everywhere', reward: 85, desc: 'Hack 2 Security CCTV Terminals.' },
+  { id: 'keycard_pro', name: 'Silent Clearance', reward: 100, desc: 'Unlock a Vault using a Security Keycard.' },
 ];
 
-export const OPERATOR_XP_THRESHOLDS = [0, 100, 260, 480, 760];
+export const OPERATOR_XP_THRESHOLDS = [0, 260, 680, 1300, 2200];
 
 export function getOperatorLevelInfo(xp = 0) {
   const safeXp = Math.max(0, Number(xp) || 0);
@@ -397,8 +397,8 @@ export function getCareerRank(totalExtracts) {
 }
 
 const DEFAULT_SAVE = {
-  bankedCash: 100,
-  relicCores: 1,
+  bankedCash: 40,
+  relicCores: 0,
   bestSector: 1,
   totalExtracts: 0,
   streak: 0,
@@ -623,11 +623,12 @@ export function getPlayerStats(save) {
     beamHalfAngle: 0.44 + u.lens * 0.055,
     batteryDrainRate: Math.max(0.62, (1.65 - u.lens * 0.25) * (isHazmat ? 0.75 : 1) * drainMult),
     noiseScale: Math.max(0.38, (1 - u.boots * 0.13) * (isGhost ? 0.72 : isSpecops ? 0.88 : 1) * noiseLvMult),
-    crouchSpeed: Math.round((102 + u.boots * 12) * (isGhost ? 1.2 : 1) * spdMult),
-    walkSpeed: Math.round((isGhost ? 168 : 162) * spdMult),
-    sprintSpeed: Math.round((248 + u.exo * 10) * (isSpecops ? 1.1 : 1) * spdMult),
-    maxStamina: 100 + u.exo * 22 + (isMedic ? 15 : 0) + lvBonus * 8,
-    staminaRegen: 28 + u.exo * 5 + (isMedic ? 8 : 0) + lvBonus * 2,
+    crouchSpeed: Math.round((98 + u.boots * 11) * (isGhost ? 1.2 : 1) * spdMult),
+    crouchDrainRate: Math.max(6.5, 14.5 * (1 - u.boots * 0.16) * (isGhost ? 0.70 : 1)),
+    walkSpeed: Math.round((isGhost ? 166 : 160) * spdMult),
+    sprintSpeed: Math.round((244 + u.exo * 10) * (isSpecops ? 1.1 : 1) * spdMult),
+    maxStamina: 100 + u.exo * 22 + (isMedic ? 15 : 0) + lvBonus * 6,
+    staminaRegen: 24 + u.exo * 5 + (isMedic ? 6 : 0) + lvBonus * 2,
     weightPenaltyScale: Math.max(0.42, 1 - u.exo * 0.18),
     startingDecoys: 2 + u.decoys + (isSpecops ? 2 : 0),
     sonarRange: 420 + u.sonar * 90 + (isEngineer ? 60 : 0) + lvBonus * 25,
@@ -693,7 +694,7 @@ export function getSectorConfig(sector, isDaily = false, rng = Math.random) {
   }
 
   const s = Math.max(1, sector);
-  const quota = 200 + (s - 1) * 145;
+  const quota = 180 + (s - 1) * 115;
   const isBossSector = s >= 4 && s % 4 === 0;
   const stalkers = s === 1 ? 1 : Math.min(4, 1 + Math.floor(s / 2));
   const watchers = s === 1 ? 1 : Math.min(3, 1 + Math.floor((s - 1) / 2));
@@ -715,7 +716,7 @@ export function getSectorConfig(sector, isDaily = false, rng = Math.random) {
     husks,
     lurkers,
     wardens,
-    lootTargetTotal: Math.round(quota * 2.0),
-    extractDuration: Math.min(12, 8 + s),
+    lootTargetTotal: Math.round(quota * 1.48),
+    extractDuration: Math.min(13, 9 + s),
   };
 }

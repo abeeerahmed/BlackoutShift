@@ -19,9 +19,9 @@ const ROOM_NAMES = [
 ];
 
 const LOOT_TIERS = [
-  { name: 'Data Drive', value: 75, weight: 0.06, color: '#38bdf8', radius: 9 },
-  { name: 'Fusion Cell', value: 140, weight: 0.14, color: '#f59e0b', radius: 11 },
-  { name: 'Reactor Core', value: 260, weight: 0.24, color: '#fb7185', radius: 13 },
+  { name: 'Data Drive', value: 45, weight: 0.06, color: '#38bdf8', radius: 9 },
+  { name: 'Fusion Cell', value: 90, weight: 0.14, color: '#f59e0b', radius: 11 },
+  { name: 'Reactor Core', value: 165, weight: 0.24, color: '#fb7185', radius: 13 },
 ];
 
 export function isWall(map, tx, ty) {
@@ -492,7 +492,7 @@ export function generateMap(sectorConfig, rng = Math.random) {
         ty: vt.ty,
         collected: false,
         name: isRelic ? 'Relic Core' : 'Prototype Core',
-        value: isRelic ? 480 : 340,
+        value: isRelic ? 310 : 210,
         weight: isRelic ? 0.30 : 0.28,
         color: isRelic ? '#eab308' : '#f43f5e',
         radius: 14,
@@ -512,7 +512,7 @@ export function generateMap(sectorConfig, rng = Math.random) {
   let totalLootValue = 0;
   let lootSafety = 0;
   while (
-    (totalLootValue < sectorConfig.lootTargetTotal || loot.length < 8) &&
+    (totalLootValue < sectorConfig.lootTargetTotal || loot.length < 6) &&
     lootCandidates.length > 0 &&
     lootSafety < 220
   ) {
@@ -524,8 +524,8 @@ export function generateMap(sectorConfig, rng = Math.random) {
 
     let tierIdx = 0;
     const roll = rng();
-    if (pick.d > 14 && roll < 0.42) tierIdx = 2;
-    else if (roll < 0.65) tierIdx = 1;
+    if (pick.d > 15 && roll < 0.28) tierIdx = 2;
+    else if (roll < 0.50) tierIdx = 1;
     const tier = LOOT_TIERS[tierIdx];
     totalLootValue += tier.value;
 
@@ -540,9 +540,9 @@ export function generateMap(sectorConfig, rng = Math.random) {
     });
   }
 
-  // Batteries (3-4)
+  // Batteries (2-3)
   const batteries = [];
-  const batteryCount = randInt(rng, 3, 4);
+  const batteryCount = randInt(rng, 2, 3);
   for (let i = 0; i < batteryCount * 6 && batteries.length < batteryCount; i++) {
     const pick = lootCandidates[randInt(rng, 0, lootCandidates.length - 1)];
     if (!pick) break;

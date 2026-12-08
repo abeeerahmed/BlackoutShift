@@ -419,11 +419,13 @@ function renderMissionsModal() {
     const pct = Math.round((val / m.goal) * 100);
     const card = document.createElement('div');
     card.className = `mission-card${ready ? ' ready' : ''}`;
+    const coreBonus = m.coreReward || 0;
+    const rewardLabel = coreBonus > 0 ? `+$${m.reward} &amp; +${coreBonus}◆` : `+$${m.reward}`;
     card.innerHTML = `
       <div>
         <div class="upgrade-top">
           <span class="upgrade-title">${m.name}</span>
-          <span class="upgrade-lvl">+$${m.reward} &amp; +1◆</span>
+          <span class="upgrade-lvl">${rewardLabel}</span>
         </div>
         <p class="upgrade-desc">${m.desc} (${val}/${m.goal})</p>
         <div class="mission-prog-track"><div class="mission-prog-fill" style="width:${pct}%"></div></div>
@@ -436,15 +438,20 @@ function renderMissionsModal() {
       btn.textContent = 'CLAIMED ✓';
       btn.disabled = true;
     } else if (ready) {
-      btn.textContent = `CLAIM +$${m.reward} & +1◆`;
+      btn.textContent = coreBonus > 0 ? `CLAIM +$${m.reward} & +${coreBonus}◆` : `CLAIM +$${m.reward}`;
       btn.addEventListener('click', () => {
         audio.unlock();
         save.missions.claimed[m.id] = true;
         save.bankedCash += m.reward;
-        save.relicCores = (save.relicCores || 0) + 1;
+        if (coreBonus > 0) save.relicCores = (save.relicCores || 0) + coreBonus;
         writeSave(save);
         audio.playExtractSuccess();
-        showToast(`Bounty Claimed: +$${m.reward} & +1◆ Relic Core!`, 2.8);
+        showToast(
+          coreBonus > 0
+            ? `Bounty Claimed: +$${m.reward} & +${coreBonus}◆ Relic Core!`
+            : `Bounty Claimed: +$${m.reward}!`,
+          2.8
+        );
         renderMissionsModal();
       });
     } else {
@@ -822,7 +829,7 @@ function renderShop(mode, initialTab = null) {
       btnQuickRestock.textContent = 'CORE GEAR FULL ✓';
       btnQuickRestock.disabled = true;
     } else if (restock.plan.length === 0) {
-      btnQuickRestock.textContent = 'RESTOCK (NEED $60+)';
+      btnQuickRestock.textContent = 'RESTOCK (NEED $80+)';
       btnQuickRestock.disabled = true;
     } else {
       btnQuickRestock.textContent = `1-TAP RESTOCK (${restock.plan.length}x) — $${restock.totalCost}`;
@@ -1303,7 +1310,8 @@ function updateHUD() {
 
   const stamPct = Math.round((p.stamina / p.maxStamina) * 100);
   hudStaminaBar.style.width = `${stamPct}%`;
-  hudNoiseState.textContent = p.adrenalineTimer > 0 ? 'ADREN' : p.noiseLevel;
+  hudStaminaBar.classList.toggle('low', Boolean(p.sneakExhausted) || stamPct <= 22);
+  hudNoiseState.textContent = p.adrenalineTimer > 0 ? 'ADREN' : p.sneakExhausted ? 'WINDED' : p.noiseLevel;
 
   const hp = p.hp ?? 2;
   const maxHp = p.maxHp ?? 2;
@@ -1338,13 +1346,15 @@ function updateHUD() {
   touchLightVal.textContent = p.flashlightOn ? 'ON' : 'OFF';
   btnTouchLight.classList.toggle('active', p.flashlightOn);
   if (btnTouchCrouch) {
-    btnTouchCrouch.classList.toggle('active', touchState.crouchToggle);
-    if (touchCrouchVal) touchCrouchVal.textContent = touchState.crouchToggle ? 'ON' : 'OFF';
+    const tired = Boolean(p.sneakExhausted);
+    btnTouchCrouch.classList.toggle('active', Boolean(p.crouching));
+    btnTouchCrouch.classList.toggle('exhausted', tired);
+    if (touchCrouchVal) touchCrouchVal.textContent = tired ? 'TIRED' : p.crouching ? 'ON' : 'OFF';
   }
   if (btnTouchSprint) {
     btnTouchSprint.classList.toggle('active', touchState.sprintHold);
   }
-  joyMove.classList.toggle('mode-sneak', touchState.crouchToggle);
+  joyMove.classList.toggle('mode-sneak', Boolean(p.crouching));
   joyMove.classList.toggle('mode-run', touchState.sprintHold);
   if (joyAimCone) {
     const aimDeg = (p.aimAngle * 180) / Math.PI + 90;
@@ -1353,11 +1363,9 @@ function updateHUD() {
   }
   joyMoveMode.textContent = touchState.sprintHold
     ? 'RUN'
-    : touchState.crouchToggle
+    : p.crouching
       ? 'SNEAK'
-      : touchState.moveId !== null
-        ? 'WALK'
-        : 'WALK';
+      : 'WALK';
   touchSonarVal.textContent = p.sonarCooldown > 0.05 ? `${Math.ceil(p.sonarCooldown)}s` : 'RDY';
   touchUseLabel.textContent = getShortContextLabel(runState.prompt);
   const promptKind = runState.prompt?.kind;
@@ -1442,7 +1450,7 @@ function evaluateAchievements(earned, prevSector) {
     close_shave: (runState.closeCalls || 0) >= 3,
     trap_master: (save.stats.trapsDisarmed || 0) >= 3,
     deep_diver: currentSector >= 6 || save.bestSector >= 6,
-    rich_haul: runState.player.bagValue >= 600 || earned >= 600,
+    rich_haul: runState.player.bagValue >= 420 || earned >= 420,
     daily_survivor: isDailyMode || Boolean(save.dailyBest?.extracted),
     husk_tamer: prevSector >= 2,
     streak_3: (save.bestStreak || 0) >= 3,
@@ -1559,6 +1567,11 @@ function handleEvents(events) {
       } else if (runState && /RIG SHIELD/i.test(ev.text)) {
         renderer.addFloatingText(runState.player.x, runState.player.y - 10, 'SHIELD HIT!', '#f43f5e');
       }
+    } else if (ev.type === 'sneak_exhausted') {
+      touchState.crouchToggle = false;
+      audio.playLockerBreath();
+      vibrate([25, 35, 25]);
+      showToast('Out of stamina! Stand or pause in shadows to catch your breath.', 2.2);
     } else if (ev.type === 'dying') {
       audio.playDeath();
       vibrate([120, 40, 180]);
@@ -1572,7 +1585,7 @@ function handleEvents(events) {
       const cfg = runState.sectorConfig;
       const contract = cfg.contract || { id: 'standard', name: 'STANDARD SHIFT', bonusMult: 0, flatBonus: 0 };
       const surplus = Math.max(0, baseBag - cfg.quota);
-      const surplusBonus = Math.round(surplus * 0.25);
+      const surplusBonus = Math.round(surplus * 0.15);
       const contractBonus =
         contract.id === 'silent'
           ? runState.stalkerAlerts === 0
@@ -1584,19 +1597,15 @@ function handleEvents(events) {
         save.streak = (save.streak || 0) + 1;
         save.bestStreak = Math.max(save.bestStreak || 0, save.streak);
       }
-      const streakBonus = prevSector > 0 ? Math.min(250, save.streak * 25) : 0;
-      const closeCallBonus = (runState.closeCalls || 0) * 25;
-      const bossBounty = cfg.isBossSector ? 350 : 0;
+      const streakBonus = prevSector > 0 ? Math.min(120, save.streak * 15) : 0;
+      const closeCallBonus = (runState.closeCalls || 0) * 12;
+      const bossBounty = cfg.isBossSector ? 220 : 0;
       const earned = baseBag + surplusBonus + contractBonus + streakBonus + closeCallBonus + bossBounty;
-      const coresEarned = prevSector > 0
-        ? 1 + (runState.player.usedVault ? 1 : 0) + (cfg.isBossSector ? 2 : 0)
-        : 0;
-      save.relicCores = (save.relicCores || 0) + coresEarned;
 
-      // 1-3★ Sector Mastery Stars, Sector-Unlocked Story Files & Operator XP Leveling (LV.1 -> LV.5)
+      // 1-3★ Sector Mastery Stars, Sector-Unlocked Story Files & Slower Operator XP Leveling
       let earnedStars = 1;
       if (prevSector > 0) {
-        if (runState.stalkerAlerts === 0 || surplus >= 100) earnedStars += 1;
+        if (runState.stalkerAlerts === 0 || surplus >= 85) earnedStars += 1;
         if (runState.player.usedVault || (runState.player.hp ?? 2) >= (runState.player.maxHp ?? 2)) earnedStars += 1;
         const prevStars = save.sectorStars?.[String(prevSector)] || 0;
         if (!save.sectorStars) save.sectorStars = {};
@@ -1613,10 +1622,18 @@ function handleEvents(events) {
           }
         }
       }
+      // Relic Cores are rare: +1◆ on 2★+ clear (or S02+ clear), +1◆ for cracking Vault, +1◆ for Boss floor
+      const coresEarned = prevSector > 0
+        ? (prevSector >= 2 || earnedStars >= 2 ? 1 : 0) +
+          (runState.player.usedVault ? 1 : 0) +
+          (cfg.isBossSector ? 1 : 0)
+        : 0;
+      save.relicCores = (save.relicCores || 0) + coresEarned;
+
       const suitKey = runState.suitId || save.equippedSuit || 'scavenger';
       if (!save.operatorXp) save.operatorXp = {};
       const oldLv = getOperatorLevelInfo(save.operatorXp[suitKey] || 0).level;
-      const xpGain = prevSector === 0 ? 40 : 50 + prevSector * 18 + earnedStars * 15 + (bossBounty > 0 ? 60 : 0);
+      const xpGain = prevSector === 0 ? 25 : 35 + prevSector * 12 + earnedStars * 10 + (bossBounty > 0 ? 45 : 0);
       save.operatorXp[suitKey] = (save.operatorXp[suitKey] || 0) + xpGain;
       const newLv = getOperatorLevelInfo(save.operatorXp[suitKey]).level;
       if (newLv > oldLv) {
@@ -2068,6 +2085,11 @@ if (btnTouchCrouch) {
     e.preventDefault();
     audio.unlock();
     if (!runState || runState.paused) return;
+    if (!touchState.crouchToggle && runState.player.sneakExhausted) {
+      showToast('Winded! Wait for stamina to recover before sneaking.', 1.6);
+      vibrate(20);
+      return;
+    }
     touchState.crouchToggle = !touchState.crouchToggle;
     if (touchState.crouchToggle) touchState.sprintHold = false;
     audio.playToggle(touchState.crouchToggle);
