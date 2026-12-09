@@ -1,7 +1,7 @@
 import { getCustomizationVisuals } from './customization.js';
 import { computeExtractBannerFxState, createArrivalSparkBurst } from './extractBannerFx.js';
 import { formatObjectiveHudText } from './facilityObjectives.js';
-import { computeHudStatChanges } from './hudFeedback.js';
+import { computeHudStatChanges, getBatteryHudLevel } from './hudFeedback.js';
 
 const HUD_PULSE_CLASSES = [
   'hud-pulse-up',
@@ -113,6 +113,16 @@ export function createHudManager({
     hudPrevState = null;
     clearExtractSparks();
     document.body.classList.remove('rig-crit');
+    if (elements.statusCard) {
+      elements.statusCard.dataset.batteryLevel = 'normal';
+    }
+    if (elements.hudBatteryBar) {
+      elements.hudBatteryBar.classList.remove('low', 'critical');
+      elements.hudBatteryBar.parentElement?.classList.remove('battery-critical');
+    }
+    if (elements.hudBatteryPct) {
+      elements.hudBatteryPct.classList.remove('low', 'critical');
+    }
   }
 
   function clearRadio() {
@@ -200,7 +210,7 @@ export function createHudManager({
       } else if (ev.key.startsWith('consumable:')) {
         const itemKey = ev.key.slice('consumable:'.length);
         const slotEl = document.querySelector(`.q-slot[data-use="${itemKey}"]`);
-        const countEl = slotEl?.querySelector('span:last-child');
+        const countEl = slotEl?.querySelector('.slot-count') || slotEl?.querySelector('span:last-child');
         triggerHudPulse(countEl || slotEl, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
         if (slotEl) triggerHudPulse(slotEl, isUp ? 'hud-card-up' : 'hud-card-down');
       }
@@ -262,9 +272,18 @@ export function createHudManager({
     elements.hudDecoys.textContent = String(p.decoys);
 
     const batPct = Math.round(p.battery);
+    const batLevel = getBatteryHudLevel(batPct);
+    const isBatCritical = batLevel === 'critical';
     elements.hudBatteryPct.textContent = p.flashlightOn ? `${batPct}%` : `${batPct}% OFF`;
+    elements.hudBatteryPct.classList.toggle('low', batLevel === 'low');
+    elements.hudBatteryPct.classList.toggle('critical', isBatCritical);
     elements.hudBatteryBar.style.width = `${batPct}%`;
-    elements.hudBatteryBar.classList.toggle('low', batPct <= 22);
+    elements.hudBatteryBar.classList.toggle('low', batLevel === 'low');
+    elements.hudBatteryBar.classList.toggle('critical', isBatCritical);
+    elements.hudBatteryBar.parentElement?.classList.toggle('battery-critical', isBatCritical);
+    if (elements.statusCard && elements.statusCard.dataset.batteryLevel !== batLevel) {
+      elements.statusCard.dataset.batteryLevel = batLevel;
+    }
 
     const bm = p.beamMode || 'normal';
     elements.btnBeamMode.textContent = bm === 'high' ? 'HIGH' : bm === 'stealth' ? 'STLT' : 'STD';
@@ -303,6 +322,9 @@ export function createHudManager({
       const k = el.getAttribute('data-use');
       el.classList.toggle('empty', (p.inventory[k] || 0) <= 0);
     });
+    if (elements.btnQuickDrop) {
+      elements.btnQuickDrop.classList.toggle('empty', !p.bag || p.bag.length === 0);
+    }
 
     const hudDiff = computeHudStatChanges(hudPrevState, p, cfg);
     hudPrevState = hudDiff.nextState;
@@ -366,7 +388,7 @@ export function createHudManager({
         use: elements.btnTouchUse,
         crouch: elements.btnTouchCrouch,
         bolt: elements.btnTouchDecoy,
-        pack: elements.btnPackToggle,
+        pack: elements.quickBar || elements.btnPackToggle,
       };
       const targetEl = mapCtrl[obj.control];
       if (targetEl && touchEnabled && !runState.paused) {

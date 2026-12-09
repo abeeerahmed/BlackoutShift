@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeHudStatChanges, getCarryWeightTier } from './hudFeedback.js';
+import { computeHudStatChanges, getBatteryHudLevel, getCarryWeightTier } from './hudFeedback.js';
 
 function makePlayer(overrides = {}) {
   return {
@@ -117,4 +117,31 @@ test('carry weight tiers classify LIGHT, MEDIUM, and HEAVY cleanly', () => {
   assert.equal(getCarryWeightTier(0), 0);
   assert.equal(getCarryWeightTier(0.2), 1);
   assert.equal(getCarryWeightTier(0.36), 2);
+});
+
+test('getBatteryHudLevel classifies normal, low, and critical power bands accurately', () => {
+  assert.equal(getBatteryHudLevel(100), 'normal');
+  assert.equal(getBatteryHudLevel(23), 'normal');
+  assert.equal(getBatteryHudLevel(22), 'low');
+  assert.equal(getBatteryHudLevel(16), 'low');
+  assert.equal(getBatteryHudLevel(15), 'critical');
+  assert.equal(getBatteryHudLevel(8), 'critical');
+  assert.equal(getBatteryHudLevel(0), 'critical');
+});
+
+test('crossing into and out of critical battery tier emits immediate HUD pulse events', () => {
+  let state = computeHudStatChanges(null, makePlayer({ battery: 18 }), cfg).nextState;
+  assert.equal(state.batLevel, 'low');
+  assert.equal(state.batCritical, false);
+
+  let res = computeHudStatChanges(state, makePlayer({ battery: 15 }), cfg);
+  assert.equal(res.nextState.batLevel, 'critical');
+  assert.equal(res.nextState.batCritical, true);
+  assert.deepEqual(res.events, [{ key: 'battery', dir: 'down' }]);
+  state = res.nextState;
+
+  res = computeHudStatChanges(state, makePlayer({ battery: 17 }), cfg);
+  assert.equal(res.nextState.batLevel, 'low');
+  assert.equal(res.nextState.batCritical, false);
+  assert.deepEqual(res.events, [{ key: 'battery', dir: 'up' }]);
 });

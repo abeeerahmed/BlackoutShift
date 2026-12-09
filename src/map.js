@@ -2136,7 +2136,44 @@ const BFS_DIRS = [
   [0, -1],
 ];
 
-export function bfsNextStep(map, sx, sy, gx, gy, allowLockedDoors = false) {
+function isCorridorClearForMonster(map, x1, y1, x2, y2, blockedSet, gw, gh, clearance = 13) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1) return true;
+  const steps = Math.max(2, Math.ceil(dist / 10));
+  const nx = (-dy / dist) * clearance;
+  const ny = (dx / dist) * clearance;
+
+  for (let s = 1; s <= steps; s++) {
+    const t = s / steps;
+    const cx = x1 + dx * t;
+    const cy = y1 + dy * t;
+    for (let side = -1; side <= 1; side++) {
+      const px = cx + nx * side;
+      const py = cy + ny * side;
+      const tx = Math.floor(px / TILE);
+      const ty = Math.floor(py / TILE);
+      if (tx <= 0 || ty <= 0 || tx >= gw - 1 || ty >= gh - 1) return false;
+      if (map.grid[ty][tx] !== 0) return false;
+      if (blockedSet && blockedSet.has(ty * gw + tx)) return false;
+    }
+  }
+  return true;
+}
+
+export function bfsNextStep(map, sx, sy, gx, gy, options = false) {
+  const allowLockedDoors =
+    typeof options === 'object' && options !== null
+      ? Boolean(options.allowLockedDoors)
+      : Boolean(options);
+  const avoidClosedDoors =
+    typeof options === 'object' && options !== null ? Boolean(options.avoidClosedDoors) : false;
+  const smoothPath =
+    typeof options === 'object' && options !== null && options.smooth !== undefined
+      ? Boolean(options.smooth)
+      : true;
+
   const gw = map.gridW || GRID_W;
   const gh = map.gridH || GRID_H;
   const stx = Math.max(1, Math.min(gw - 2, Math.floor(sx / TILE)));
@@ -2151,13 +2188,14 @@ export function bfsNextStep(map, sx, sy, gx, gy, allowLockedDoors = false) {
     return null;
   }
 
-  let lockedSet = null;
-  if (!allowLockedDoors && map.doors) {
+  let blockedSet = null;
+  if (map.doors) {
     for (let i = 0; i < map.doors.length; i++) {
       const d = map.doors[i];
-      if (d.locked && !d.open && !d.broken) {
-        if (!lockedSet) lockedSet = new Set();
-        lockedSet.add(d.ty * gw + d.tx);
+      if (d.open || d.broken) continue;
+      if ((!allowLockedDoors && d.locked) || avoidClosedDoors) {
+        if (!blockedSet) blockedSet = new Set();
+        blockedSet.add(d.ty * gw + d.tx);
       }
     }
   }
@@ -2188,7 +2226,7 @@ export function bfsNextStep(map, sx, sy, gx, gy, allowLockedDoors = false) {
 
   const startIdx = sty * gw + stx;
   const goalIdx = gty * gw + gtx;
-  if (lockedSet && lockedSet.has(goalIdx)) {
+  if (blockedSet && blockedSet.has(goalIdx)) {
     return null;
   }
   visited[startIdx] = 1;
@@ -2209,7 +2247,7 @@ export function bfsNextStep(map, sx, sy, gx, gy, allowLockedDoors = false) {
       if (nx <= 0 || ny <= 0 || nx >= gw - 1 || ny >= gh - 1) continue;
       if (map.grid[ny][nx] !== 0) continue;
       const nIdx = ny * gw + nx;
-      if (lockedSet && lockedSet.has(nIdx)) continue;
+      if (blockedSet && blockedSet.has(nIdx)) continue;
       if (visited[nIdx]) continue;
       visited[nIdx] = 1;
       parent[nIdx] = cur;
@@ -2221,15 +2259,44 @@ export function bfsNextStep(map, sx, sy, gx, gy, allowLockedDoors = false) {
     return null;
   }
 
-  let step = goalIdx;
-  while (parent[step] !== -1 && parent[step] !== startIdx) {
-    step = parent[step];
+  // Reconstruct tile chain from start -> goal for smooth corner-safe lookahead
+  const chain = [];
+  let cur = goalIdx;
+  while (cur !== -1 && cur !== startIdx) {
+    chain.push(cur);
+    cur = parent[cur];
   }
-  const ntx = step % gw;
-  const nty = (step - ntx) / gw;
+  if (chain.length === 0) {
+    return { x: gx, y: gy, reachable: true };
+  }
+  chain.reverse();
+
+  let chosenIdx = chain[0];
+  let chosenX = ((chosenIdx % gw) + 0.5) * TILE;
+  let chosenY = (((chosenIdx - (chosenIdx % gw)) / gw) + 0.5) * TILE;
+
+  if (smoothPath && chain.length > 1) {
+    const maxLook = Math.min(chain.length - 1, 4);
+    for (let k = maxLook; k >= 1; k--) {
+      const idx = chain[k];
+      const tx = idx % gw;
+      const ty = (idx - tx) / gw;
+      const wx = idx === goalIdx ? gx : (tx + 0.5) * TILE;
+      const wy = idx === goalIdx ? gy : (ty + 0.5) * TILE;
+      if (isCorridorClearForMonster(map, sx, sy, wx, wy, blockedSet, gw, gh, 14)) {
+        chosenX = wx;
+        chosenY = wy;
+        break;
+      }
+    }
+  } else if (chosenIdx === goalIdx) {
+    chosenX = gx;
+    chosenY = gy;
+  }
+
   return {
-    x: (ntx + 0.5) * TILE,
-    y: (nty + 0.5) * TILE,
+    x: chosenX,
+    y: chosenY,
     reachable: true,
   };
 }

@@ -49,8 +49,18 @@ export function createInputManager({
     aimHoldTimer: 0,
   };
 
-  let packOpen = false;
+  let selectedSlotTimer = null;
   const maxJoyR = 48;
+
+  function highlightHotbarSlot(slotEl) {
+    if (!slotEl) return;
+    document.querySelectorAll('.q-slot.slot-selected').forEach((n) => n.classList.remove('slot-selected'));
+    slotEl.classList.add('slot-selected');
+    if (selectedSlotTimer) clearTimeout(selectedSlotTimer);
+    selectedSlotTimer = setTimeout(() => {
+      slotEl.classList.remove('slot-selected');
+    }, 520);
+  }
 
   function resetTouchForNewRun() {
     touchState.aimHoldTimer = 0;
@@ -60,9 +70,11 @@ export function createInputManager({
   }
 
   function closePackDrawer() {
-    packOpen = false;
-    if (quickBar) quickBar.classList.add('hidden');
-    if (btnPackToggle) btnPackToggle.textContent = 'PACK ▲';
+    if (selectedSlotTimer) {
+      clearTimeout(selectedSlotTimer);
+      selectedSlotTimer = null;
+    }
+    document.querySelectorAll('.q-slot.slot-selected').forEach((n) => n.classList.remove('slot-selected'));
   }
 
   function clearKeys() {
@@ -121,21 +133,32 @@ export function createInputManager({
       return runState.player.aimAngle + diff * Math.min(1, rate * dt);
     };
 
-    if (getTouchActive()) {
-      if (moveMag > 0.12) {
+    const save = getSave();
+    const autoAimWalk = save?.settings?.autoAimWalk !== false;
+
+    if (autoAimWalk) {
+      if (touchState.aimId !== null && touchState.aimAngle !== null) {
+        aimAngle = smoothAim(touchState.aimAngle, 16);
+      } else if (moveMag > 0.1) {
         touchState.aimHoldTimer = 0;
         touchState.lastManualAim = null;
+        mouse.active = false;
         aimAngle = smoothAim(Math.atan2(my, mx), 14);
-      } else if (touchState.aimAngle !== null) {
-        aimAngle = smoothAim(touchState.aimAngle, 16);
       } else if (touchState.aimHoldTimer > 0 && touchState.lastManualAim !== null) {
         aimAngle = smoothAim(touchState.lastManualAim, 14);
+      } else if (!getTouchActive() && mouse.active) {
+        const worldPt = getRenderer().screenToWorld(mouse.x, mouse.y);
+        aimAngle = Math.atan2(worldPt.y - runState.player.y, worldPt.x - runState.player.x);
       }
-    } else if (mouse.active) {
+    } else if (touchState.aimId !== null && touchState.aimAngle !== null) {
+      aimAngle = smoothAim(touchState.aimAngle, 16);
+    } else if (!getTouchActive() && mouse.active) {
       const worldPt = getRenderer().screenToWorld(mouse.x, mouse.y);
       aimAngle = Math.atan2(worldPt.y - runState.player.y, worldPt.x - runState.player.x);
-    } else if (moveMag > 0.15) {
+    } else if (moveMag > 0.12) {
       aimAngle = smoothAim(Math.atan2(my, mx), 14);
+    } else if (touchState.aimHoldTimer > 0 && touchState.lastManualAim !== null) {
+      aimAngle = smoothAim(touchState.lastManualAim, 14);
     }
 
     return {
@@ -169,6 +192,7 @@ export function createInputManager({
 
     window.addEventListener('mousemove', (e) => {
       if (performance.now() - lastTouchEventTs < 650) return;
+      if (touchState.moveId !== null || touchState.aimId !== null) return;
       mouse.x = e.clientX;
       mouse.y = e.clientY;
       mouse.active = true;
@@ -191,7 +215,17 @@ export function createInputManager({
       keys.add(e.code);
 
       const runState = getRunState();
-      if (!runState || runState.phase !== 'PLAYING') return;
+      if (!runState || runState.phase !== 'PLAYING') {
+        if (
+          (e.code === 'Enter' || e.code === 'Space') &&
+          typeof actions.onTitleStart === 'function' &&
+          (!e.target || e.target === document.body || e.target === document.documentElement)
+        ) {
+          e.preventDefault();
+          actions.onTitleStart();
+        }
+        return;
+      }
 
       if (e.code === 'Escape' || e.code === 'KeyP') {
         actions.onEscape();
@@ -201,7 +235,13 @@ export function createInputManager({
 
       if (e.code === 'KeyF') actions.triggerFlashlight(runState);
       else if (e.code === 'KeyV') actions.cycleBeamMode(runState);
-      else if (e.code === 'KeyE' || e.code === 'Space') {
+      else if (e.code === 'KeyR' && typeof actions.quickFlipAim === 'function') {
+        mouse.active = false;
+        touchState.aimAngle = null;
+        touchState.lastManualAim = null;
+        touchState.aimHoldTimer = 0;
+        actions.quickFlipAim(runState);
+      } else if (e.code === 'KeyE' || e.code === 'Space') {
         e.preventDefault();
         actions.performInteract(runState);
       } else if (e.code === 'KeyG') actions.throwDecoyBolt(runState);
@@ -209,34 +249,37 @@ export function createInputManager({
       else if (e.code === 'KeyX') actions.dropHeaviestLoot(runState);
       else if (e.code === 'KeyM') {
         actions.toggleMinimap();
-      } else if (e.code === 'Digit1') actions.useConsumable(runState, 'flare');
-      else if (e.code === 'Digit2') actions.useConsumable(runState, 'emp');
-      else if (e.code === 'Digit3') actions.useConsumable(runState, 'cell');
-      else if (e.code === 'Digit4') actions.useConsumable(runState, 'adrenaline');
-      else if (e.code === 'Digit5') actions.useConsumable(runState, 'sensor');
-      else if (e.code === 'Digit6') actions.useConsumable(runState, 'smoke');
+      } else if (e.code === 'Digit1') {
+        highlightHotbarSlot(document.querySelector('.q-slot[data-use="flare"]'));
+        actions.useConsumable(runState, 'flare');
+      } else if (e.code === 'Digit2') {
+        highlightHotbarSlot(document.querySelector('.q-slot[data-use="emp"]'));
+        actions.useConsumable(runState, 'emp');
+      } else if (e.code === 'Digit3') {
+        highlightHotbarSlot(document.querySelector('.q-slot[data-use="cell"]'));
+        actions.useConsumable(runState, 'cell');
+      } else if (e.code === 'Digit4') {
+        highlightHotbarSlot(document.querySelector('.q-slot[data-use="adrenaline"]'));
+        actions.useConsumable(runState, 'adrenaline');
+      } else if (e.code === 'Digit5') {
+        highlightHotbarSlot(document.querySelector('.q-slot[data-use="sensor"]'));
+        actions.useConsumable(runState, 'sensor');
+      } else if (e.code === 'Digit6') {
+        highlightHotbarSlot(document.querySelector('.q-slot[data-use="smoke"]'));
+        actions.useConsumable(runState, 'smoke');
+      }
     });
 
     window.addEventListener('keyup', (e) => {
       keys.delete(e.code);
     });
 
-    if (btnPackToggle) {
-      btnPackToggle.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        actions.unlockAudio();
-        packOpen = !packOpen;
-        if (quickBar) quickBar.classList.toggle('hidden', !packOpen);
-        btnPackToggle.textContent = packOpen ? 'PACK ▼' : 'PACK ▲';
-        actions.playToggle(packOpen);
-        actions.vibrate(12);
-      });
-    }
-
     document.querySelectorAll('.q-slot[data-use]').forEach((el) => {
       el.addEventListener('pointerdown', (e) => {
         e.preventDefault();
+        e.stopPropagation();
         actions.unlockAudio();
+        highlightHotbarSlot(el);
         const runState = getRunState();
         if (runState && runState.phase === 'PLAYING' && !runState.paused) {
           actions.useConsumable(runState, el.getAttribute('data-use'));
@@ -247,7 +290,9 @@ export function createInputManager({
     if (btnQuickDrop) {
       btnQuickDrop.addEventListener('pointerdown', (e) => {
         e.preventDefault();
+        e.stopPropagation();
         actions.unlockAudio();
+        highlightHotbarSlot(btnQuickDrop);
         const runState = getRunState();
         if (runState && runState.phase === 'PLAYING' && !runState.paused) {
           actions.dropHeaviestLoot(runState);

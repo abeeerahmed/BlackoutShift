@@ -36,7 +36,7 @@ export function resolveTouchControlsActive({
 
 export function getLobbyControlsHint(touchActive) {
   if (touchActive) {
-    return 'Left Stick: Walk & Auto-Aim Light • Tap SNEAK • Hold RUN • Tap USE';
+    return 'Left Stick: Walk & Auto-Aim Light • Bottom Hotbar: Gadgets • Tap SNEAK • Hold RUN • Tap USE';
   }
-  return 'WASD: Move • Mouse: Aim • E: Use • F: Light • Shift: Run • C: Sneak • Q: Sonar • G/RMB: Bolt';
+  return 'WASD: Walk & Auto-Aim Light • 1-6: Hotbar • E: Use • F: Light • V: Beam • R: 180° • Shift: Run • C: Sneak • Q: Sonar';
 }

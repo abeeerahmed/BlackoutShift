@@ -56,14 +56,42 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
   if (sectorConfig.contract?.id === 'fog') {
     effectiveStats.beamRange = Math.round(stats.beamRange * 0.85);
   }
+  // Face player toward the most open cardinal direction at spawn so the flashlight doesn't shine into a wall
+  let initialAim = 0;
+  {
+    const ptx = Math.floor(map.playerStart.x / TILE);
+    const pty = Math.floor(map.playerStart.y / TILE);
+    const gw0 = map.gridW || GRID_W;
+    const gh0 = map.gridH || GRID_H;
+    const dirs = [
+      { dx: 1, dy: 0, ang: 0 },
+      { dx: 0, dy: 1, ang: Math.PI * 0.5 },
+      { dx: -1, dy: 0, ang: Math.PI },
+      { dx: 0, dy: -1, ang: -Math.PI * 0.5 },
+    ];
+    let bestScore = -1;
+    for (const d of dirs) {
+      let openTiles = 0;
+      for (let step = 1; step <= 6; step++) {
+        const nx = ptx + d.dx * step;
+        const ny = pty + d.dy * step;
+        if (nx <= 0 || ny <= 0 || nx >= gw0 - 1 || ny >= gh0 - 1 || map.grid[ny][nx] !== 0) break;
+        openTiles++;
+      }
+      if (openTiles > bestScore) {
+        bestScore = openTiles;
+        initialAim = d.ang;
+      }
+    }
+  }
   const player = {
     x: map.playerStart.x,
     y: map.playerStart.y,
     vx: 0,
     vy: 0,
     radius: 13,
-    aimAngle: 0,
-    visualAngle: 0,
+    aimAngle: initialAim,
+    visualAngle: initialAim,
     beamMode: 'normal',
     flashlightOn: true,
     hasKeycard: false,
@@ -214,6 +242,17 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
       lurker: 2,
     };
     return {
+      vx: 0,
+      vy: 0,
+      roarTimer: 0,
+      lungeTimer: 0,
+      alertCueTimer: 0,
+      gazeRange: 280,
+      gazeHalfAngle: 0.58,
+      dazzled: false,
+      patrolScanTimer: 0,
+      reDisguiseCooldown: 0,
+      postStunOverdrive: false,
       lastKnownX: sp.x,
       lastKnownY: sp.y,
       searchWaypoints: [],
@@ -496,6 +535,8 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
     closestMonsterDist: 9999,
     watcherFlicker: 0,
     shake: 0,
+    hitstopTimer: 0,
+    shieldFlashTimer: 0,
     deathTimer: 0,
     killer: null,
     deathReason: '',
@@ -669,6 +710,7 @@ export function emitRipple(state, x, y, maxRadius, color, source, notifyMonsters
           m.cachedStep = null;
         }
         if (wasPassive && m.state !== 'PATROL') {
+          m.alertCueTimer = 1.25;
           const sp = computeSpatial(state.player.x, state.player.y, m.x, m.y, 620, getActiveSegments(state.map));
           state.events.push({ type: 'monster_alert', monster: m, ...sp });
           state.threatPings.push({
@@ -687,26 +729,36 @@ export function emitRipple(state, x, y, maxRadius, color, source, notifyMonsters
         source === 'breaker' ||
         source === 'env_event' ||
         (m.type === 'watcher' && (source === 'hazard' || source === 'door' || (source === 'player' && maxRadius >= 180)));
-      if (respondsTo && d <= maxRadius * 0.92 * hearMult) {
+      const reachMult = source === 'alarm' ? 1.22 : 0.92;
+      if (respondsTo && d <= maxRadius * reachMult * hearMult) {
         if (m.state !== 'CHASE') {
+          if (m.state === 'PATROL') m.alertCueTimer = 1.1;
           m.state = 'INVESTIGATE';
           m.lastKnownX = x;
           m.lastKnownY = y;
           m.targetX = x;
           m.targetY = y;
-          m.stateTimer = 3.2;
+          m.stateTimer = source === 'alarm' ? 4.4 : 3.2;
           m.searchPauseTimer = 0;
+          m.patrolScanTimer = 0;
           m.cachedStep = null;
         }
       }
-    } else if (m.type === 'lurker' && !m.disguised && (source === 'alarm' || source === 'hazard' || source === 'decoy')) {
-      if (d <= maxRadius * 0.78 && m.state !== 'CHASE') {
+    } else if (m.type === 'lurker' && (source === 'alarm' || (!m.disguised && (source === 'hazard' || source === 'decoy')))) {
+      const reachMult = source === 'alarm' ? 1.12 : 0.78;
+      if (d <= maxRadius * reachMult && m.state !== 'CHASE') {
+        if (m.disguised && source === 'alarm') {
+          m.disguised = false;
+          m.wakeTimer = 0.45;
+          m.reDisguiseCooldown = 12;
+        }
+        if (m.state === 'PATROL') m.alertCueTimer = 1.1;
         m.state = 'INVESTIGATE';
         m.lastKnownX = x;
         m.lastKnownY = y;
         m.targetX = x;
         m.targetY = y;
-        m.stateTimer = 2.6;
+        m.stateTimer = source === 'alarm' ? 4.2 : 2.6;
         m.searchPauseTimer = 0;
         m.cachedStep = null;
       }
@@ -1298,6 +1350,8 @@ function completeObjectiveNode(state, node) {
     type: 'objective_progress',
     objective: obj,
     node,
+    completedCount: res.completedCount,
+    targetCount: res.targetCount,
     completedNow: res.completedNow,
   });
 
@@ -1398,7 +1452,12 @@ function dischargeBossPylon(state, pylon, warden) {
   if (warden) {
     warden.stunTimer = 6.5;
     warden.frozen = true;
+    warden.vx = 0;
+    warden.vy = 0;
+    warden.roarTimer = 0;
+    warden.lungeTimer = 0;
     warden.state = 'PATROL';
+    warden.postStunOverdrive = true;
     if (!warden.overdrive) {
       warden.overdrive = true;
       warden.chaseSpeed = Math.round(warden.chaseSpeed * 1.08);
@@ -1473,6 +1532,9 @@ export function performInteract(state) {
 
   if (action.kind === 'exit_locker') {
     p.hidingLocker = null;
+    for (const m of state.monsters) {
+      m.sawChaseLocker = false;
+    }
     state.events.push({ type: 'locker', enter: false });
     emitRipple(state, p.x, p.y, 90 * state.stats.noiseScale, '#e2e8f0', 'player', true, {
       subKind: 'locker_exit',
@@ -1497,10 +1559,17 @@ export function performInteract(state) {
         m.state === 'CHASE' &&
         distPrev < 120 &&
         hasLineOfSight(m.x, m.y, prevX, prevY, activeSegs);
-      if (!m.sawChaseLocker && m.stunTimer <= 0 && distL < 145 && m.state !== 'CHASE') {
+      if (m.sawChaseLocker) {
+        m.targetX = p.x;
+        m.targetY = p.y;
+        m.lastKnownX = p.x;
+        m.lastKnownY = p.y;
+      } else if (m.stunTimer <= 0 && distL < 145 && m.state !== 'CHASE') {
         m.state = 'INVESTIGATE';
         m.targetX = p.x;
         m.targetY = p.y;
+        m.lastKnownX = p.x;
+        m.lastKnownY = p.y;
         m.stateTimer = 2.0;
         m.cachedStep = null;
       }
@@ -1823,6 +1892,15 @@ export function stepSimulation(state, input, dt) {
 
   if (state.paused) return flushEvents();
   if (state.phase !== 'PLAYING') return flushEvents();
+
+  if (state.shieldFlashTimer > 0) {
+    state.shieldFlashTimer = Math.max(0, state.shieldFlashTimer - dt);
+  }
+  if (state.hitstopTimer > 0) {
+    state.hitstopTimer = Math.max(0, state.hitstopTimer - dt);
+    state.shake = Math.max(0, state.shake - dt * 10);
+    return flushEvents();
+  }
 
   state.time += dt;
   const p = state.player;
@@ -2274,7 +2352,26 @@ export function stepSimulation(state, input, dt) {
     state.extraction.alarmTimer -= dt;
     if (state.extraction.alarmTimer <= 0) {
       state.extraction.alarmTimer = state.extraction.stage === 'FINAL_HOLD' ? 1.05 : 1.45;
-      emitRipple(state, state.map.lift.x, state.map.lift.y, 520, '#f87171', 'alarm', true);
+      const alarmRad = state.extraction.stage === 'FINAL_HOLD' ? 960 : 780;
+      emitRipple(state, state.map.lift.x, state.map.lift.y, alarmRad, '#f87171', 'alarm', true);
+      // Ensure distant patrolling monsters on large sectors still rally toward the active lift
+      for (const rm of state.monsters) {
+        if (rm.stunTimer > 0 || rm.state === 'CHASE') continue;
+        if (rm.state === 'PATROL') {
+          if (rm.type === 'lurker' && rm.disguised) {
+            rm.disguised = false;
+            rm.wakeTimer = 0.45;
+            rm.reDisguiseCooldown = 14;
+          }
+          rm.state = 'INVESTIGATE';
+          rm.targetX = state.map.lift.x;
+          rm.targetY = state.map.lift.y;
+          rm.lastKnownX = state.map.lift.x;
+          rm.lastKnownY = state.map.lift.y;
+          rm.stateTimer = 5.0;
+          rm.cachedStep = null;
+        }
+      }
       state.events.push({ type: 'alarm' });
       const prog = 1 - state.extraction.timer / totalDur;
       state.events.push({ type: 'lift_rumble', intensity: 0.35 + prog * 0.65 });
@@ -2330,12 +2427,41 @@ export function stepSimulation(state, input, dt) {
 
   for (const m of state.monsters) {
     if (m.pingTimer > 0) m.pingTimer = Math.max(0, m.pingTimer - dt);
+    if (m.roarTimer > 0) m.roarTimer = Math.max(0, m.roarTimer - dt);
+    if (m.alertCueTimer > 0) m.alertCueTimer = Math.max(0, m.alertCueTimer - dt);
+    if (m.reDisguiseCooldown > 0) m.reDisguiseCooldown = Math.max(0, m.reDisguiseCooldown - dt);
+
     if (m.stunTimer > 0) {
       m.stunTimer = Math.max(0, m.stunTimer - dt);
       m.frozen = true;
+      m.vx = 0;
+      m.vy = 0;
+      m.lungeTimer = 0;
+      if (m.stunTimer <= 0 && m.type === 'warden' && m.postStunOverdrive) {
+        // Recovering from Containment Pylon -> roar into Phase 2 Overdrive hunt!
+        m.postStunOverdrive = false;
+        m.frozen = false;
+        m.roarTimer = 0.9;
+        m.roarCooldown = 5.0;
+        const rallyX = state.extraction.active ? state.map.lift.x : p.x;
+        const rallyY = state.extraction.active ? state.map.lift.y : p.y;
+        m.state = 'INVESTIGATE';
+        m.targetX = rallyX;
+        m.targetY = rallyY;
+        m.lastKnownX = rallyX;
+        m.lastKnownY = rallyY;
+        m.stateTimer = 5.5;
+        m.cachedStep = null;
+        const sp = computeSpatial(p.x, p.y, m.x, m.y, 780, activeSegs);
+        emitRipple(state, m.x, m.y, 380, '#f43f5e', 'monster', false, { subKind: 'warden_roar' });
+        state.shake = Math.max(state.shake, 11 * sp.distFactor);
+        addFloater(state, m.x, m.y - 24, 'OVERDRIVE HUNT!', '#f43f5e');
+        state.events.push({ type: 'warden_roar', ...sp });
+      }
       continue;
     }
     if (m.type !== 'husk') m.frozen = false;
+    m.dazzled = false;
 
     const distToPlayer = Math.hypot(m.x - p.x, m.y - p.y);
     if (distToPlayer < minDist) minDist = distToPlayer;
@@ -2390,6 +2516,8 @@ export function stepSimulation(state, input, dt) {
       }
       if (m.stunTimer > 0) {
         m.frozen = true;
+        m.vx = 0;
+        m.vy = 0;
         continue;
       }
     }
@@ -2400,6 +2528,9 @@ export function stepSimulation(state, input, dt) {
         if (tr.armed && Math.hypot(m.x - tr.x, m.y - tr.y) <= 22) {
           tr.armed = false;
           m.stunTimer = 5.5;
+          m.vx = 0;
+          m.vy = 0;
+          m.lungeTimer = 0;
           m.state = 'PATROL';
           spawnParticles(state, tr.x, tr.y, '#38bdf8', 14);
           emitRipple(state, tr.x, tr.y, 290, '#38bdf8', 'hazard', false, { subKind: 'trap_snap' });
@@ -2411,8 +2542,12 @@ export function stepSimulation(state, input, dt) {
     }
     if (m.stunTimer > 0) {
       m.frozen = true;
+      m.vx = 0;
+      m.vy = 0;
       continue;
     }
+
+    let hasActiveContact = false;
 
     // Husk Weeping Angel Check: freezes when hit by Flashlight Cone OR Flare, with 0.35s wake telegraph
     if (m.type === 'husk') {
@@ -2441,6 +2576,9 @@ export function stepSimulation(state, input, dt) {
           state.events.push({ type: 'husk_scrape', ...sp });
         }
         m.frozen = true;
+        m.vx = 0;
+        m.vy = 0;
+        m.lungeTimer = 0;
         m.wakeTimer = 0.35;
         continue;
       }
@@ -2452,21 +2590,31 @@ export function stepSimulation(state, input, dt) {
       }
       if (m.wakeTimer > 0) {
         m.wakeTimer = Math.max(0, m.wakeTimer - dt);
+        m.vx = 0;
+        m.vy = 0;
         continue;
       }
-      if (!p.hidingLocker && !inSmoke && distToPlayer < 380) {
+      const huskHasLos = !inSmoke && distToPlayer < 420 && hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs);
+      const huskCloseSense = !inSmoke && distToPlayer < 165;
+      if (!p.hidingLocker && (huskHasLos || huskCloseSense)) {
         if (m.state !== 'CHASE') {
           m.state = 'CHASE';
+          m.alertCueTimer = 1.1;
         }
         m.targetX = p.x;
         m.targetY = p.y;
-        m.stateTimer = 2.0;
+        m.lastKnownX = p.x;
+        m.lastKnownY = p.y;
+        m.stateTimer = 2.4;
+        hasActiveContact = true;
       }
     }
 
     // Lurker (4th Monster): Disguised Ambush Predator
     if (m.type === 'lurker') {
       if (m.disguised) {
+        m.vx = 0;
+        m.vy = 0;
         const illuminated =
           beamActive &&
           pointInCone(m.x, m.y, p.x, p.y, p.aimAngle, effectiveHalfAngle, 210, activeSegs);
@@ -2479,10 +2627,15 @@ export function stepSimulation(state, input, dt) {
         if (!p.hidingLocker && !inSmoke && distToPlayer < ambushDist && hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs)) {
           m.disguised = false;
           m.wakeTimer = 0.45;
+          m.reDisguiseCooldown = 8.5;
+          m.alertCueTimer = 1.3;
           m.state = 'CHASE';
           m.targetX = p.x;
           m.targetY = p.y;
+          m.lastKnownX = p.x;
+          m.lastKnownY = p.y;
           m.stateTimer = 4.2;
+          hasActiveContact = true;
           if (m.extraSlow && distToPlayer < 120) {
             p.slowTimer = Math.max(p.slowTimer, m.extraSlow);
             addFloater(state, p.x, p.y, 'VENOM SLOW!', '#4ade80');
@@ -2497,28 +2650,49 @@ export function stepSimulation(state, input, dt) {
       }
       if (m.wakeTimer > 0) {
         m.wakeTimer = Math.max(0, m.wakeTimer - dt);
+        m.vx = 0;
+        m.vy = 0;
         continue;
       }
       if (!p.hidingLocker && !inSmoke && distToPlayer < 220 && hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs)) {
+        if (m.state !== 'CHASE') m.alertCueTimer = 1.0;
         m.state = 'CHASE';
         m.targetX = p.x;
         m.targetY = p.y;
-        m.stateTimer = Math.max(m.stateTimer, 2.2);
+        m.lastKnownX = p.x;
+        m.lastKnownY = p.y;
+        m.stateTimer = Math.max(m.stateTimer, 2.4);
+        m.reDisguiseCooldown = Math.max(m.reDisguiseCooldown || 0, 6.0);
+        hasActiveContact = true;
       }
-      if (m.state === 'PATROL' && distToPlayer > 280) {
+      if (
+        m.state === 'PATROL' &&
+        !state.extraction.active &&
+        (m.reDisguiseCooldown || 0) <= 0 &&
+        distToPlayer > 300 &&
+        !hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs)
+      ) {
         m.disguised = true;
+        m.vx = 0;
+        m.vy = 0;
+        continue;
       }
     }
 
-    // Watcher Directional Gaze Cone Detection (affected by Stealth/High beam mode & Smoke)
+    // Watcher Directional Gaze Cone Detection (synced live with renderer cone & High Beam dazzle)
     let watcherDazzled = false;
     if (m.type === 'watcher') {
       watcherDazzled =
         beamActive &&
         beamParams.mode === 'high' &&
         pointInCone(m.x, m.y, p.x, p.y, p.aimAngle, effectiveHalfAngle, effectiveRange, activeSegs);
+      m.dazzled = watcherDazzled;
       const detectMult = beamParams.mode === 'stealth' ? 0.52 : beamParams.mode === 'high' ? 1.15 : 1.0;
-      const inGaze = pointInCone(p.x, p.y, m.x, m.y, m.angle, 0.58 * detectMult, 280 * detectMult, activeSegs);
+      const gazeRange = 280 * detectMult;
+      const gazeHalfAngle = 0.58 * detectMult;
+      m.gazeRange = gazeRange;
+      m.gazeHalfAngle = gazeHalfAngle;
+      const inGaze = pointInCone(p.x, p.y, m.x, m.y, m.angle, gazeHalfAngle, gazeRange, activeSegs);
       const canSee =
         !inSmoke &&
         (!p.hidingLocker || m.sawChaseLocker) &&
@@ -2526,23 +2700,31 @@ export function stepSimulation(state, input, dt) {
           (distToPlayer <= 78 && hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs)));
       if (canSee) {
         if (m.state !== 'CHASE') {
+          m.alertCueTimer = 1.25;
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 620, activeSegs);
           emitRipple(state, m.x, m.y, 205, '#c084fc', 'monster', false, { subKind: 'monster_alert' });
           state.events.push({ type: 'monster_alert', monster: m, ...sp });
           state.threatPings.push({ x: m.x, y: m.y, color: '#c084fc', life: 1.5, maxLife: 1.5 });
         }
         m.state = 'CHASE';
+        m.patrolScanTimer = 0;
         m.targetX = p.x;
         m.targetY = p.y;
+        m.lastKnownX = p.x;
+        m.lastKnownY = p.y;
         m.stateTimer = 2.8;
+        hasActiveContact = true;
       }
     } else if (m.type === 'warden') {
       const canSpot =
+        !inSmoke &&
         (!p.hidingLocker || m.sawChaseLocker) &&
-        distToPlayer < (beamActive ? 215 : 135) &&
+        distToPlayer < (beamActive ? 220 : 138) &&
         hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs);
       if (canSpot) {
         if (m.state !== 'CHASE') {
+          m.alertCueTimer = 1.4;
+          m.roarTimer = 0.85;
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 720, activeSegs);
           emitRipple(state, m.x, m.y, 290, '#f43f5e', 'monster', false, { subKind: 'warden_roar' });
           state.events.push({ type: 'warden_roar', ...sp });
@@ -2555,11 +2737,15 @@ export function stepSimulation(state, input, dt) {
         m.state = 'CHASE';
         m.targetX = p.x;
         m.targetY = p.y;
+        m.lastKnownX = p.x;
+        m.lastKnownY = p.y;
         m.stateTimer = 4.2;
+        hasActiveContact = true;
       }
       m.roarCooldown = Math.max(0, (m.roarCooldown ?? 6) - dt);
       if (m.state === 'CHASE' && distToPlayer < 260 && m.roarCooldown <= 0) {
         m.roarCooldown = m.overdrive ? 6.2 : 8.5;
+        m.roarTimer = 0.85;
         const sp = computeSpatial(p.x, p.y, m.x, m.y, 720, activeSegs);
         emitRipple(state, m.x, m.y, m.overdrive ? 360 : 310, '#f43f5e', 'monster', false, { subKind: 'warden_roar' });
         state.shake = Math.max(state.shake, (m.overdrive ? 11 : 9) * sp.distFactor);
@@ -2568,8 +2754,9 @@ export function stepSimulation(state, input, dt) {
         state.events.push({ type: 'warden_roar', ...sp });
       }
     } else if (m.type === 'stalker') {
-      if ((!p.hidingLocker || m.sawChaseLocker) && distToPlayer < 46) {
+      if ((!p.hidingLocker || m.sawChaseLocker) && distToPlayer < 48 && hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs)) {
         if (m.state !== 'CHASE') {
+          m.alertCueTimer = 1.2;
           state.stalkerAlerts += 1;
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 620, activeSegs);
           emitRipple(state, m.x, m.y, 215, '#ef4444', 'monster', false, { subKind: 'monster_alert' });
@@ -2579,7 +2766,10 @@ export function stepSimulation(state, input, dt) {
         m.state = 'CHASE';
         m.targetX = p.x;
         m.targetY = p.y;
+        m.lastKnownX = p.x;
+        m.lastKnownY = p.y;
         m.stateTimer = 2.2;
+        hasActiveContact = true;
       }
     }
 
@@ -2594,7 +2784,7 @@ export function stepSimulation(state, input, dt) {
 
     // If player hid unseen inside a locker during a chase, monster searches around last known position
     if (m.state === 'CHASE' && p.hidingLocker && !m.sawChaseLocker) {
-      enterSearchState(m, state, m.targetX, m.targetY);
+      enterSearchState(m, state, m.lastKnownX ?? m.targetX, m.lastKnownY ?? m.targetY);
     }
 
     const tutMinTx = state.map.isTutorial && p.bagValue === 0 ? 11 : 0;
@@ -2607,21 +2797,25 @@ export function stepSimulation(state, input, dt) {
           m.targetY = p.y;
           m.lastKnownX = p.x;
           m.lastKnownY = p.y;
+          hasActiveContact = true;
         } else if (m.type === 'warden' && !inSmoke && (hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs) || (distToPlayer < 165 && !p.crouching))) {
           m.targetX = p.x;
           m.targetY = p.y;
           m.lastKnownX = p.x;
           m.lastKnownY = p.y;
+          hasActiveContact = true;
         } else if (m.type === 'stalker' && distToPlayer < 130 && !p.crouching) {
           m.targetX = p.x;
           m.targetY = p.y;
           m.lastKnownX = p.x;
           m.lastKnownY = p.y;
+          hasActiveContact = true;
         } else if (m.type === 'lurker' && !inSmoke && distToPlayer < 175 && hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs)) {
           m.targetX = p.x;
           m.targetY = p.y;
           m.lastKnownX = p.x;
           m.lastKnownY = p.y;
+          hasActiveContact = true;
         }
       }
 
@@ -2644,10 +2838,17 @@ export function stepSimulation(state, input, dt) {
 
     if (Math.hypot(m.targetX - m.x, m.targetY - m.y) < 24) {
       if (m.state === 'PATROL') {
-        const wp = pickRandomWalkable(state.map, state.rng || Math.random, tutMinTx);
-        m.targetX = wp.x;
-        m.targetY = wp.y;
-        m.cachedStep = null;
+        if (m.type === 'watcher' && (m.patrolScanTimer || 0) <= 0 && !m._justScannedPatrol) {
+          m.patrolScanTimer = 0.7;
+          m.searchBaseAngle = m.angle || 0;
+          m._justScannedPatrol = true;
+        } else {
+          m._justScannedPatrol = false;
+          const wp = pickRandomWalkable(state.map, state.rng || Math.random, tutMinTx);
+          m.targetX = wp.x;
+          m.targetY = wp.y;
+          m.cachedStep = null;
+        }
       } else if (m.state === 'INVESTIGATE') {
         // Reached heard sound without sighting player -> sweep surrounding area
         enterSearchState(m, state, m.targetX, m.targetY);
@@ -2664,8 +2865,9 @@ export function stepSimulation(state, input, dt) {
         } else {
           m.stateTimer = Math.min(m.stateTimer, 0.9);
         }
-      } else {
-        m.stateTimer = Math.min(m.stateTimer, 1.0);
+      } else if (m.state === 'CHASE' && !hasActiveContact) {
+        // Reached stale last-known position without sighting player -> immediately fan out into SEARCH
+        enterSearchState(m, state, m.targetX, m.targetY);
       }
     }
 
@@ -2692,6 +2894,10 @@ export function stepSimulation(state, input, dt) {
     m.bashing = Boolean(bashingDoor);
     if (bashingDoor) {
       m.stuckTimer = 0;
+      m.vx = 0;
+      m.vy = 0;
+      m.angle = Math.atan2(bashingDoor.y - m.y, bashingDoor.x - m.x);
+      m.visualAngle = lerpAngle(m.visualAngle ?? m.angle, m.angle, 1 - Math.exp(-14 * dt));
       m.bashTimer -= dt;
       if (m.bashTimer <= 0) {
         m.bashTimer = m.type === 'warden' ? 0.65 : 0.9;
@@ -2718,40 +2924,66 @@ export function stepSimulation(state, input, dt) {
           spawnParticles(state, bashingDoor.x, bashingDoor.y, '#ef4444', 14);
         }
       }
+    } else if (m.state === 'PATROL' && m.type === 'watcher' && (m.patrolScanTimer || 0) > 0) {
+      // Watcher pauses at patrol corners to sweep its gaze cone across corridors
+      m.patrolScanTimer = Math.max(0, m.patrolScanTimer - dt);
+      m.vx = 0;
+      m.vy = 0;
+      m.stuckTimer = 0;
+      m.angle = (m.searchBaseAngle || 0) + Math.sin(state.time * 3.8 + m.x * 0.02) * 1.1;
+      m.visualAngle = lerpAngle(m.visualAngle ?? m.angle, m.angle, 1 - Math.exp(-9 * dt));
     } else if (m.state === 'SEARCH' && m.searchPauseTimer > 0) {
       // Head-scanning sweep pause at search point (especially tense for Watchers!)
       m.searchPauseTimer = Math.max(0, m.searchPauseTimer - dt);
+      m.vx = 0;
+      m.vy = 0;
       m.stuckTimer = 0;
       const sweepSpeed = m.type === 'watcher' ? 4.4 : 3.2;
       const sweepSpan = m.type === 'watcher' ? 1.15 : 0.85;
       m.angle = (m.searchBaseAngle || 0) + Math.sin(state.time * sweepSpeed + m.x * 0.03) * sweepSpan;
       m.visualAngle = lerpAngle(m.visualAngle ?? m.angle, m.angle, 1 - Math.exp(-10 * dt));
     } else {
+      const pathOpts = { avoidClosedDoors: m.state === 'PATROL', smooth: true };
       m.pathTimer -= dt;
       if (
         !m.cachedStep ||
         m.pathTimer <= 0 ||
-        Math.hypot(m.cachedStep.x - m.x, m.cachedStep.y - m.y) < 12
+        Math.hypot(m.cachedStep.x - m.x, m.cachedStep.y - m.y) < 14
       ) {
-        m.pathTimer = m.state === 'CHASE' ? 0.22 : m.state === 'SEARCH' ? 0.35 : 0.45;
-        m.cachedStep = bfsNextStep(state.map, m.x, m.y, m.targetX, m.targetY);
+        m.pathTimer = m.state === 'CHASE' ? 0.2 : m.state === 'SEARCH' ? 0.34 : 0.45;
+        m.cachedStep = bfsNextStep(state.map, m.x, m.y, m.targetX, m.targetY, pathOpts);
         if (!m.cachedStep) {
-          // Target is unreachable (e.g. behind locked vault door): advance search or pick reachable waypoint
+          // Target is unreachable (locked vault door or closed door while patrolling): pick reachable waypoint
           if (m.state === 'SEARCH' && m.searchWaypoints && m.searchWaypoints.length > 0) {
             const alt = m.searchWaypoints.shift();
             m.targetX = alt.x;
             m.targetY = alt.y;
+            m.cachedStep = bfsNextStep(state.map, m.x, m.y, m.targetX, m.targetY, pathOpts);
           } else {
-            const wp = pickRandomWalkable(state.map, state.rng || Math.random, tutMinTx);
-            m.targetX = wp.x;
-            m.targetY = wp.y;
+            let foundStep = null;
+            for (let attempt = 0; attempt < 6; attempt++) {
+              const wp = pickRandomWalkable(state.map, state.rng || Math.random, tutMinTx);
+              const candidate = bfsNextStep(state.map, m.x, m.y, wp.x, wp.y, pathOpts);
+              if (candidate) {
+                m.targetX = wp.x;
+                m.targetY = wp.y;
+                foundStep = candidate;
+                break;
+              }
+            }
+            if (!foundStep) {
+              const wp = pickRandomWalkable(state.map, state.rng || Math.random, tutMinTx);
+              m.targetX = wp.x;
+              m.targetY = wp.y;
+              foundStep = bfsNextStep(state.map, m.x, m.y, wp.x, wp.y, { avoidClosedDoors: false, smooth: true });
+            }
             if (m.state !== 'PATROL') {
               m.state = 'PATROL';
               m.stateTimer = 0;
               m.searchWaypoints = [];
             }
+            m.cachedStep = foundStep;
           }
-          m.cachedStep = bfsNextStep(state.map, m.x, m.y, m.targetX, m.targetY);
         }
       }
 
@@ -2764,6 +2996,7 @@ export function stepSimulation(state, input, dt) {
               ? m.searchSpeed || m.patrolSpeed * 1.15
               : m.patrolSpeed;
       if (watcherDazzled) speed *= 0.45;
+      if (m.lungeTimer > 0) speed *= 1.16;
 
       const stepTarget = m.cachedStep || { x: m.x, y: m.y };
       const dx = stepTarget.x - m.x;
@@ -2784,11 +3017,37 @@ export function stepSimulation(state, input, dt) {
             m.trail.shift();
           }
         }
-        const vx = (dx / d) * speed * dt;
-        const vy = (dy / d) * speed * dt;
-        const res = resolveCircleWorldCollision(state.map, m.x + vx, m.y + vy, m.radius);
+
+        // Soft monster-to-monster separation steering so packs flank instead of stacking into one blob
+        let sepX = 0;
+        let sepY = 0;
+        for (const other of state.monsters) {
+          if (other === m || other.disguised) continue;
+          const odx = m.x - other.x;
+          const ody = m.y - other.y;
+          const od = Math.hypot(odx, ody);
+          const minSep = (m.radius + other.radius) * 1.65;
+          if (od > 0.001 && od < minSep) {
+            const push = (minSep - od) / minSep;
+            sepX += (odx / od) * push;
+            sepY += (ody / od) * push;
+          }
+        }
+        let dirX = dx / d + sepX * 0.65;
+        let dirY = dy / d + sepY * 0.65;
+        const dirLen = Math.hypot(dirX, dirY) || 1;
+        dirX /= dirLen;
+        dirY /= dirLen;
+
+        const prevX = m.x;
+        const prevY = m.y;
+        const stepX = dirX * speed * dt;
+        const stepY = dirY * speed * dt;
+        const res = resolveCircleWorldCollision(state.map, m.x + stepX, m.y + stepY, m.radius);
         m.x = res.x;
         m.y = res.y;
+        m.vx = dt > 0 ? (m.x - prevX) / dt : 0;
+        m.vy = dt > 0 ? (m.y - prevY) / dt : 0;
         m.angle = Math.atan2(dy, dx);
         m.visualAngle = lerpAngle(m.visualAngle ?? m.angle, m.angle, 1 - Math.exp(-14 * dt));
 
@@ -2796,7 +3055,7 @@ export function stepSimulation(state, input, dt) {
         const movedSinceCheck = Math.hypot(m.x - (m.lastProgressX ?? m.x), m.y - (m.lastProgressY ?? m.y));
         if (movedSinceCheck < 6) {
           m.stuckTimer = (m.stuckTimer || 0) + dt;
-          if (m.stuckTimer >= 0.85) {
+          if (m.stuckTimer >= 0.75) {
             m.stuckTimer = 0;
             m.lastProgressX = m.x;
             m.lastProgressY = m.y;
@@ -2817,6 +3076,9 @@ export function stepSimulation(state, input, dt) {
           m.lastProgressX = m.x;
           m.lastProgressY = m.y;
         }
+      } else {
+        m.vx = 0;
+        m.vy = 0;
       }
 
       // Monster footsteps emit ripples + directional stereo SFX
@@ -2887,29 +3149,62 @@ export function stepSimulation(state, input, dt) {
       }
     }
 
-    // Hit check -> 1st hit triggers Emergency Rig Shield Arc Shove; 2nd hit triggers 0.62s Jumpscare!
+    // Readable attack lunge windup telegraph + contact check
+    const postMoveDist = Math.hypot(m.x - p.x, m.y - p.y);
     const killDist = m.radius + p.radius - 2;
-    if (distToPlayer < killDist && (!p.hidingLocker || m.sawChaseLocker)) {
+    const canStrikePlayer = (!p.hidingLocker || m.sawChaseLocker) && hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs);
+    if (canStrikePlayer && postMoveDist < killDist + 24 && m.state === 'CHASE') {
+      m.lungeTimer = Math.min(0.28, (m.lungeTimer || 0) + dt);
+    } else {
+      m.lungeTimer = Math.max(0, (m.lungeTimer || 0) - dt * 2.2);
+    }
+
+    const lungeReady = m.lungeTimer >= 0.1 || postMoveDist < killDist * 0.78;
+    if (postMoveDist < killDist && (!p.hidingLocker || m.sawChaseLocker) && lungeReady) {
       if (p.invulnTimer > 0) continue;
       if ((p.hp ?? 2) > 1) {
         p.hp = (p.hp ?? 2) - 1;
-        p.invulnTimer = 1.8;
+        p.invulnTimer = 1.85;
         p.adrenalineTimer = Math.max(p.adrenalineTimer, 2.5);
         p.stamina = p.maxStamina;
         m.stunTimer = 2.4;
         m.frozen = true;
+        m.lungeTimer = 0;
+        m.vx = 0;
+        m.vy = 0;
         m.state = 'PATROL';
+        // Physical Rig Shield arc knockback pushing attacker & nearby threats back cleanly
+        const pushBack = (target, distPx) => {
+          const ka = Math.atan2(target.y - p.y, target.x - p.x);
+          const pushed = resolveCircleWorldCollision(
+            state.map,
+            target.x + Math.cos(ka) * distPx,
+            target.y + Math.sin(ka) * distPx,
+            target.radius
+          );
+          target.x = pushed.x;
+          target.y = pushed.y;
+          target.cachedStep = null;
+        };
+        pushBack(m, 44);
         for (const other of state.monsters) {
-          if (other !== m && Math.hypot(other.x - p.x, other.y - p.y) < 95) {
+          if (other !== m && Math.hypot(other.x - p.x, other.y - p.y) < 105) {
             other.stunTimer = Math.max(other.stunTimer, 1.8);
             other.frozen = true;
+            other.lungeTimer = 0;
+            other.vx = 0;
+            other.vy = 0;
             other.state = 'PATROL';
+            pushBack(other, 34);
           }
         }
-        state.empRings.push({ x: p.x, y: p.y, radius: 12, maxRadius: 130, alpha: 1 });
+        state.hitstopTimer = 0.075;
+        state.shieldFlashTimer = 0.48;
+        state.empRings.push({ x: p.x, y: p.y, radius: 12, maxRadius: 138, alpha: 1 });
         spawnParticles(state, p.x, p.y, '#ef4444', 18);
+        spawnParticles(state, p.x, p.y, '#38bdf8', 12);
         addFloater(state, p.x, p.y, 'RIG SHIELD BLOWN!', '#ef4444');
-        state.shake = 14;
+        state.shake = 15;
         state.events.push({ type: 'emp' });
         state.events.push({
           type: 'radio',
@@ -3131,20 +3426,8 @@ export function hydrateRunState(snap, stats, sectorConfig, inventory = {}, rng =
     cachedSegments: null,
     _bfsScratch: null,
   };
-  // Rebuild wall merged segments from grid
-  const gw = map.gridW || GRID_W;
-  const gh = map.gridH || GRID_H;
-  const segs = [];
-  for (let ty = 0; ty < gh; ty++) {
-    for (let tx = 0; tx < gw; tx++) {
-      if (map.grid[ty][tx] !== 1) continue;
-      if (ty > 0 && map.grid[ty - 1][tx] === 0) segs.push({ x1: tx * TILE, y1: ty * TILE, x2: (tx + 1) * TILE, y2: ty * TILE });
-      if (ty < gh - 1 && map.grid[ty + 1][tx] === 0) segs.push({ x1: tx * TILE, y1: (ty + 1) * TILE, x2: (tx + 1) * TILE, y2: (ty + 1) * TILE });
-      if (tx > 0 && map.grid[ty][tx - 1] === 0) segs.push({ x1: tx * TILE, y1: ty * TILE, x2: tx * TILE, y2: (ty + 1) * TILE });
-      if (tx < gw - 1 && map.grid[ty][tx + 1] === 0) segs.push({ x1: (tx + 1) * TILE, y1: ty * TILE, x2: (tx + 1) * TILE, y2: (ty + 1) * TILE });
-    }
-  }
-  map.segments = segs;
+  // Rebuild merged wall segments using shared map helper for optimal raycast performance
+  rebuildWallSegments(map);
   const st = createRunState(map, sectorConfig, stats, inventory, rng);
   const validSuits = new Set(['scavenger', 'medic', 'engineer', 'hazmat', 'ghost', 'specops']);
   const validBeamModes = new Set(['normal', 'high', 'stealth']);

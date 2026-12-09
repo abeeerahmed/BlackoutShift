@@ -210,3 +210,20 @@ test('sanitizeSave migrates legacy saves with discoveredObjects safely', () => {
   assert.equal(legacy.discoveredObjects.steam_vent_glass, true);
 });
 
+test('sanitizeSave defaults touch controls ON with autoAimWalk and migrates legacy auto safely', () => {
+  const fresh = sanitizeSave(null);
+  assert.equal(fresh.settings.touchControls, 'on');
+  assert.equal(fresh.settings.autoAimWalk, true);
+  assert.equal(fresh.settings.mobileControlsV2, true);
+
+  const legacyAuto = sanitizeSave({ settings: { touchControls: 'auto' } });
+  assert.equal(legacyAuto.settings.touchControls, 'on');
+  assert.equal(legacyAuto.settings.mobileControlsV2, true);
+
+  const explicitAuto = sanitizeSave({ settings: { touchControls: 'auto', mobileControlsV2: true, autoAimWalk: false } });
+  assert.equal(explicitAuto.settings.touchControls, 'auto');
+  assert.equal(explicitAuto.settings.autoAimWalk, false);
+
+  const explicitOff = sanitizeSave({ settings: { touchControls: 'off', mobileControlsV2: true } });
+  assert.equal(explicitOff.settings.touchControls, 'off');
+});

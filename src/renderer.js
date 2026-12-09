@@ -1,5 +1,6 @@
 import { drawSheetCell, drawSheetFrame, getMonsterFrame, getPlayerFrame } from './animator.js';
 import { assets } from './assets.js';
+import { computeFlashlightGlitchState } from './beamGlitch.js';
 import { getBeamParams } from './entities.js';
 import { GRID_W, GRID_H, TILE, getActiveSegments } from './map.js';
 import { computeFlashlightCone, hasLineOfSight, pointInCone } from './raycast.js';
@@ -11,10 +12,8 @@ import {
   getQualityProfile,
   isInCameraBounds,
   makeFlashlightConeKey,
-  makeGazeCacheKey,
   shouldRebuildStaticMapLayer,
   shouldReuseFlashlightCone,
-  shouldReuseGazeCone,
 } from './renderPerf.js';
 import { computeWaveCrests } from './soundWaves.js';
 import { drawArticulatedMonster, drawArticulatedPlayer } from './spriteEngine.js';
@@ -78,6 +77,7 @@ export class GameRenderer {
     this.zoom = 1;
     this.hudSafeTop = 94;
     this.showMinimap = true;
+    this.useExternalMinimap = false;
     this.hazardPattern = null;
     this.grainPattern = null;
     this.floatingTexts = [];
@@ -205,16 +205,54 @@ export class GameRenderer {
           fctx.fillRect(x, y, TILE, TILE);
         }
 
-        if (ty > 0 && map.grid[ty - 1][tx] === 1) {
-          const sg = fctx.createLinearGradient(x, y, x, y + 16);
-          sg.addColorStop(0, 'rgba(0,0,0,0.58)');
+        // 4-sided smooth wall-to-floor ambient occlusion + corner grounding
+        const wallN = ty > 0 && map.grid[ty - 1][tx] === 1;
+        const wallS = ty < gh - 1 && map.grid[ty + 1][tx] === 1;
+        const wallW = tx > 0 && map.grid[ty][tx - 1] === 1;
+        const wallE = tx < gw - 1 && map.grid[ty][tx + 1] === 1;
+        if (wallN) {
+          const sg = fctx.createLinearGradient(x, y, x, y + 18);
+          sg.addColorStop(0, 'rgba(0,0,0,0.66)');
+          sg.addColorStop(0.55, 'rgba(0,0,0,0.22)');
           sg.addColorStop(1, 'rgba(0,0,0,0)');
           fctx.fillStyle = sg;
-          fctx.fillRect(x, y, TILE, 16);
+          fctx.fillRect(x, y, TILE, 18);
+          fctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+          fctx.fillRect(x, y, TILE, 1.5);
         }
-        fctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-        if (tx > 0 && map.grid[ty][tx - 1] === 1) fctx.fillRect(x, y, 7, TILE);
-        if (tx < gw - 1 && map.grid[ty][tx + 1] === 1) fctx.fillRect(x + TILE - 7, y, 7, TILE);
+        if (wallS) {
+          const sg = fctx.createLinearGradient(x, y + TILE, x, y + TILE - 10);
+          sg.addColorStop(0, 'rgba(0,0,0,0.36)');
+          sg.addColorStop(1, 'rgba(0,0,0,0)');
+          fctx.fillStyle = sg;
+          fctx.fillRect(x, y + TILE - 10, TILE, 10);
+        }
+        if (wallW) {
+          const sg = fctx.createLinearGradient(x, y, x + 11, y);
+          sg.addColorStop(0, 'rgba(0,0,0,0.44)');
+          sg.addColorStop(1, 'rgba(0,0,0,0)');
+          fctx.fillStyle = sg;
+          fctx.fillRect(x, y, 11, TILE);
+        }
+        if (wallE) {
+          const sg = fctx.createLinearGradient(x + TILE, y, x + TILE - 11, y);
+          sg.addColorStop(0, 'rgba(0,0,0,0.44)');
+          sg.addColorStop(1, 'rgba(0,0,0,0)');
+          fctx.fillStyle = sg;
+          fctx.fillRect(x + TILE - 11, y, 11, TILE);
+        }
+        // Subtle inner corner AO dabs for exposed diagonal wall corners
+        const drawCornerAo = (cx, cy) => {
+          const cg = fctx.createRadialGradient(cx, cy, 1, cx, cy, 10);
+          cg.addColorStop(0, 'rgba(0,0,0,0.34)');
+          cg.addColorStop(1, 'rgba(0,0,0,0)');
+          fctx.fillStyle = cg;
+          fctx.fillRect(cx - 10, cy - 10, 20, 20);
+        };
+        if (!wallN && !wallW && ty > 0 && tx > 0 && map.grid[ty - 1][tx - 1] === 1) drawCornerAo(x, y);
+        if (!wallN && !wallE && ty > 0 && tx < gw - 1 && map.grid[ty - 1][tx + 1] === 1) drawCornerAo(x + TILE, y);
+        if (!wallS && !wallW && ty < gh - 1 && tx > 0 && map.grid[ty + 1][tx - 1] === 1) drawCornerAo(x, y + TILE);
+        if (!wallS && !wallE && ty < gh - 1 && tx < gw - 1 && map.grid[ty + 1][tx + 1] === 1) drawCornerAo(x + TILE, y + TILE);
       }
     }
 
@@ -250,7 +288,7 @@ export class GameRenderer {
       }
     }
 
-    // 2. Bake 2.5D extruded walls, front bulkhead faces, and top bevel rim
+    // 2. Bake 2.5D extruded walls, front bulkhead faces, and biome-tinted top bevel rim
     const wctx = this.wallStaticCtx;
     wctx.clearRect(0, 0, mapW, mapH);
     wctx.imageSmoothingEnabled = false;
@@ -259,6 +297,14 @@ export class GameRenderer {
     const wallFrontCellW = wallFrontImg ? Math.max(64, Math.floor(wallFrontImg.width / 4)) : 64;
     const wallFrontCellH = wallFrontImg ? wallFrontImg.height : 64;
     const wallFrontDrawH = 22;
+    const rimTint =
+      biome.id === 'hospital'
+        ? 'rgba(186, 230, 253, 0.24)'
+        : biome.id === 'reactor'
+          ? 'rgba(167, 243, 208, 0.24)'
+          : biome.id === 'subway'
+            ? 'rgba(199, 210, 254, 0.24)'
+            : 'rgba(253, 230, 138, 0.22)';
 
     for (let ty = 0; ty < gh; ty++) {
       for (let tx = 0; tx < gw; tx++) {
@@ -266,6 +312,9 @@ export class GameRenderer {
         const x = tx * TILE;
         const y = ty * TILE;
         const hasFloorBelow = ty < gh - 1 && map.grid[ty + 1][tx] === 0;
+        const hasFloorAbove = ty > 0 && map.grid[ty - 1][tx] === 0;
+        const hasFloorLeft = tx > 0 && map.grid[ty][tx - 1] === 0;
+        const hasFloorRight = tx < gw - 1 && map.grid[ty][tx + 1] === 0;
         if (wallTopImg) {
           const sx = (tx % 4) * wallTopCellW;
           const sy = (ty % 4) * wallTopCellH;
@@ -283,7 +332,14 @@ export class GameRenderer {
               TILE,
               wallFrontDrawH
             );
-            wctx.fillStyle = 'rgba(226, 232, 240, 0.22)';
+            // Depth gradient down the front bulkhead face + crisp top lip highlight
+            const fg = wctx.createLinearGradient(x, y + TILE - wallFrontDrawH, x, y + TILE);
+            fg.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
+            fg.addColorStop(0.55, 'rgba(0, 0, 0, 0.06)');
+            fg.addColorStop(1, 'rgba(0, 0, 0, 0.36)');
+            wctx.fillStyle = fg;
+            wctx.fillRect(x, y + TILE - wallFrontDrawH, TILE, wallFrontDrawH);
+            wctx.fillStyle = rimTint;
             wctx.fillRect(x, y + TILE - wallFrontDrawH, TILE, 1.5);
           }
         } else if (procTex) {
@@ -292,6 +348,11 @@ export class GameRenderer {
             wctx.drawImage(procTex.wallFront, x, y + TILE - 16);
           }
         }
+        // Subtle architectural rim bevel on exposed edges facing corridors
+        wctx.fillStyle = rimTint;
+        if (hasFloorAbove) wctx.fillRect(x, y, TILE, 1.2);
+        if (hasFloorLeft) wctx.fillRect(x, y, 1.2, hasFloorBelow ? TILE - wallFrontDrawH : TILE);
+        if (hasFloorRight) wctx.fillRect(x + TILE - 1.2, y, 1.2, hasFloorBelow ? TILE - wallFrontDrawH : TILE);
       }
     }
 
@@ -566,9 +627,41 @@ export class GameRenderer {
       ctx.stroke();
     }
 
+    // Warden roar shockwave ring + overdrive furnace aura
+    if (m.type === 'warden' && (m.roarTimer || 0) > 0) {
+      const rp = Math.max(0, Math.min(1, 1 - m.roarTimer / 0.85));
+      ctx.save();
+      ctx.strokeStyle = `rgba(251, 113, 133, ${(1 - rp) * 0.9})`;
+      ctx.lineWidth = 3.2 - rp * 1.6;
+      ctx.beginPath();
+      ctx.ellipse(mx, my + 2, m.radius + 14 + rp * 54, (m.radius + 10 + rp * 42) * 0.65, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(254, 205, 211, ${(1 - rp) * 0.55})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(mx, my + 2, m.radius + 6 + rp * 34, (m.radius + 4 + rp * 26) * 0.65, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Attack lunge windup telegraph arc (brief readable strike anticipation)
+    const lungeFrac = Math.min(1, (m.lungeTimer || 0) / 0.15);
+    if (lungeFrac > 0.1 && m.stunTimer <= 0 && !m.frozen && !m.disguised) {
+      ctx.save();
+      ctx.translate(mx, my + 2);
+      ctx.rotate(mAng);
+      ctx.strokeStyle = `rgba(244, 63, 94, ${0.45 + lungeFrac * 0.5})`;
+      ctx.lineWidth = 2.4 + lungeFrac * 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, m.radius + 9 + lungeFrac * 6, -0.68, 0.68);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     const chasePulse = m.state === 'CHASE' && m.stunTimer <= 0 && !m.frozen ? Math.sin(time * 13 + mx) : 0;
-    const mScaleX = 1 - Math.abs(chasePulse) * 0.035;
-    const mScaleY = 1 + Math.abs(chasePulse) * 0.05;
+    const lungeBoost = lungeFrac * 0.08;
+    const mScaleX = 1 - Math.abs(chasePulse) * 0.035 + lungeBoost * 0.6;
+    const mScaleY = 1 + Math.abs(chasePulse) * 0.05 + lungeBoost;
     const mTilt = m.state === 'CHASE' && m.stunTimer <= 0 && !m.frozen ? Math.cos(mAng) * 0.06 : 0;
     ctx.translate(mx + shakeX, my + 8 + hoverBob + lungeY - Math.abs(chasePulse) * 1.8);
     ctx.rotate(mTilt);
@@ -585,16 +678,61 @@ export class GameRenderer {
       drawArticulatedMonster(ctx, m, time);
     }
 
-    // Rising furnace ember sparks for The Warden
+    // Rising furnace ember sparks for The Warden (intensifies in Phase 2 Overdrive)
     if (m.type === 'warden' && this.quality !== 'low') {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      for (let i = 0; i < 3; i++) {
-        const ep = (time * 1.6 + i * 0.33) % 1;
-        ctx.fillStyle = `rgba(251, 113, 133, ${(1 - ep) * 0.85})`;
+      const emberCount = m.overdrive ? 5 : 3;
+      for (let i = 0; i < emberCount; i++) {
+        const ep = (time * (m.overdrive ? 2.1 : 1.6) + i * (1 / emberCount)) % 1;
+        ctx.fillStyle = m.overdrive
+          ? `rgba(253, 186, 116, ${(1 - ep) * 0.92})`
+          : `rgba(251, 113, 133, ${(1 - ep) * 0.85})`;
         ctx.beginPath();
-        ctx.arc(Math.sin(time * 4 + i * 2.4) * 10, -24 - ep * 22, 1.8 * (1 - ep * 0.5), 0, Math.PI * 2);
+        ctx.arc(Math.sin(time * 4.5 + i * 2.1) * (m.overdrive ? 15 : 10), -24 - ep * 26, (m.overdrive ? 2.2 : 1.8) * (1 - ep * 0.5), 0, Math.PI * 2);
         ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Frozen Husk crystalline stasis lock + wake-up fracture sparks
+    if (m.type === 'husk' && m.frozen) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.82)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, -34);
+      ctx.lineTo(10, -24);
+      ctx.lineTo(0, -14);
+      ctx.lineTo(-10, -24);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+    } else if (m.type === 'husk' && m.wakeTimer > 0) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(254, 215, 170, 0.9)';
+      ctx.lineWidth = 1.6;
+      for (let k = 0; k < 4; k++) {
+        const a = time * 10 + (k * Math.PI) / 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * 6, -22 + Math.sin(a) * 6);
+        ctx.lineTo(Math.cos(a) * 16, -22 + Math.sin(a) * 16);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Watcher High-Beam dazzle interference sparks
+    if (m.type === 'watcher' && m.dazzled && m.stunTimer <= 0) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.85)';
+      ctx.lineWidth = 1.5;
+      for (let d = 0; d < 3; d++) {
+        const ang = time * 16 + d * 2.1;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(ang) * 7, -24 + Math.sin(ang) * 7);
+        ctx.lineTo(Math.cos(ang + 0.3) * 16, -24 + Math.sin(ang + 0.3) * 14);
+        ctx.stroke();
       }
       ctx.restore();
     }
@@ -617,6 +755,37 @@ export class GameRenderer {
         ctx.lineTo(rx, ry);
         ctx.lineTo(rx * 0.8 + (Math.random() - 0.5) * 6, ry + 6);
         ctx.stroke();
+      }
+    }
+
+    // Diegetic AI awareness cues (! on spot/chase, ? on investigate/search)
+    if (!m.disguised && m.stunTimer <= 0) {
+      const topY = m.type === 'warden' ? -72 : -52;
+      if ((m.alertCueTimer || 0) > 0 || m.state === 'CHASE') {
+        const cueBoost = (m.alertCueTimer || 0) > 0 ? 1 : 0.62;
+        const bob = Math.sin(time * 14) * 1.5;
+        ctx.save();
+        ctx.globalAlpha = cueBoost;
+        ctx.font = '900 13px Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(4, 6, 10, 0.92)';
+        ctx.strokeText('!', 0, topY + bob);
+        ctx.fillStyle = m.type === 'warden' ? '#fb7185' : '#ef4444';
+        ctx.fillText('!', 0, topY + bob);
+        ctx.restore();
+      } else if (m.state === 'INVESTIGATE' || m.state === 'SEARCH') {
+        const bob = Math.sin(time * 6) * 1.5;
+        ctx.save();
+        ctx.globalAlpha = 0.78;
+        ctx.font = '800 12px Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(4, 6, 10, 0.9)';
+        ctx.strokeText('?', 0, topY + bob);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillText('?', 0, topY + bob);
+        ctx.restore();
       }
     }
     ctx.restore();
@@ -1243,15 +1412,40 @@ export class GameRenderer {
       ? '#4ade80'
       : state.bossLockdown?.active
         ? '#fb7185'
-        : 'rgba(255,255,255,0.78)';
-    ctx.font = '700 10px Consolas, monospace';
+        : 'rgba(241, 245, 249, 0.88)';
+    ctx.font = '800 10px Consolas, monospace';
     ctx.textAlign = 'center';
     const liftLabel = !state.extraction.active
       ? (state.bossLockdown?.active ? 'LOCKDOWN: ARM PYLON' : 'EXTRACTION LIFT')
       : state.extraction.stage === 'OPEN'
         ? 'BOARD LIFT NOW!'
         : `HOLD BAY ${state.extraction.timer.toFixed(1)}s`;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = 4;
     ctx.fillText(liftLabel, lift.x, lift.y - 4);
+    ctx.restore();
+
+    // Subtle 4-corner Lift Bay status beacon lamps
+    const cornerCol = state.extraction.active
+      ? (state.extraction.stage === 'OPEN' ? '#4ade80' : '#ef4444')
+      : state.bossLockdown?.active
+        ? '#f43f5e'
+        : p.bagValue >= state.sectorConfig.quota
+          ? '#4ade80'
+          : '#f59e0b';
+    const cornerOffsets = [
+      [lx + 7, ly + 7],
+      [lx + lSize - 7, ly + 7],
+      [lx + 7, ly + lSize - 7],
+      [lx + lSize - 7, ly + lSize - 7],
+    ];
+    ctx.fillStyle = cornerCol;
+    for (const [cx, cy] of cornerOffsets) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     if (state.extraction.active) {
       const totalDur = Math.max(1, state.sectorConfig.extractDuration || 10);
@@ -1482,25 +1676,19 @@ export class GameRenderer {
     }
 
     // Flashlight Cone (cached while player pose, beam params, and segments are unchanged)
-    const envFlic = state.envBeamFlicker || 0;
-    const flickerNoise =
-      state.watcherFlicker > 0.15 && Math.random() < state.watcherFlicker * 0.45
-        ? 0.25 + Math.random() * 0.5
-        : envFlic > 0.1 && Math.random() < envFlic * 0.35
-          ? 0.62 + Math.random() * 0.32
-          : p.battery < 18 && Math.random() < 0.18
-            ? 0.45
-            : 1;
+    const beamGlitch = computeFlashlightGlitchState(state, state.time || 0);
+    state._beamGlitch = beamGlitch;
+    const flickerNoise = beamGlitch.active ? beamGlitch.flickerGain : 1;
 
     const beamParams = getBeamParams(state);
     const beamActive = p.flashlightOn && !p.hidingLocker && p.battery > 0;
-    const effectiveRange = beamParams.range * (0.75 + 0.25 * flickerNoise);
+    const effectiveRange = beamParams.range * (beamGlitch.active ? beamGlitch.rangeScale : 1);
     const effectiveHalfAngle = beamParams.halfAngle;
     const pMoveSpd = Math.hypot(p.vx || 0, p.vy || 0);
     const beamSway = pMoveSpd > 12 && !p.crouching ? Math.sin(p.walkPhase) * (p.sprinting ? 0.026 : 0.014) : 0;
+    const coneAngle = pAim + beamSway + (beamGlitch.active ? beamGlitch.angleJitter : 0);
     let coneVerts = null;
     if (beamActive) {
-      const coneAngle = pAim + beamSway;
       if (
         shouldReuseFlashlightCone(
           this._playerConeCache,
@@ -1753,30 +1941,52 @@ export class GameRenderer {
       }
 
       const visible = inCloseHalo || inCone || inFlare || underCeiling || m.pingTimer > 0;
-      if (visible && m.type === 'watcher' && m.stunTimer <= 0 && isInCameraBounds(mx, my, 260, camBounds)) {
-        // Draw Watcher's eerie raycast violet gaze cone (cached while stationary)
+      if (visible && m.type === 'watcher' && m.stunTimer <= 0 && isInCameraBounds(mx, my, 360, camBounds)) {
+        // Draw Watcher's exact AI-synced raycast gaze cone with animated scan arcs
+        const gazeHalf = m.gazeHalfAngle || 0.58;
+        const gazeRange = m.gazeRange || 250;
         let gazeVerts;
-        if (shouldReuseGazeCone(m._gazeCache, mx, my, mAng, activeSegs)) {
+        if (shouldReuseFlashlightCone(m._gazeCache, mx, my, mAng, gazeHalf, gazeRange, activeSegs)) {
           gazeVerts = m._gazeCache.verts;
         } else {
-          gazeVerts = computeFlashlightCone(mx, my, mAng, 0.58, 250, activeSegs);
+          gazeVerts = computeFlashlightCone(mx, my, mAng, gazeHalf, gazeRange, activeSegs);
           m._gazeCache = {
-            key: makeGazeCacheKey(mx, my, mAng),
+            key: makeFlashlightConeKey(mx, my, mAng, gazeHalf, gazeRange),
             segsRef: activeSegs,
             verts: gazeVerts,
           };
         }
         if (gazeVerts.length > 2) {
           ctx.save();
-          const wg = ctx.createRadialGradient(mx, my, 10, mx, my, 250);
-          wg.addColorStop(0, 'rgba(192, 132, 252, 0.26)');
-          wg.addColorStop(1, 'rgba(192, 132, 252, 0)');
+          const isAlert = m.state === 'CHASE';
+          const isDazzled = Boolean(m.dazzled);
+          const gazeRgb = isAlert
+            ? '244, 63, 94'
+            : isDazzled
+              ? '125, 211, 252'
+              : '192, 132, 252';
+          const baseA = isDazzled ? 0.18 + Math.sin(state.time * 24) * 0.06 : isAlert ? 0.32 : 0.25;
+          const wg = ctx.createRadialGradient(mx, my, 10, mx, my, gazeRange);
+          wg.addColorStop(0, `rgba(${gazeRgb}, ${baseA})`);
+          wg.addColorStop(0.68, `rgba(${gazeRgb}, ${baseA * 0.42})`);
+          wg.addColorStop(1, `rgba(${gazeRgb}, 0)`);
           ctx.fillStyle = wg;
           ctx.beginPath();
           ctx.moveTo(gazeVerts[0].x, gazeVerts[0].y);
           for (let k = 1; k < gazeVerts.length; k++) ctx.lineTo(gazeVerts[k].x, gazeVerts[k].y);
           ctx.closePath();
           ctx.fill();
+
+          // Subtle radar-like scan arcs clipped inside the exact raycast cone
+          ctx.clip();
+          ctx.strokeStyle = `rgba(${gazeRgb}, ${isAlert ? 0.44 : 0.28})`;
+          ctx.lineWidth = 1.25;
+          for (let s = 0; s < 2; s++) {
+            const sweep = ((state.time * (isAlert ? 0.85 : 0.5) + s * 0.5) % 1) * gazeRange;
+            ctx.beginPath();
+            ctx.arc(mx, my, sweep, mAng - gazeHalf, mAng + gazeHalf);
+            ctx.stroke();
+          }
           ctx.restore();
         }
       }
@@ -1882,11 +2092,19 @@ export class GameRenderer {
       this.frameStats.visibleMonsters +
       (state.map?.ceilingLights ? Math.min(8, state.map.ceilingLights.length) : 0);
 
-    // === SOFT VOLUMETRIC DARKNESS MASK ===
+    // === SOFT VOLUMETRIC DARKNESS MASK (Biome-tinted atmospheric shadows) ===
+    const darkTint =
+      biome.id === 'hospital'
+        ? 'rgba(3, 8, 13, 0.992)'
+        : biome.id === 'subway'
+          ? 'rgba(5, 6, 14, 0.992)'
+          : biome.id === 'reactor'
+            ? 'rgba(2, 9, 8, 0.992)'
+            : 'rgba(3, 5, 8, 0.992)';
     dctx.setTransform(this.darkScale, 0, 0, this.darkScale, 0, 0);
     dctx.globalCompositeOperation = 'source-over';
     dctx.clearRect(0, 0, this.viewW, this.viewH);
-    dctx.fillStyle = 'rgba(2, 4, 7, 0.995)';
+    dctx.fillStyle = darkTint;
     dctx.fillRect(0, 0, this.viewW, this.viewH);
 
     dctx.save();
@@ -1896,7 +2114,7 @@ export class GameRenderer {
 
     this._syncExploredMask(map, gw, gh);
     const prevDarkSmooth = dctx.imageSmoothingEnabled;
-    dctx.imageSmoothingEnabled = false;
+    dctx.imageSmoothingEnabled = true;
     dctx.drawImage(this.exploredCanvas, 0, 0, gw * TILE, gh * TILE);
     dctx.imageSmoothingEnabled = prevDarkSmooth;
 
@@ -1913,7 +2131,7 @@ export class GameRenderer {
       }
     }
 
-    const haloRad = p.hidingLocker ? 56 : 96;
+    const haloRad = p.hidingLocker ? 56 : 98;
     const haloGrad = dctx.createRadialGradient(px, py, 12, px, py, haloRad);
     haloGrad.addColorStop(0, 'rgba(0, 0, 0, 0.96)');
     haloGrad.addColorStop(0.58, 'rgba(0, 0, 0, 0.62)');
@@ -1993,7 +2211,7 @@ export class GameRenderer {
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.darkCanvas, 0, 0, this.viewW, this.viewH);
 
-    // Volumetric Flashlight Cone + Dust Motes (supports Operator Beam Skins)
+    // Unified Single-Source Volumetric Flashlight Beam + Wall-Bounce Rim Glow + Dust Motes
     if (coneVerts && coneVerts.length > 2) {
       ctx.save();
       ctx.scale(this.zoom, this.zoom);
@@ -2006,14 +2224,42 @@ export class GameRenderer {
 
       ctx.globalCompositeOperation = 'lighter';
       const beamSkin = custVis.beam;
-      const modeAlpha = beamParams.mode === 'high' ? 1.2 : beamParams.mode === 'stealth' ? 0.56 : 0.92;
+      const modeAlpha = beamParams.mode === 'high' ? 1.18 : beamParams.mode === 'stealth' ? 0.56 : 0.92;
       ctx.globalAlpha = Math.min(1, modeAlpha * flickerNoise);
-      const tint = ctx.createRadialGradient(px, py, 10, px, py, effectiveRange);
+      // Single seamless radial gradient anchored to the exact raycast cone origin (px, py)
+      const tint = ctx.createRadialGradient(px, py, 6, px, py, effectiveRange);
       tint.addColorStop(0, beamSkin.innerRgba);
-      tint.addColorStop(0.56, beamSkin.midRgba);
+      tint.addColorStop(0.45, beamSkin.midRgba);
       tint.addColorStop(1, beamSkin.outerRgba);
       ctx.fillStyle = tint;
       ctx.fillRect(px - effectiveRange, py - effectiveRange, effectiveRange * 2, effectiveRange * 2);
+
+      // Subtle light-bounce rim highlight where flashlight rays terminate on walls
+      if (this.quality !== 'low') {
+        const wallThreshold = effectiveRange * 0.94;
+        ctx.strokeStyle = beamSkin.dustColor || 'rgba(254, 243, 199, 0.48)';
+        ctx.lineWidth = 2.4;
+        ctx.globalAlpha = 0.26 * modeAlpha * flickerNoise;
+        ctx.beginPath();
+        let penDown = false;
+        for (let i = 1; i < coneVerts.length; i++) {
+          const v = coneVerts[i];
+          const prev = coneVerts[i - 1];
+          const dCur = Math.hypot(v.x - px, v.y - py);
+          const dPrev = Math.hypot(prev.x - px, prev.y - py);
+          const segGap = Math.hypot(v.x - prev.x, v.y - prev.y);
+          if (i > 1 && dCur < wallThreshold && dPrev < wallThreshold && segGap < 44) {
+            if (!penDown) {
+              ctx.moveTo(prev.x, prev.y);
+              penDown = true;
+            }
+            ctx.lineTo(v.x, v.y);
+          } else {
+            penDown = false;
+          }
+        }
+        ctx.stroke();
+      }
 
       ctx.fillStyle = beamSkin.dustColor || 'rgba(254, 243, 199, 0.55)';
       for (const m of this.dustMotes) {
@@ -2024,6 +2270,110 @@ export class GameRenderer {
         ctx.arc(mx, my, m.r, 0, Math.PI * 2);
         ctx.fill();
       }
+
+      // Dynamic Low-Battery (<15%) & Electromagnetic Anomaly Beam Glitch FX (strictly clipped to coneVerts)
+      if (beamGlitch.active) {
+        const gt = state.time || 0;
+        const gi = beamGlitch.intensity;
+        const burst = beamGlitch.burstStrength;
+        const isEm = beamGlitch.cause === 'em_anomaly' || beamGlitch.cause === 'both';
+        const perpX = -Math.sin(coneAngle);
+        const perpY = Math.cos(coneAngle);
+
+        // 1. Chromatic aberration split-edge ghosts along the beam
+        const shift = beamGlitch.chromaOffset;
+        if (shift > 0.6) {
+          const splitAlpha = Math.min(0.44, (0.14 + burst * 0.34) * gi);
+          const cyanGrad = ctx.createRadialGradient(
+            px + perpX * shift,
+            py + perpY * shift,
+            8,
+            px + perpX * shift,
+            py + perpY * shift,
+            effectiveRange
+          );
+          cyanGrad.addColorStop(0, isEm ? 'rgba(56, 189, 248, 0.55)' : 'rgba(251, 191, 36, 0.42)');
+          cyanGrad.addColorStop(0.55, isEm ? 'rgba(34, 211, 238, 0.24)' : 'rgba(245, 158, 11, 0.16)');
+          cyanGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.globalAlpha = splitAlpha;
+          ctx.fillStyle = cyanGrad;
+          ctx.fillRect(px - effectiveRange, py - effectiveRange, effectiveRange * 2, effectiveRange * 2);
+
+          const redGrad = ctx.createRadialGradient(
+            px - perpX * shift,
+            py - perpY * shift,
+            8,
+            px - perpX * shift,
+            py - perpY * shift,
+            effectiveRange
+          );
+          redGrad.addColorStop(0, isEm ? 'rgba(192, 132, 252, 0.48)' : 'rgba(239, 68, 68, 0.52)');
+          redGrad.addColorStop(0.55, isEm ? 'rgba(244, 63, 94, 0.22)' : 'rgba(220, 38, 38, 0.2)');
+          redGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.globalAlpha = splitAlpha * 0.92;
+          ctx.fillStyle = redGrad;
+          ctx.fillRect(px - effectiveRange, py - effectiveRange, effectiveRange * 2, effectiveRange * 2);
+        }
+
+        // 2. Sweeping static interference scan-slices & dark voltage dropout bands inside the beam
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(coneAngle);
+        const slices = beamGlitch.sliceCount;
+        for (let s = 0; s < slices; s++) {
+          const seed = Math.sin(gt * (19.3 + s * 6.7) + s * 12.17);
+          const prog = (((gt * (1.8 + s * 0.42) + s * 0.27) % 1) + 1) % 1;
+          const dist = 16 + prog * (effectiveRange * 0.88);
+          const halfSpan = Math.tan(effectiveHalfAngle) * dist + 14;
+          const thick = 2 + Math.abs(seed) * (3 + gi * 4.5);
+          const jitterY = seed * (6 + burst * 14);
+
+          if (s % 2 === 0 && (beamGlitch.dropout || burst > 0.22)) {
+            // Dark signal dropout tear band
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.globalAlpha = Math.min(0.68, 0.24 + burst * 0.42 + (beamGlitch.dropout ? 0.18 : 0));
+            ctx.fillStyle = '#03050a';
+            ctx.fillRect(dist - thick * 0.5, -halfSpan + jitterY, thick, halfSpan * 2);
+          } else {
+            // Bright static noise filament band
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.globalAlpha = Math.min(0.58, 0.16 + gi * 0.24 + burst * 0.26);
+            ctx.fillStyle = isEm
+              ? s % 3 === 0
+                ? '#67e8f9'
+                : '#c084fc'
+              : s % 3 === 0
+                ? '#fde68a'
+                : '#fb7185';
+            ctx.fillRect(dist, -halfSpan * 0.85 + jitterY, Math.max(1.4, thick * 0.45), halfSpan * 1.7);
+          }
+        }
+
+        // 3. Micro electric arcs crackling off the emitter lens during heavy glitch bursts
+        if (burst > 0.24 || beamGlitch.dropout || gi > 0.55) {
+          ctx.globalCompositeOperation = 'lighter';
+          const arcCount = beamGlitch.dropout ? 3 : 2;
+          for (let a = 0; a < arcCount; a++) {
+            const arcPhase = gt * (34 + a * 17) + a * 4.1;
+            const arcLen = 22 + (0.35 + 0.65 * Math.abs(Math.sin(arcPhase))) * Math.min(110, effectiveRange * 0.38);
+            const spread = (Math.sin(arcPhase * 1.7) * 0.55) * effectiveHalfAngle;
+            ctx.strokeStyle = isEm ? 'rgba(103, 232, 249, 0.85)' : 'rgba(253, 224, 71, 0.78)';
+            ctx.lineWidth = 1.2 + gi * 0.7;
+            ctx.globalAlpha = Math.min(0.75, 0.28 + burst * 0.5);
+            ctx.beginPath();
+            ctx.moveTo(6, 0);
+            const segs = 4;
+            for (let k = 1; k <= segs; k++) {
+              const frac = k / segs;
+              const ax = 6 + arcLen * frac;
+              const ay = Math.tan(spread) * ax + Math.sin(arcPhase * 2.9 + k * 5.3) * (5 + gi * 8);
+              ctx.lineTo(ax, ay);
+            }
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
       ctx.restore();
     }
 
@@ -2033,10 +2383,24 @@ export class GameRenderer {
       ctx.scale(this.zoom, this.zoom);
       ctx.translate(ox, oy);
       ctx.globalCompositeOperation = 'lighter';
+      if (ceilingActive) {
+        for (const cl of map.ceilingLights) {
+          if (!cl.lit || cl.lit <= 0.15 || !isInCameraBounds(cl.x, cl.y, cl.r, camBounds)) continue;
+          const cg = ctx.createRadialGradient(cl.x, cl.y, 4, cl.x, cl.y, cl.r * 0.82);
+          cg.addColorStop(0, cl.color || 'rgba(253, 224, 130, 0.16)');
+          cg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.globalAlpha = Math.min(0.45, cl.lit * 0.42);
+          ctx.fillStyle = cg;
+          ctx.beginPath();
+          ctx.arc(cl.x, cl.y, cl.r * 0.82, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
       for (const f of state.flares) {
         if (!isInCameraBounds(f.x, f.y, f.radius, camBounds)) continue;
         const fg = ctx.createRadialGradient(f.x, f.y, 6, f.x, f.y, f.radius * 0.9);
-        fg.addColorStop(0, 'rgba(251, 146, 60, 0.22)');
+        fg.addColorStop(0, 'rgba(251, 146, 60, 0.24)');
         fg.addColorStop(1, 'rgba(251, 146, 60, 0)');
         ctx.fillStyle = fg;
         ctx.beginPath();
@@ -2052,6 +2416,31 @@ export class GameRenderer {
           ctx.fillStyle = tg;
           ctx.beginPath();
           ctx.arc(tm.x, tm.y, 42, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      if (map.objectiveNodes) {
+        for (const node of map.objectiveNodes) {
+          if (node.completed || !isInCameraBounds(node.x, node.y, 56, camBounds)) continue;
+          const og = ctx.createRadialGradient(node.x, node.y, 4, node.x, node.y, 50);
+          og.addColorStop(0, `${node.accent || '#38bdf8'}38`);
+          og.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = og;
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, 50, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      if (map.bossPylons) {
+        for (const pylon of map.bossPylons) {
+          if (pylon.discharged || !isInCameraBounds(pylon.x, pylon.y, 115, camBounds)) continue;
+          const pr = pylon.armed ? 105 : 46;
+          const pg = ctx.createRadialGradient(pylon.x, pylon.y, 6, pylon.x, pylon.y, pr);
+          pg.addColorStop(0, pylon.armed ? 'rgba(56, 189, 248, 0.34)' : 'rgba(251, 191, 36, 0.18)');
+          pg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = pg;
+          ctx.beginPath();
+          ctx.arc(pylon.x, pylon.y, pr, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -2550,7 +2939,44 @@ export class GameRenderer {
       ctx.fillRect(0, 0, this.viewW, this.viewH);
     }
 
-    this._drawMinimap(ctx, state);
+    // Subtle low-HP heartbeat vignette when down to final Rig Shield pip
+    if ((p.hp ?? 2) <= 1 && state.phase === 'PLAYING') {
+      const hpPulse = 0.55 + 0.45 * Math.sin(state.time * 5.2);
+      const lowGrad = ctx.createRadialGradient(
+        this.viewW * 0.5,
+        this.viewH * 0.5,
+        Math.min(this.viewW, this.viewH) * 0.34,
+        this.viewW * 0.5,
+        this.viewH * 0.5,
+        Math.max(this.viewW, this.viewH) * 0.74
+      );
+      lowGrad.addColorStop(0, 'rgba(185, 28, 28, 0)');
+      lowGrad.addColorStop(1, `rgba(185, 28, 28, ${0.22 * hpPulse})`);
+      ctx.fillStyle = lowGrad;
+      ctx.fillRect(0, 0, this.viewW, this.viewH);
+    }
+
+    // Rig Shield discharge impact flash (brief cyan-crimson perimeter arc)
+    if ((state.shieldFlashTimer || 0) > 0) {
+      const sf = Math.max(0, Math.min(1, state.shieldFlashTimer / 0.48));
+      const sGrad = ctx.createRadialGradient(
+        this.viewW * 0.5,
+        this.viewH * 0.5,
+        Math.min(this.viewW, this.viewH) * 0.22,
+        this.viewW * 0.5,
+        this.viewH * 0.5,
+        Math.max(this.viewW, this.viewH) * 0.72
+      );
+      sGrad.addColorStop(0, 'rgba(56, 189, 248, 0)');
+      sGrad.addColorStop(0.7, `rgba(56, 189, 248, ${sf * 0.24})`);
+      sGrad.addColorStop(1, `rgba(244, 63, 94, ${sf * 0.46})`);
+      ctx.fillStyle = sGrad;
+      ctx.fillRect(0, 0, this.viewW, this.viewH);
+    }
+
+    if (!this.useExternalMinimap) {
+      this._drawMinimap(ctx, state);
+    }
 
     // Off-screen directional threat chevrons (alerted Stalker / Watcher / door bash)
     if (state.threatPings && state.threatPings.length > 0) {

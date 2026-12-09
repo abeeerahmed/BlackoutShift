@@ -2,6 +2,15 @@
 // Decoupled from DOM so stat transition thresholds and edge cases are 100% unit-testable.
 
 const CONSUMABLE_KEYS = ['flare', 'emp', 'cell', 'adrenaline', 'sensor', 'smoke'];
+export const BATTERY_LOW_THRESHOLD = 22;
+export const BATTERY_CRITICAL_THRESHOLD = 15;
+
+export function getBatteryHudLevel(batteryPct) {
+  const pct = Math.max(0, Math.round(Number(batteryPct) || 0));
+  if (pct <= BATTERY_CRITICAL_THRESHOLD) return 'critical';
+  if (pct <= BATTERY_LOW_THRESHOLD) return 'low';
+  return 'normal';
+}
 
 export function getCarryWeightTier(carryWeight) {
   const w = Number(carryWeight) || 0;
@@ -14,6 +23,7 @@ export function extractHudSnapshot(player, sectorConfig) {
   const maxStam = Math.max(1, Number(player.maxStamina) || 100);
   const stamPct = Math.round(((Number(player.stamina) || 0) / maxStam) * 100);
   const batPct = Math.round(Number(player.battery) || 0);
+  const batLevel = getBatteryHudLevel(batPct);
   const bagValue = Math.round(Number(player.bagValue) || 0);
   const quota = Math.max(1, Math.round(Number(sectorConfig?.quota) || 1));
   const inv = player.inventory || {};
@@ -27,7 +37,9 @@ export function extractHudSnapshot(player, sectorConfig) {
     quotaMet: bagValue >= quota,
     decoys: Math.max(0, Math.round(Number(player.decoys) || 0)),
     batPct,
-    batLow: batPct <= 22,
+    batLevel,
+    batLow: batLevel !== 'normal',
+    batCritical: batLevel === 'critical',
     stamPct,
     stamLow: Boolean(player.sneakExhausted) || stamPct <= 22,
     hp: Math.round(player.hp ?? 2),
@@ -96,9 +108,15 @@ export function computeHudStatChanges(prev, player, sectorConfig) {
     });
   }
 
-  // 5. Battery meter (continuous drain/recharge — pulse on meaningful steps or low-threshold crossing)
+  // 5. Battery meter (continuous drain/recharge — pulse on meaningful steps or low/critical-threshold crossing)
   const batDelta = cur.batPct - prev.batAnchor;
-  if (cur.batLow && !prev.batLow) {
+  if (cur.batCritical && !prev.batCritical) {
+    events.push({ key: 'battery', dir: 'down' });
+    nextState.batAnchor = cur.batPct;
+  } else if (!cur.batCritical && prev.batCritical) {
+    events.push({ key: 'battery', dir: 'up' });
+    nextState.batAnchor = cur.batPct;
+  } else if (cur.batLow && !prev.batLow) {
     events.push({ key: 'battery', dir: 'down' });
     nextState.batAnchor = cur.batPct;
   } else if (!cur.batLow && prev.batLow) {

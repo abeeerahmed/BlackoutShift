@@ -89,21 +89,75 @@
     </div>
   </header>
 
+  <!-- Real-Time Tactical Minimap Overlay -->
+  <aside id="minimapHud" class="minimap-hud hidden" aria-label="Real-Time Tactical Minimap" data-testid="minimap-hud" data-visible="true" data-zoom="sector" data-nearby-count="0" data-threat-level="clear">
+    <div class="minimap-panel">
+      <div class="minimap-head">
+        <div class="minimap-title-group">
+          <span class="minimap-title">RADAR</span>
+          <span id="minimapStatus" class="minimap-status">CLEAR</span>
+        </div>
+        <div class="minimap-actions">
+          <button id="btnMinimapZoom" class="minimap-ctrl-btn" type="button" title="Toggle Zoom (1x / 2x)" aria-label="Zoom minimap onto nearby area" aria-pressed="false">1×</button>
+          <button id="btnMinimapHide" class="minimap-ctrl-btn" type="button" title="Hide Minimap (Key M)" aria-label="Hide Minimap">−</button>
+        </div>
+      </div>
+      <canvas id="minimapCanvas" class="minimap-canvas" width="332" height="224" aria-label="Facility radar showing player position and nearby monsters"></canvas>
+    </div>
+    <button id="btnMinimapReopen" class="minimap-reopen hidden" type="button" title="Show Minimap (Key M)" aria-label="Show Minimap">RADAR</button>
+  </aside>
+
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <!-- Tactile Mobile Pack Drawer with 3D PNG Icons -->
-  <div id="packContainer" class="pack-container hidden">
-    <div id="quickBar" class="quick-bar hidden">
-      <button class="q-slot" data-use="flare" type="button"><span class="sprite-ico sprite-ico-xs ico-fx" style="--idx:0;"></span>FLARE <span id="qFlare">0</span></button>
-      <button class="q-slot" data-use="emp" type="button"><span class="sprite-ico sprite-ico-xs ico-props" style="--idx:13;"></span>EMP <span id="qEmp">0</span></button>
-      <button class="q-slot" data-use="cell" type="button"><span class="sprite-ico sprite-ico-xs ico-items" style="--idx:4;"></span>CELL <span id="qCell">0</span></button>
-      <button class="q-slot" data-use="adrenaline" type="button"><span class="sprite-ico sprite-ico-xs ico-items" style="--idx:1;"></span>ADREN <span id="qAdren">0</span></button>
-      <button class="q-slot" data-use="sensor" type="button"><span class="sprite-ico sprite-ico-xs ico-props" style="--idx:12;"></span>RADAR <span id="qSensor">0</span></button>
-      <button class="q-slot" data-use="smoke" type="button"><span class="sprite-ico sprite-ico-xs ico-fx" style="--idx:5;"></span>SMOKE <span id="qSmoke">0</span></button>
-      <button id="btnQuickDrop" class="q-slot q-drop" type="button">DROP</button>
+  <!-- Minecraft-Style Front Inventory Hotbar -->
+  <div id="packContainer" class="pack-container hidden" role="toolbar" aria-label="Field Gadget Hotbar">
+    <div id="quickBar" class="quick-bar mc-hotbar">
+      <button class="q-slot" data-use="flare" type="button" title="Flare Stick (Key 1)" aria-label="Use Flare Stick">
+        <span class="slot-key" aria-hidden="true">1</span>
+        <img class="slot-art" src="./assets/gadget_flare.png" alt="" draggable="false" />
+        <span class="slot-name" aria-hidden="true">FLARE</span>
+        <span id="qFlare" class="slot-count">0</span>
+      </button>
+      <button class="q-slot" data-use="emp" type="button" title="EMP Charge (Key 2)" aria-label="Use EMP Charge">
+        <span class="slot-key" aria-hidden="true">2</span>
+        <img class="slot-art" src="./assets/gadget_emp.png" alt="" draggable="false" />
+        <span class="slot-name" aria-hidden="true">EMP</span>
+        <span id="qEmp" class="slot-count">0</span>
+      </button>
+      <button class="q-slot" data-use="cell" type="button" title="Spare Battery Cell (Key 3)" aria-label="Use Spare Cell">
+        <span class="slot-key" aria-hidden="true">3</span>
+        <img class="slot-art" src="./assets/gadget_cell.png" alt="" draggable="false" />
+        <span class="slot-name" aria-hidden="true">CELL</span>
+        <span id="qCell" class="slot-count">0</span>
+      </button>
+      <button class="q-slot" data-use="adrenaline" type="button" title="Adrenaline Shot (Key 4)" aria-label="Use Adrenaline">
+        <span class="slot-key" aria-hidden="true">4</span>
+        <img class="slot-art" src="./assets/gadget_adrenaline.png" alt="" draggable="false" />
+        <span class="slot-name" aria-hidden="true">ADREN</span>
+        <span id="qAdren" class="slot-count">0</span>
+      </button>
+      <button class="q-slot" data-use="sensor" type="button" title="Motion Radar Sensor (Key 5)" aria-label="Deploy Radar Sensor">
+        <span class="slot-key" aria-hidden="true">5</span>
+        <img class="slot-art" src="./assets/gadget_sensor.png" alt="" draggable="false" />
+        <span class="slot-name" aria-hidden="true">RADAR</span>
+        <span id="qSensor" class="slot-count">0</span>
+      </button>
+      <button class="q-slot" data-use="smoke" type="button" title="Smoke Canister (Key 6)" aria-label="Deploy Smoke Canister">
+        <span class="slot-key" aria-hidden="true">6</span>
+        <img class="slot-art" src="./assets/gadget_smoke.png" alt="" draggable="false" />
+        <span class="slot-name" aria-hidden="true">SMOKE</span>
+        <span id="qSmoke" class="slot-count">0</span>
+      </button>
+      <span class="hotbar-sep" aria-hidden="true"></span>
+      <button id="btnQuickDrop" class="q-slot q-drop" type="button" title="Drop Heaviest Loot (Key X)" aria-label="Drop Heaviest Loot">
+        <span class="slot-key" aria-hidden="true">X</span>
+        <svg class="slot-drop-svg" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span class="slot-name" aria-hidden="true">DROP</span>
+      </button>
     </div>
-    <button id="btnPackToggle" class="pack-toggle" type="button">PACK ▲</button>
   </div>
 
   <!-- Pro Mobile Landscape Controller (Auto-Aim Walk Stick + 3D Tactile Buttons) -->
@@ -227,7 +281,7 @@
 
           <div class="lobby-cta-stack">
             <button id="btnResumeRun" class="cta-resume hidden" type="button">RESUME SAVED SHIFT</button>
-            <button id="btnStartRun" class="cta-play" type="button">PLAY SECTOR 01</button>
+            <button id="btnStartRun" class="cta-play" type="button" data-start="true">PLAY SECTOR 01</button>
           </div>
         </div>
       </div>
@@ -437,13 +491,13 @@
             </div>
             <div class="intel-card">
               <h3>TACTICAL BUTTONS &amp; BEAM</h3>
-              <p><strong>LIGHT:</strong> Toggle flashlight • <strong>STD/HIGH/STLT:</strong> Tap top-right beam chip • <strong>BOLT:</strong> Lure Stalkers • <strong>SONAR:</strong> Ping foes through walls • <strong>PACK ▲:</strong> Use gadgets.</p>
+              <p><strong>LIGHT:</strong> Toggle flashlight • <strong>STD/HIGH/STLT:</strong> Tap top-right beam chip • <strong>BOLT:</strong> Lure Stalkers • <strong>SONAR:</strong> Ping foes through walls • <strong>HOTBAR:</strong> Tap bottom slots to use gadgets.</p>
             </div>
           </div>
         </div>
 
         <div id="guideItemsPane" class="guide-pane hidden">
-          <h3 class="section-lbl">PACK GADGETS (TAP PACK ▲)</h3>
+          <h3 class="section-lbl">HOTBAR GADGETS (BOTTOM INVENTORY BAR)</h3>
           <div class="pack-gadget-grid">
             <div class="pack-gadget-card">
               <span class="pack-gadget-art"><img src="./assets/gadget_flare.png" alt="Flare Stick" /></span>
@@ -587,55 +641,154 @@
     </div>
   </section>
 
-  <!-- Settings Overlay -->
-  <section id="settingsOverlay" class="overlay hidden">
-    <div class="panel">
-      <div class="tag-row">
-        <span class="hazard-tag">RIG CONFIGURATION</span>
-        <span class="bank-tag">AUDIO / DISPLAY / TOUCH</span>
+  <!-- Hardware Console Settings Overlay -->
+  <section id="settingsOverlay" class="overlay hidden" aria-label="Settings">
+    <div class="panel settings-deck">
+      <div class="settings-head">
+        <div>
+          <h2>Settings</h2>
+          <p class="settings-sub">Controls, audio mix, and display</p>
+        </div>
+        <button id="btnCloseSettingsTop" class="settings-x" type="button" aria-label="Close Settings">✕</button>
       </div>
-      <h2>SYSTEM SETTINGS</h2>
-      <div class="settings-list">
-        <div class="setting-row">
-          <div><strong>Graphics Quality</strong><small>Lighting resolution &amp; atmospheric shaders</small></div>
-          <button id="setQuality" class="hud-btn" type="button">HIGH</button>
+
+      <div class="settings-tabs" role="tablist" aria-label="Settings Categories">
+        <button id="tabSetControls" class="settings-tab active" type="button" role="tab" aria-selected="true">Controls</button>
+        <button id="tabSetAudio" class="settings-tab" type="button" role="tab" aria-selected="false">Audio</button>
+        <button id="tabSetDisplay" class="settings-tab" type="button" role="tab" aria-selected="false">Display</button>
+      </div>
+
+      <div class="settings-body">
+        <div id="settingsControlsPane" class="settings-pane" role="tabpanel">
+          <div class="set-item">
+            <div class="set-copy">
+              <strong>Touch Controls</strong>
+              <small>On-screen walk stick and thumb action buttons</small>
+            </div>
+            <div id="segTouchControls" class="seg-control" role="group" aria-label="Touch Controls Mode">
+              <button type="button" class="seg-opt" data-val="on">ON</button>
+              <button type="button" class="seg-opt" data-val="auto">AUTO</button>
+              <button type="button" class="seg-opt" data-val="off">OFF</button>
+            </div>
+          </div>
+
+          <div class="set-item">
+            <div class="set-copy">
+              <strong>Auto-Rotate Light</strong>
+              <small>Flashlight smoothly follows your walking direction</small>
+            </div>
+            <button id="setAutoAimWalk" class="hw-switch" type="button" role="switch" aria-checked="true">
+              <span class="hw-switch-track"><span class="hw-switch-thumb"></span></span>
+              <span class="hw-switch-lbl">ON</span>
+            </button>
+          </div>
+
+          <div class="set-item">
+            <div class="set-copy">
+              <strong>Left-Handed Layout</strong>
+              <small>Mirrors walk stick and thumb action cluster</small>
+            </div>
+            <button id="setLeftHanded" class="hw-switch" type="button" role="switch" aria-checked="false">
+              <span class="hw-switch-track"><span class="hw-switch-thumb"></span></span>
+              <span class="hw-switch-lbl">OFF</span>
+            </button>
+          </div>
+
+          <div class="set-item">
+            <div class="set-copy">
+              <strong>Haptic Vibration</strong>
+              <small>Tactile feedback on pickups, alerts, and impacts</small>
+            </div>
+            <button id="setHaptics" class="hw-switch" type="button" role="switch" aria-checked="true">
+              <span class="hw-switch-track"><span class="hw-switch-thumb"></span></span>
+              <span class="hw-switch-lbl">ON</span>
+            </button>
+          </div>
         </div>
-        <div class="setting-row">
-          <div><strong>SFX Volume</strong><small>Footsteps, sonar, alarms &amp; gadgets</small></div>
-          <input id="setSfxVol" type="range" min="0" max="100" value="80" />
+
+        <div id="settingsAudioPane" class="settings-pane hidden" role="tabpanel">
+          <div class="set-item set-item-slider">
+            <div class="set-copy">
+              <strong>Sound Effects</strong>
+              <small>Footsteps, sonar pings, alarms, and gadgets</small>
+            </div>
+            <div class="hw-fader-wrap">
+              <input id="setSfxVol" class="hw-range" type="range" min="0" max="100" value="90" aria-label="Sound Effects Volume" />
+              <span id="valSfxVol" class="hw-fader-val">90%</span>
+            </div>
+          </div>
+
+          <div class="set-item set-item-slider">
+            <div class="set-copy">
+              <strong>Ambient Drone</strong>
+              <small>Facility hum and proximity tension</small>
+            </div>
+            <div class="hw-fader-wrap">
+              <input id="setAmbVol" class="hw-range" type="range" min="0" max="100" value="70" aria-label="Ambient Volume" />
+              <span id="valAmbVol" class="hw-fader-val">70%</span>
+            </div>
+          </div>
+
+          <div class="set-item set-item-slider">
+            <div class="set-copy">
+              <strong>Horror Music</strong>
+              <small>Adaptive stealth-to-chase score</small>
+            </div>
+            <div class="hw-fader-wrap">
+              <input id="setMusicVol" class="hw-range" type="range" min="0" max="100" value="55" aria-label="Horror Music Volume" />
+              <span id="valMusicVol" class="hw-fader-val">55%</span>
+            </div>
+          </div>
+
+          <div class="set-item">
+            <div class="set-copy">
+              <strong>HQ Radio Comms</strong>
+              <small>Voice alerts for boss, shield, and lift arrivals</small>
+            </div>
+            <button id="setRadioComms" class="hw-switch" type="button" role="switch" aria-checked="true">
+              <span class="hw-switch-track"><span class="hw-switch-thumb"></span></span>
+              <span class="hw-switch-lbl">ON</span>
+            </button>
+          </div>
         </div>
-        <div class="setting-row">
-          <div><strong>Ambient Drone</strong><small>Industrial hum &amp; proximity tension</small></div>
-          <input id="setAmbVol" type="range" min="0" max="100" value="70" />
-        </div>
-        <div class="setting-row">
-          <div><strong>Horror Music</strong><small>Adaptive stealth-to-chase synth score</small></div>
-          <input id="setMusicVol" type="range" min="0" max="100" value="55" />
-        </div>
-        <div class="setting-row">
-          <div><strong>HQ Radio Comms</strong><small>Walkie-talkie alerts on boss, shield &amp; lift</small></div>
-          <button id="setRadioComms" class="hud-btn" type="button">ON</button>
-        </div>
-        <div class="setting-row">
-          <div><strong>Touch Controls</strong><small>Auto-hides on desktop mouse &amp; keyboard (AUTO / ON / OFF)</small></div>
-          <button id="setTouchControls" class="hud-btn" type="button">AUTO</button>
-        </div>
-        <div class="setting-row">
-          <div><strong>Left-Handed Touch</strong><small>Mirrors mobile thumb arc &amp; pack drawer</small></div>
-          <button id="setLeftHanded" class="hud-btn" type="button">OFF</button>
-        </div>
-        <div class="setting-row">
-          <div><strong>Haptic Vibration</strong><small>Mobile vibration on grabs, alerts &amp; hits</small></div>
-          <button id="setHaptics" class="hud-btn" type="button">ON</button>
-        </div>
-        <div class="setting-row">
-          <div><strong>FPS Counter</strong><small>Show live frame-rate badge in corner</small></div>
-          <button id="setFps" class="hud-btn" type="button">OFF</button>
+
+        <div id="settingsDisplayPane" class="settings-pane hidden" role="tabpanel">
+          <div class="set-item set-item-stack">
+            <div class="set-copy">
+              <strong>Graphics Quality</strong>
+              <small>Lighting resolution, rim glow, and atmospheric particles</small>
+            </div>
+            <div id="segQuality" class="seg-control seg-control-4" role="group" aria-label="Graphics Quality">
+              <button type="button" class="seg-opt" data-val="low">LOW</button>
+              <button type="button" class="seg-opt" data-val="med">MED</button>
+              <button type="button" class="seg-opt" data-val="high">HIGH</button>
+              <button type="button" class="seg-opt" data-val="ultra">ULTRA</button>
+            </div>
+          </div>
+
+          <div class="set-item">
+            <div class="set-copy">
+              <strong>FPS Readout</strong>
+              <small>Show live frame rate in the top corner</small>
+            </div>
+            <button id="setFps" class="hw-switch" type="button" role="switch" aria-checked="false">
+              <span class="hw-switch-track"><span class="hw-switch-thumb"></span></span>
+              <span class="hw-switch-lbl">OFF</span>
+            </button>
+          </div>
+
+          <div class="set-item set-item-danger">
+            <div class="set-copy">
+              <strong>Local Save Data</strong>
+              <small>Erase unlocked operators, upgrades, and sector progress</small>
+            </div>
+            <button id="btnResetSave" class="btn-danger-outline" type="button">Reset Save</button>
+          </div>
         </div>
       </div>
-      <div class="panel-actions">
-        <button id="btnResetSave" class="btn-danger-outline" type="button">WIPE SAVE</button>
-        <button id="btnCloseSettings" class="btn-primary" type="button">SAVE &amp; CLOSE</button>
+
+      <div class="settings-foot">
+        <button id="btnCloseSettings" class="btn-primary" type="button">Done</button>
       </div>
     </div>
   </section>

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'blackout-shift-v28';
+const CACHE_NAME = 'blackout-shift-v30';
 
 const PRECACHE_URLS = [
   './',
@@ -9,6 +9,7 @@ const PRECACHE_URLS = [
   './src/assets.js',
   './src/audio.js',
   './src/audioSynth.js',
+  './src/beamGlitch.js',
   './src/controlMode.js',
   './src/customization.js',
   './src/dailyQuests.js',
@@ -22,6 +23,7 @@ const PRECACHE_URLS = [
   './src/main.js',
   './src/map.js',
   './src/metaModalsManager.js',
+  './src/minimap.js',
   './src/missionsManager.js',
   './src/performanceMonitor.js',
   './src/raycast.js',

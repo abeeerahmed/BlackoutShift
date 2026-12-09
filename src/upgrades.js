@@ -472,7 +472,9 @@ const DEFAULT_SAVE = {
     ambVol: 0.7,
     musicVol: 0.55,
     radioComms: true,
-    touchControls: 'auto',
+    touchControls: 'on',
+    autoAimWalk: true,
+    mobileControlsV2: true,
     leftHanded: false,
     haptics: true,
     showFps: false,
@@ -668,7 +670,12 @@ export function sanitizeSave(parsed, dateKey = undefined) {
       ambVol: ps.ambVol !== undefined ? safeUnitNum(ps.ambVol, DEFAULT_SAVE.settings.ambVol) : DEFAULT_SAVE.settings.ambVol,
       musicVol: ps.musicVol !== undefined ? safeUnitNum(ps.musicVol, DEFAULT_SAVE.settings.musicVol) : DEFAULT_SAVE.settings.musicVol,
       radioComms: ps.radioComms !== false,
-      touchControls: normalizeTouchControlsPref(ps.touchControls),
+      touchControls:
+        ps.mobileControlsV2 || (ps.touchControls !== undefined && ps.touchControls !== 'auto')
+          ? normalizeTouchControlsPref(ps.touchControls)
+          : DEFAULT_SAVE.settings.touchControls,
+      autoAimWalk: ps.autoAimWalk !== false,
+      mobileControlsV2: true,
       leftHanded: Boolean(ps.leftHanded),
       haptics: ps.haptics !== false,
       showFps: Boolean(ps.showFps),

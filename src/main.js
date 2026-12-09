@@ -1,8 +1,7 @@
 import { ensureAssetsForSector, loadGameAssets, loadOperatorSuitAsset } from './assets.js';
 import { audio } from './audio.js';
+import { computeFlashlightGlitchState } from './beamGlitch.js';
 import {
-  cycleTouchControlsPref,
-  formatTouchControlsLabel,
   getLobbyControlsHint,
   normalizeTouchControlsPref,
   resolveTouchControlsActive,
@@ -13,6 +12,7 @@ import {
   dropHeaviestLoot,
   hydrateRunState,
   performInteract,
+  quickFlipAim,
   serializeRunState,
   stepSimulation,
   throwDecoyBolt,
@@ -31,6 +31,7 @@ import { createHudManager } from './hudManager.js';
 import { createInputManager } from './inputManager.js';
 import { generateMap, generateTutorialMap } from './map.js';
 import { createMetaModalsManager } from './metaModalsManager.js';
+import { createMinimapOverlay } from './minimap.js';
 import { createMissionsManager } from './missionsManager.js';
 import { createPerformanceMonitor } from './performanceMonitor.js';
 import { GameRenderer } from './renderer.js';
@@ -97,10 +98,11 @@ const radioText = document.getElementById('radioText');
 const hidingBanner = document.getElementById('hidingBanner');
 const toastEl = document.getElementById('toast');
 
-// Pack Drawer & Beam Mode
+// Front Inventory Hotbar & Beam Mode
 const packContainer = document.getElementById('packContainer');
 const quickBar = document.getElementById('quickBar');
 const btnPackToggle = document.getElementById('btnPackToggle');
+const btnQuickDrop = document.getElementById('btnQuickDrop');
 const btnBeamMode = document.getElementById('btnBeamMode');
 const qFlare = document.getElementById('qFlare');
 const qEmp = document.getElementById('qEmp');
@@ -245,17 +247,28 @@ const bestiaryGrid = document.getElementById('bestiaryGrid');
 const achievementsGrid = document.getElementById('achievementsGrid');
 const btnCloseCodex = document.getElementById('btnCloseCodex');
 
-const setQuality = document.getElementById('setQuality');
+const tabSetControls = document.getElementById('tabSetControls');
+const tabSetAudio = document.getElementById('tabSetAudio');
+const tabSetDisplay = document.getElementById('tabSetDisplay');
+const settingsControlsPane = document.getElementById('settingsControlsPane');
+const settingsAudioPane = document.getElementById('settingsAudioPane');
+const settingsDisplayPane = document.getElementById('settingsDisplayPane');
+const segQuality = document.getElementById('segQuality');
+const segTouchControls = document.getElementById('segTouchControls');
+const setAutoAimWalk = document.getElementById('setAutoAimWalk');
 const setSfxVol = document.getElementById('setSfxVol');
 const setAmbVol = document.getElementById('setAmbVol');
 const setMusicVol = document.getElementById('setMusicVol');
+const valSfxVol = document.getElementById('valSfxVol');
+const valAmbVol = document.getElementById('valAmbVol');
+const valMusicVol = document.getElementById('valMusicVol');
 const setRadioComms = document.getElementById('setRadioComms');
-const setTouchControls = document.getElementById('setTouchControls');
 const setLeftHanded = document.getElementById('setLeftHanded');
 const setHaptics = document.getElementById('setHaptics');
 const setFps = document.getElementById('setFps');
 const btnResetSave = document.getElementById('btnResetSave');
 const btnCloseSettings = document.getElementById('btnCloseSettings');
+const btnCloseSettingsTop = document.getElementById('btnCloseSettingsTop');
 const btnPauseSettings = document.getElementById('btnPauseSettings');
 
 const deathBank = document.getElementById('deathBank');
@@ -268,6 +281,12 @@ const btnShareDeath = document.getElementById('btnShareDeath');
 // Touch & Pause Controls
 const touchControls = document.getElementById('touchControls');
 const touchPadLayer = document.getElementById('touchPadLayer');
+const minimapHud = document.getElementById('minimapHud');
+const minimapCanvas = document.getElementById('minimapCanvas');
+const minimapStatus = document.getElementById('minimapStatus');
+const btnMinimapZoom = document.getElementById('btnMinimapZoom');
+const btnMinimapHide = document.getElementById('btnMinimapHide');
+const btnMinimapReopen = document.getElementById('btnMinimapReopen');
 const btnMapToggle = document.getElementById('btnMapToggle');
 const btnPauseLeftHand = document.getElementById('btnPauseLeftHand');
 const btnMute = document.getElementById('btnMute');
@@ -295,6 +314,24 @@ const btnTouchCrouch = document.getElementById('btnTouchCrouch');
 const touchCrouchVal = document.getElementById('touchCrouchVal');
 const btnTouchSprint = document.getElementById('btnTouchSprint');
 
+renderer.useExternalMinimap = true;
+const minimapOverlay = createMinimapOverlay({
+  container: minimapHud,
+  canvas: minimapCanvas,
+  statusEl: minimapStatus,
+  zoomBtn: btnMinimapZoom,
+  hideBtn: btnMinimapHide,
+  reopenBtn: btnMinimapReopen,
+  onVisibilityChange: (vis) => {
+    renderer.showMinimap = vis;
+    syncSettingsLabels();
+  },
+  onUiTap: (accent) => audio.playUiTap(accent),
+});
+if (minimapHud) {
+  minimapHud.addEventListener('pointerdown', (e) => e.stopPropagation());
+}
+
 let save = loadSave();
 loadGameAssets({ suitId: save.equippedSuit || 'scavenger', biomeId: 'bunker' });
 let currentSector = 1;
@@ -320,6 +357,48 @@ function detectTouchCapabilities() {
   return { hasCoarsePointer, hasTouchPoints };
 }
 
+function setHardwareSwitch(btn, isOn) {
+  if (!btn) return;
+  const on = Boolean(isOn);
+  btn.setAttribute('aria-checked', on ? 'true' : 'false');
+  btn.classList.toggle('is-on', on);
+  const lbl = btn.querySelector('.hw-switch-lbl');
+  if (lbl) lbl.textContent = on ? 'ON' : 'OFF';
+}
+
+function setSegmentedValue(groupEl, activeVal) {
+  if (!groupEl) return;
+  groupEl.querySelectorAll('.seg-opt').forEach((opt) => {
+    const match = opt.dataset.val === activeVal;
+    opt.classList.toggle('active', match);
+    opt.setAttribute('aria-pressed', match ? 'true' : 'false');
+  });
+}
+
+function syncRangeSlider(inputEl, readoutEl, unitVal) {
+  if (!inputEl) return;
+  const pct = Math.max(0, Math.min(100, Math.round(unitVal * 100)));
+  inputEl.value = String(pct);
+  inputEl.style.setProperty('--val', `${pct}%`);
+  if (readoutEl) readoutEl.textContent = `${pct}%`;
+}
+
+function switchSettingsTab(tabKey = 'controls') {
+  const tabs = [
+    ['controls', tabSetControls, settingsControlsPane],
+    ['audio', tabSetAudio, settingsAudioPane],
+    ['display', tabSetDisplay, settingsDisplayPane],
+  ];
+  for (const [key, tabBtn, pane] of tabs) {
+    const active = key === tabKey;
+    if (tabBtn) {
+      tabBtn.classList.toggle('active', active);
+      tabBtn.setAttribute('aria-selected', active ? 'true' : 'false');
+    }
+    if (pane) pane.classList.toggle('hidden', !active);
+  }
+}
+
 function syncTouchModeUI() {
   const pref = normalizeTouchControlsPref(save.settings?.touchControls);
   const { hasCoarsePointer, hasTouchPoints } = detectTouchCapabilities();
@@ -331,9 +410,7 @@ function syncTouchModeUI() {
   });
   touchEnabled = nextTouch;
   document.body.classList.toggle('touch-mode', touchEnabled);
-  if (setTouchControls) {
-    setTouchControls.textContent = formatTouchControlsLabel(pref);
-  }
+  setSegmentedValue(segTouchControls, pref);
   if (titleStats) {
     titleStats.textContent = `Extractions: ${save.totalExtracts} • ${getLobbyControlsHint(touchEnabled)}`;
   }
@@ -353,7 +430,7 @@ function vibrate(pattern) {
 }
 
 function clearCoachHighlights() {
-  for (const el of [joyMove, btnTouchUse, btnTouchCrouch, btnTouchDecoy, btnPackToggle]) {
+  for (const el of [joyMove, btnTouchUse, btnTouchCrouch, btnTouchDecoy, quickBar, btnPackToggle]) {
     if (el) el.classList.remove('coach-highlight');
   }
 }
@@ -407,6 +484,8 @@ const hudManager = createHudManager({
     coachDots,
     btnTouchDecoy,
     btnPackToggle,
+    quickBar,
+    btnQuickDrop,
     extractBanner,
     extractSparks,
     extractText,
@@ -451,7 +530,7 @@ const inputManager = createInputManager({
   btnTouchSonar,
   btnTouchCrouch,
   btnTouchSprint,
-  btnQuickDrop: document.getElementById('btnQuickDrop'),
+  btnQuickDrop,
   btnBeamMode,
   getRunState: () => runState,
   getRenderer: () => renderer,
@@ -460,6 +539,7 @@ const inputManager = createInputManager({
     triggerFlashlight,
     cycleBeamMode,
     performInteract,
+    quickFlipAim,
     throwDecoyBolt,
     triggerSonar,
     dropHeaviestLoot,
@@ -470,34 +550,43 @@ const inputManager = createInputManager({
     playToggle: (on) => audio.playToggle(on),
     playUiTap: (accent) => audio.playUiTap(accent),
     toggleMinimap: () => {
-      renderer.showMinimap = !renderer.showMinimap;
-      syncSettingsLabels();
+      minimapOverlay.toggleVisible();
+    },
+    onTitleStart: () => {
+      if (!titleOverlay.classList.contains('hidden')) {
+        startSector(1, false);
+      }
     },
     onEscape: () => {
       if (!sectorMapOverlay.classList.contains('hidden')) {
         sectorMapOverlay.classList.add('hidden');
         refreshTitleUI();
         titleOverlay.classList.remove('hidden');
+        syncBodyState();
         return;
       }
       if (!missionsOverlay.classList.contains('hidden')) {
         missionsOverlay.classList.add('hidden');
         refreshTitleUI();
         titleOverlay.classList.remove('hidden');
+        syncBodyState();
         return;
       }
       if (!guideOverlay.classList.contains('hidden')) {
         guideOverlay.classList.add('hidden');
         if (worldObjectsManager.getGuideReturnTo() === 'pause') pauseOverlay.classList.remove('hidden');
+        syncBodyState();
         return;
       }
       if (safeRoomOverlay && !safeRoomOverlay.classList.contains('hidden')) {
         safeRoomManager.closeSafeRoom();
+        syncBodyState();
         return;
       }
       if (!settingsOverlay.classList.contains('hidden')) {
         settingsOverlay.classList.add('hidden');
         if (settingsReturnTo === 'pause') pauseOverlay.classList.remove('hidden');
+        syncBodyState();
         return;
       }
       togglePause();
@@ -514,15 +603,16 @@ function applySettings() {
   audio.setVolumes(s.sfxVol ?? 0.9, s.ambVol ?? 0.7, s.musicVol ?? 0.55);
   document.body.classList.toggle('left-handed', Boolean(s.leftHanded));
 
-  setQuality.textContent = (s.graphics || 'high').toUpperCase();
-  setSfxVol.value = String(Math.round((s.sfxVol ?? 0.9) * 100));
-  setAmbVol.value = String(Math.round((s.ambVol ?? 0.7) * 100));
-  if (setMusicVol) setMusicVol.value = String(Math.round((s.musicVol ?? 0.55) * 100));
-  if (setRadioComms) setRadioComms.textContent = s.radioComms !== false ? 'ON' : 'OFF';
+  setSegmentedValue(segQuality, s.graphics || 'high');
+  syncRangeSlider(setSfxVol, valSfxVol, s.sfxVol ?? 0.9);
+  syncRangeSlider(setAmbVol, valAmbVol, s.ambVol ?? 0.7);
+  syncRangeSlider(setMusicVol, valMusicVol, s.musicVol ?? 0.55);
+  setHardwareSwitch(setRadioComms, s.radioComms !== false);
+  setHardwareSwitch(setAutoAimWalk, s.autoAimWalk !== false);
   syncTouchModeUI();
-  setLeftHanded.textContent = s.leftHanded ? 'ON' : 'OFF';
-  setHaptics.textContent = s.haptics !== false ? 'ON' : 'OFF';
-  setFps.textContent = s.showFps ? 'ON' : 'OFF';
+  setHardwareSwitch(setLeftHanded, Boolean(s.leftHanded));
+  setHardwareSwitch(setHaptics, s.haptics !== false);
+  setHardwareSwitch(setFps, Boolean(s.showFps));
 }
 
 function hideAllOverlays() {
@@ -545,6 +635,7 @@ function hideAllOverlays() {
 
 function setGameplayChromeVisible(visible) {
   hud.classList.toggle('hidden', !visible);
+  if (minimapHud) minimapHud.classList.toggle('hidden', !visible);
   packContainer.classList.toggle('hidden', !visible);
   touchControls.classList.toggle('hidden', !visible);
   if (!visible) {
@@ -556,14 +647,28 @@ function setGameplayChromeVisible(visible) {
   }
 }
 
+function syncBodyState() {
+  let stateName = 'title';
+  if (!deathOverlay.classList.contains('hidden') || runState?.phase === 'DEAD') {
+    stateName = 'gameover';
+  } else if (runState && (runState.phase === 'PLAYING' || runState.phase === 'DYING')) {
+    stateName = runState.paused ? 'paused' : 'playing';
+  }
+  document.body.dataset.state = stateName;
+}
+
 function togglePause(forceState = null) {
   if (!runState || runState.phase !== 'PLAYING') return;
   runState.paused = forceState !== null ? forceState : !runState.paused;
   pauseOverlay.classList.toggle('hidden', !runState.paused);
   audio.setAmbient(!runState.paused);
+  if (runState.paused) {
+    audio.updateFlashlightStatic(null, 0.016);
+  }
   if (runState.paused && currentSector > 0) {
     saveMidRun(serializeRunState(runState));
   }
+  syncBodyState();
 }
 
 function syncSettingsLabels() {
@@ -822,6 +927,7 @@ function refreshTitleUI() {
   btnDailyRun.textContent = dailyDone ? `DAILY ($${save.dailyBest.score})` : 'DAILY SHIFT';
   titleStats.textContent = `Extractions: ${save.totalExtracts} • ${getLobbyControlsHint(touchEnabled)}`;
   syncSettingsLabels();
+  syncBodyState();
 }
 
 function playTransition(cfg) {
@@ -873,6 +979,7 @@ function startSector(sectorNum, daily = false) {
   hideAllOverlays();
   setGameplayChromeVisible(true);
   syncSettingsLabels();
+  syncBodyState();
   pauseContractLine.textContent = `${cfg.sector === 0 ? 'TUTORIAL' : `S${String(cfg.sector).padStart(2, '0')}`} • ${cfg.contract.name}`;
   audio.playElevatorDescent();
   playTransition(cfg);
@@ -919,6 +1026,7 @@ function resumeSavedShift() {
   hideAllOverlays();
   setGameplayChromeVisible(true);
   syncSettingsLabels();
+  syncBodyState();
   pauseContractLine.textContent = `${cfg.sector === 0 ? 'TUTORIAL' : `S${String(cfg.sector).padStart(2, '0')}`} • ${cfg.contract.name}`;
   showToast(`Resumed Sector ${String(currentSector).padStart(2, '0')} ($${runState.player.bagValue})`, 3.0);
 }
@@ -935,6 +1043,7 @@ function showDeathScreen() {
     (runState && runState.deathReason) ||
     'Killed in the dark. All unextracted bag loot was lost.';
   deathOverlay.classList.remove('hidden');
+  syncBodyState();
 }
 
 function updateHUD() {
@@ -1257,11 +1366,15 @@ function handleEvents(events) {
       clearMidRun();
       const prevSector = currentSector;
       const cfg = runState.sectorConfig;
-      const encounteredRareIds = Array.from(runState.encounteredRareVariants || []);
+      const encounteredRareEntries = Array.from(runState.encounteredRareVariants || []);
+      const encounteredRareIds = [];
       let rareEncounterBounty = 0;
-      for (const vid of encounteredRareIds) {
+      for (const entry of encounteredRareEntries) {
+        const vid = typeof entry === 'string' ? entry : entry?.variantId;
+        if (!vid) continue;
+        encounteredRareIds.push(vid);
         const spec = RARE_VARIANT_LIST.find((v) => v.variantId === vid);
-        if (spec) rareEncounterBounty += spec.bounty || 0;
+        rareEncounterBounty += Number(entry?.bounty ?? spec?.bounty ?? 0);
       }
       const obj = runState.facilityObjective;
       const rewards = calculateExtractionRewards({
@@ -1405,6 +1518,7 @@ function handleEvents(events) {
       evaluateAchievements(earned, prevSector);
       writeSave(save);
       renderShop('EXTRACTED');
+      syncBodyState();
     } else if (ev.type === 'dead') {
       clearMidRun();
       save.streak = 0;
@@ -1415,7 +1529,9 @@ function handleEvents(events) {
         save.recoveredDocuments[docId] = true;
       }
       if (!save.rareEncounters) save.rareEncounters = {};
-      for (const vid of runState.encounteredRareVariants || []) {
+      for (const entry of runState.encounteredRareVariants || []) {
+        const vid = typeof entry === 'string' ? entry : entry?.variantId;
+        if (!vid) continue;
         if (!save.rareEncounters[vid]) save.rareEncounters[vid] = { seen: 0, survived: 0 };
         save.rareEncounters[vid].seen += 1;
       }
@@ -1458,12 +1574,27 @@ const simLoop = createFixedTimestepLoop({
     if (runState && runState.phase === 'PLAYING' && !runState.paused) {
       const closeness = Math.max(0, 1 - (runState.closestMonsterDist || 999) / 360);
       audio.updateTension(closeness);
+      const beamGlitch = computeFlashlightGlitchState(runState, runState.time || 0);
+      audio.updateFlashlightStatic(beamGlitch, fixedDt);
+      if (document.body.dataset.beamGlitch !== beamGlitch.cause) {
+        document.body.dataset.beamGlitch = beamGlitch.cause;
+      }
+      const roundedIntensity = beamGlitch.active ? beamGlitch.intensity.toFixed(2) : '0';
+      if (document.body.dataset.beamGlitchIntensity !== roundedIntensity) {
+        document.body.dataset.beamGlitchIntensity = roundedIntensity;
+      }
       if (currentSector > 0) {
         autosaveTimer += fixedDt;
         if (autosaveTimer >= 6) {
           autosaveTimer = 0;
           saveMidRun(serializeRunState(runState));
         }
+      }
+    } else {
+      audio.updateFlashlightStatic(null, fixedDt);
+      if (document.body.dataset.beamGlitch !== 'none') {
+        document.body.dataset.beamGlitch = 'none';
+        document.body.dataset.beamGlitchIntensity = '0';
       }
     }
     frameSimMsAccum += performance.now() - simStart;
@@ -1476,6 +1607,7 @@ const simLoop = createFixedTimestepLoop({
       renderer.perfSummary = perfMonitor.getSummary();
     }
     renderer.render(runState, renderDt);
+    minimapOverlay.render(runState, performance.now() / 1000);
     const renderMs = performance.now() - renderStart;
 
     let hudMs = 0;
@@ -1581,8 +1713,7 @@ if (btnSkipTutorial) {
 
 // UI & Pause Buttons
 btnMapToggle.addEventListener('click', () => {
-  renderer.showMinimap = !renderer.showMinimap;
-  syncSettingsLabels();
+  minimapOverlay.toggleVisible();
 });
 
 if (btnPauseLeftHand) {
@@ -1762,11 +1893,23 @@ btnCloseCodex.addEventListener('click', () => {
 function openSettingsModal(returnTo) {
   settingsReturnTo = returnTo;
   resetConfirmPending = false;
-  btnResetSave.textContent = 'WIPE SAVE';
+  if (btnResetSave) btnResetSave.textContent = 'Reset Save';
+  switchSettingsTab('controls');
   applySettings();
   if (returnTo === 'title') hideAllOverlays();
   else pauseOverlay.classList.add('hidden');
   settingsOverlay.classList.remove('hidden');
+}
+
+function closeSettingsModal() {
+  settingsOverlay.classList.add('hidden');
+  if (settingsReturnTo === 'pause' && runState && runState.phase === 'PLAYING') {
+    pauseOverlay.classList.remove('hidden');
+  } else {
+    hideAllOverlays();
+    refreshTitleUI();
+    titleOverlay.classList.remove('hidden');
+  }
 }
 
 btnOpenGuide.addEventListener('click', () => {
@@ -1798,13 +1941,39 @@ btnCloseGuide.addEventListener('click', () => {
 btnOpenSettings.addEventListener('click', () => openSettingsModal('title'));
 btnPauseSettings.addEventListener('click', () => openSettingsModal('pause'));
 
-setQuality.addEventListener('click', () => {
-  const order = ['ultra', 'high', 'med', 'low'];
-  const next = order[(order.indexOf(save.settings.graphics || 'high') + 1) % order.length];
-  save.settings.graphics = next;
-  writeSave(save);
-  applySettings();
-});
+if (tabSetControls) tabSetControls.addEventListener('click', () => switchSettingsTab('controls'));
+if (tabSetAudio) tabSetAudio.addEventListener('click', () => switchSettingsTab('audio'));
+if (tabSetDisplay) tabSetDisplay.addEventListener('click', () => switchSettingsTab('display'));
+
+if (segQuality) {
+  segQuality.querySelectorAll('.seg-opt').forEach((opt) => {
+    opt.addEventListener('click', () => {
+      save.settings.graphics = opt.dataset.val || 'high';
+      writeSave(save);
+      audio.playUiTap(true);
+      applySettings();
+    });
+  });
+}
+if (segTouchControls) {
+  segTouchControls.querySelectorAll('.seg-opt').forEach((opt) => {
+    opt.addEventListener('click', () => {
+      save.settings.touchControls = normalizeTouchControlsPref(opt.dataset.val);
+      save.settings.mobileControlsV2 = true;
+      writeSave(save);
+      audio.playUiTap(true);
+      applySettings();
+    });
+  });
+}
+if (setAutoAimWalk) {
+  setAutoAimWalk.addEventListener('click', () => {
+    save.settings.autoAimWalk = save.settings.autoAimWalk === false;
+    writeSave(save);
+    audio.playToggle(save.settings.autoAimWalk);
+    applySettings();
+  });
+}
 setSfxVol.addEventListener('input', () => {
   save.settings.sfxVol = Number(setSfxVol.value) / 100;
   writeSave(save);
@@ -1826,55 +1995,44 @@ if (setRadioComms) {
   setRadioComms.addEventListener('click', () => {
     save.settings.radioComms = save.settings.radioComms === false;
     writeSave(save);
-    applySettings();
-  });
-}
-if (setTouchControls) {
-  setTouchControls.addEventListener('click', () => {
-    save.settings.touchControls = cycleTouchControlsPref(save.settings.touchControls);
-    writeSave(save);
+    audio.playToggle(save.settings.radioComms);
     applySettings();
   });
 }
 setLeftHanded.addEventListener('click', () => {
   save.settings.leftHanded = !save.settings.leftHanded;
   writeSave(save);
+  audio.playToggle(save.settings.leftHanded);
   applySettings();
 });
 setHaptics.addEventListener('click', () => {
   save.settings.haptics = save.settings.haptics === false;
   writeSave(save);
+  audio.playToggle(save.settings.haptics);
   applySettings();
 });
 setFps.addEventListener('click', () => {
   save.settings.showFps = !save.settings.showFps;
   writeSave(save);
+  audio.playToggle(save.settings.showFps);
   applySettings();
 });
 btnResetSave.addEventListener('click', () => {
   if (!resetConfirmPending) {
     resetConfirmPending = true;
-    btnResetSave.textContent = 'CLICK AGAIN TO WIPE';
+    btnResetSave.textContent = 'Confirm Reset';
     return;
   }
   save = resetSave();
   clearMidRun();
   resetConfirmPending = false;
-  btnResetSave.textContent = 'WIPE SAVE';
+  btnResetSave.textContent = 'Reset Save';
   applySettings();
   refreshTitleUI();
   showToast('Save data wiped.', 2.6);
 });
-btnCloseSettings.addEventListener('click', () => {
-  settingsOverlay.classList.add('hidden');
-  if (settingsReturnTo === 'pause' && runState && runState.phase === 'PLAYING') {
-    pauseOverlay.classList.remove('hidden');
-  } else {
-    hideAllOverlays();
-    refreshTitleUI();
-    titleOverlay.classList.remove('hidden');
-  }
-});
+btnCloseSettings.addEventListener('click', closeSettingsModal);
+if (btnCloseSettingsTop) btnCloseSettingsTop.addEventListener('click', closeSettingsModal);
 
 btnNextSector.addEventListener('click', () => startSector(currentSector, false));
 
@@ -1933,8 +2091,17 @@ window.__BLACKOUT_PERF__ = {
 };
 
 if (urlParams.get('autostart') === '1') {
-  const reqSec = Math.max(0, Math.min(8, Number(urlParams.get('sector') || 1) || 1));
+  const rawSec = urlParams.get('sector');
+  const parsedSec = rawSec !== null && rawSec !== '' ? Number(rawSec) : 1;
+  const reqSec = Number.isFinite(parsedSec) ? Math.max(0, Math.min(8, parsedSec)) : 1;
   startSector(reqSec, false);
+  const rawBat = urlParams.get('battery');
+  if (rawBat !== null && rawBat !== '' && runState?.player) {
+    const parsedBat = Number(rawBat);
+    if (Number.isFinite(parsedBat)) {
+      runState.player.battery = Math.max(1, Math.min(100, parsedBat));
+    }
+  }
 }
 
 requestAnimationFrame(tick);

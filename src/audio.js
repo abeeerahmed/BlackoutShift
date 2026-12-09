@@ -39,6 +39,12 @@ class SoundEngine {
     this.distortionCurves = new Map();
     this.gestureUnlocked = false;
     this._pendingRunAudioPack = false;
+    this.beamStaticGain = null;
+    this.beamStaticFilter = null;
+    this.beamStaticHumGain = null;
+    this.beamStaticNodes = null;
+    this.beamCrackleCooldown = 0;
+    this.flashlightStaticLevel = 0;
     this.audioDiagnostics = {
       failed: [],
       loadedKeys: [],
@@ -509,6 +515,15 @@ class SoundEngine {
       );
       if (!active && this.tensionGain) {
         this.tensionGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.12);
+      }
+      if (!active) {
+        this.flashlightStaticLevel = 0;
+        if (this.beamStaticGain) {
+          this.beamStaticGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.06);
+        }
+        if (this.beamStaticHumGain) {
+          this.beamStaticHumGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.06);
+        }
       }
     }
   }
@@ -1950,6 +1965,127 @@ class SoundEngine {
     g.connect(out);
     o.start(t);
     o.stop(t + 0.96);
+  }
+
+  updateFlashlightStatic(glitchState, dt = 0.016) {
+    const active = Boolean(glitchState && glitchState.active && (glitchState.staticGain || 0) > 0.01);
+    const level = active ? Math.max(0, Math.min(1, glitchState.staticGain)) : 0;
+    this.flashlightStaticLevel = level;
+    if (this.beamCrackleCooldown > 0) {
+      this.beamCrackleCooldown = Math.max(0, this.beamCrackleCooldown - dt);
+    }
+
+    if (!this.ctx || this.ctx.state !== 'running' || !this.sfxBus) return;
+
+    const shouldAudible = active && !this.muted && this.ambientRunning && this.sfxVol > 0.01;
+    const now = this.ctx.currentTime;
+
+    if (shouldAudible && !this.beamStaticNodes && this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      src.loop = true;
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 2500;
+      bp.Q.value = 2.1;
+
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 620;
+
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0;
+
+      src.connect(bp);
+      bp.connect(hp);
+      hp.connect(gain);
+      gain.connect(this.sfxBus);
+      src.start();
+
+      // Subtle 112Hz electromagnetic coil buzz for EM anomalies
+      const humOsc = this.ctx.createOscillator();
+      humOsc.type = 'sawtooth';
+      humOsc.frequency.value = 112;
+      const humLp = this.ctx.createBiquadFilter();
+      humLp.type = 'lowpass';
+      humLp.frequency.value = 260;
+      const humGain = this.ctx.createGain();
+      humGain.gain.value = 0;
+
+      humOsc.connect(humLp);
+      humLp.connect(humGain);
+      humGain.connect(this.sfxBus);
+      humOsc.start();
+
+      this.beamStaticNodes = [src, humOsc];
+      this.beamStaticFilter = bp;
+      this.beamStaticGain = gain;
+      this.beamStaticHumGain = humGain;
+    }
+
+    if (this.beamStaticGain) {
+      const targetStatic = shouldAudible ? (0.018 + level * 0.072) : 0;
+      this.beamStaticGain.gain.setTargetAtTime(targetStatic, now, shouldAudible ? 0.045 : 0.07);
+    }
+    if (this.beamStaticFilter && shouldAudible) {
+      const isEm = glitchState.cause === 'em_anomaly' || glitchState.cause === 'both';
+      const baseFreq = isEm ? 2900 : 1950;
+      const sweep = (glitchState.burstStrength || 0) * (isEm ? 1450 : 750);
+      this.beamStaticFilter.frequency.setTargetAtTime(baseFreq + sweep, now, 0.04);
+    }
+    if (this.beamStaticHumGain) {
+      const emLevel = shouldAudible ? Math.max(glitchState.emIntensity || 0, glitchState.cause === 'both' ? 0.5 : 0) : 0;
+      this.beamStaticHumGain.gain.setTargetAtTime(emLevel * 0.028, now, 0.06);
+    }
+
+    if (shouldAudible && glitchState.crackleTrigger && this.beamCrackleCooldown <= 0) {
+      this.playFlashlightCrackle(glitchState.intensity || level, glitchState.cause);
+      const rate = 1 - Math.min(0.75, (glitchState.intensity || 0) * 0.65);
+      this.beamCrackleCooldown = 0.08 + rate * 0.16 + Math.random() * 0.07;
+    }
+  }
+
+  playFlashlightCrackle(intensity = 0.5, cause = 'low_battery') {
+    if (!this._canPlay() || !this.noiseBuffer) return;
+    const t = this.ctx.currentTime;
+    const lvl = Math.max(0.15, Math.min(1, intensity));
+    const isEm = cause === 'em_anomaly' || cause === 'both';
+
+    // Crisp filtered static pop burst
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(isEm ? 3400 + Math.random() * 1400 : 2100 + Math.random() * 900, t);
+    bp.Q.value = isEm ? 3.2 : 2.0;
+
+    const g = this.ctx.createGain();
+    const dur = 0.024 + lvl * 0.036;
+    const peak = (0.045 + lvl * 0.095) * (isEm ? 1.1 : 0.95);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(peak, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.sfxBus);
+    src.start(t, Math.random() * 1.4, dur + 0.01);
+
+    // Subtle electrical filament snap / EM chirp
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = isEm ? 'sawtooth' : 'square';
+    const startF = isEm ? 1480 + Math.random() * 680 : 540 + Math.random() * 240;
+    osc.frequency.setValueAtTime(startF, t);
+    osc.frequency.exponentialRampToValueAtTime(startF * 0.42, t + dur * 0.85);
+    og.gain.setValueAtTime(0.001, t);
+    og.gain.linearRampToValueAtTime(peak * 0.28, t + 0.003);
+    og.gain.exponentialRampToValueAtTime(0.001, t + dur * 0.9);
+    osc.connect(og);
+    og.connect(this.sfxBus);
+    osc.start(t);
+    osc.stop(t + dur + 0.01);
   }
 }
 
