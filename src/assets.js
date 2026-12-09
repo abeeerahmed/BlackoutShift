@@ -99,7 +99,13 @@ export async function loadGameAssets() {
     flSubway,
     flReactor,
     wallTop,
+    wallTopHospital,
+    wallTopSubway,
+    wallTopReactor,
     wallFront,
+    wallFrontHospital,
+    wallFrontSubway,
+    wallFrontReactor,
     propsSheet,
     itemsSheet,
     playerSheet,
@@ -126,7 +132,13 @@ export async function loadGameAssets() {
     loadImage('./assets/floor_subway.png'),
     loadImage('./assets/floor_reactor.png'),
     loadImage('./assets/wall_top.png'),
+    loadImage('./assets/wall_top_hospital.png'),
+    loadImage('./assets/wall_top_subway.png'),
+    loadImage('./assets/wall_top_reactor.png'),
     loadImage('./assets/wall_front.png'),
+    loadImage('./assets/wall_front_hospital.png'),
+    loadImage('./assets/wall_front_subway.png'),
+    loadImage('./assets/wall_front_reactor.png'),
     loadImage('./assets/props_sheet.png'),
     loadImage('./assets/items_sheet.png'),
     loadImage('./assets/player_sheet.png'),
@@ -159,16 +171,16 @@ export async function loadGameAssets() {
   if (wallTop) {
     assets.wallsTop.training = wallTop;
     assets.wallsTop.bunker = wallTop;
-    assets.wallsTop.hospital = makeTinted(wallTop, '#0284c7', 0.45, 0.14);
-    assets.wallsTop.subway = makeTinted(wallTop, '#4f46e5', 0.4, 0.22);
-    assets.wallsTop.reactor = makeTinted(wallTop, '#10b981', 0.42, 0.18);
+    assets.wallsTop.hospital = wallTopHospital || makeTinted(wallTop, '#0284c7', 0.45, 0.14);
+    assets.wallsTop.subway = wallTopSubway || makeTinted(wallTop, '#4f46e5', 0.4, 0.22);
+    assets.wallsTop.reactor = wallTopReactor || makeTinted(wallTop, '#10b981', 0.42, 0.18);
   }
   if (wallFront) {
     assets.wallsFront.training = wallFront;
     assets.wallsFront.bunker = wallFront;
-    assets.wallsFront.hospital = makeTinted(wallFront, '#0284c7', 0.45, 0.14);
-    assets.wallsFront.subway = makeTinted(wallFront, '#4f46e5', 0.4, 0.22);
-    assets.wallsFront.reactor = makeTinted(wallFront, '#10b981', 0.42, 0.18);
+    assets.wallsFront.hospital = wallFrontHospital || makeTinted(wallFront, '#0284c7', 0.45, 0.14);
+    assets.wallsFront.subway = wallFrontSubway || makeTinted(wallFront, '#4f46e5', 0.4, 0.22);
+    assets.wallsFront.reactor = wallFrontReactor || makeTinted(wallFront, '#10b981', 0.42, 0.18);
   }
 
   assets.propsSheet = propsSheet;

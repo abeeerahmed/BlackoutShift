@@ -1,4 +1,4 @@
-const CACHE_NAME = 'blackout-shift-v17';
+const CACHE_NAME = 'blackout-shift-v21';
 
 const PRECACHE_URLS = [
   './',
@@ -20,6 +20,7 @@ const PRECACHE_URLS = [
   './src/spriteEngine.js',
   './src/textures.js',
   './src/upgrades.js',
+  './src/worldObjectsGuide.js',
   './assets/icon.png',
   './assets/icon-192.png',
   './assets/icon-512.png',
@@ -49,7 +50,13 @@ const PRECACHE_URLS = [
   './assets/floor_subway.png',
   './assets/floor_reactor.png',
   './assets/wall_top.png',
+  './assets/wall_top_hospital.png',
+  './assets/wall_top_subway.png',
+  './assets/wall_top_reactor.png',
   './assets/wall_front.png',
+  './assets/wall_front_hospital.png',
+  './assets/wall_front_subway.png',
+  './assets/wall_front_reactor.png',
   './assets/props_sheet.png',
   './assets/items_sheet.png',
   './assets/player_sheet.png',
@@ -70,6 +77,16 @@ const PRECACHE_URLS = [
   './assets/lurker_sheet.png',
   './assets/warden_sheet.png',
   './assets/fx_sheet.png',
+  './assets/obj_keycard.png',
+  './assets/obj_cctv.png',
+  './assets/obj_shock_trap.png',
+  './assets/obj_steam_vent.png',
+  './assets/gadget_flare.png',
+  './assets/gadget_emp.png',
+  './assets/gadget_cell.png',
+  './assets/gadget_adrenaline.png',
+  './assets/gadget_sensor.png',
+  './assets/gadget_smoke.png',
 ];
 
 self.addEventListener('install', (event) => {

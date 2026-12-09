@@ -71,35 +71,90 @@ export function drawSheetCell(
 
 export function getMonsterFrame(monster, time) {
   const ang = Number.isFinite(monster.visualAngle) ? monster.visualAngle : monster.angle || 0;
+  const cosA = Math.cos(ang);
+  const flipX = cosA < -0.12;
+  const speed = Math.hypot(monster.vx || 0, monster.vy || 0);
+  const moving =
+    speed >= 6 ||
+    monster.state === 'PATROL' ||
+    monster.state === 'INVESTIGATE' ||
+    monster.state === 'SEARCH';
+
+  if (monster.type === 'stalker') {
+    if (monster.bashing) {
+      return { row: 3, col: Math.floor(time * 12) % 6, flipX };
+    }
+    if (monster.stunTimer > 0) {
+      return { row: 4, col: Math.floor(time * 5) % 6, flipX };
+    }
+    if (monster.state === 'CHASE') {
+      return { row: 2, col: Math.floor(time * 12) % 6, flipX };
+    }
+    if (moving) {
+      return { row: 1, col: Math.floor(time * 7.5) % 6, flipX };
+    }
+    return { row: 0, col: Math.floor(time * 4.5) % 6, flipX };
+  }
+
+  if (monster.type === 'husk') {
+    if (monster.frozen) {
+      return { row: 0, col: 0, flipX };
+    }
+    if (monster.wakeTimer > 0 || monster.stunTimer > 0) {
+      return { row: 4, col: Math.floor(time * 8) % 6, flipX };
+    }
+    if (monster.bashing) {
+      return { row: 3, col: Math.floor(time * 12) % 6, flipX };
+    }
+    if (monster.state === 'CHASE') {
+      return { row: 2, col: Math.floor(time * 13) % 6, flipX };
+    }
+    return { row: 1, col: Math.floor(time * 7.5) % 6, flipX };
+  }
+
+  if (monster.type === 'lurker') {
+    if (monster.disguised) {
+      return { row: 0, col: Math.floor(time * 3.2) % 6, flipX: false };
+    }
+    if (monster.wakeTimer > 0) {
+      return { row: 1, col: Math.floor(time * 10) % 6, flipX: false };
+    }
+    if (monster.stunTimer > 0) {
+      return { row: 4, col: Math.floor(time * 6) % 6, flipX };
+    }
+    if (monster.state === 'CHASE' || monster.bashing) {
+      return { row: 3, col: Math.floor(time * 13) % 6, flipX };
+    }
+    return { row: 2, col: Math.floor(time * 8.5) % 6, flipX };
+  }
+
+  if (monster.type === 'warden') {
+    if (monster.stunTimer > 0) {
+      return { row: 4, col: Math.floor(time * 5) % 3, flipX };
+    }
+    if (monster.roarTimer > 0.25) {
+      return { row: 4, col: 3 + (Math.floor(time * 7) % 3), flipX };
+    }
+    if (monster.bashing) {
+      return { row: 3, col: Math.floor(time * 11) % 6, flipX };
+    }
+    if (monster.state === 'CHASE') {
+      return { row: 2, col: Math.floor(time * 10.5) % 6, flipX };
+    }
+    if (moving) {
+      return { row: 1, col: Math.floor(time * 7) % 6, flipX };
+    }
+    return { row: 0, col: Math.floor(time * 4.5) % 6, flipX };
+  }
+
+  // Fallback (Watcher / legacy 8-dir sheets)
   const norm = ((ang % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
   const row = Math.round(norm / (Math.PI / 4)) % 8;
-
-  let col = 0;
-  if (monster.type === 'stalker') {
-    col =
-      monster.state === 'CHASE' || monster.bashing
-        ? 3 + (Math.floor(time * 13) % 3)
-        : Math.floor(time * 6.5) % 3;
-  } else if (monster.type === 'watcher') {
-    col =
-      monster.state === 'CHASE'
-        ? 3 + (Math.floor(time * 9) % 3)
-        : Math.floor(time * 4.5) % 3;
-  } else if (monster.type === 'husk') {
-    if (monster.frozen || monster.stunTimer > 0) col = 0;
-    else if (monster.wakeTimer > 0) col = 1;
-    else col = 2 + (Math.floor(time * 13) % 4);
-  } else if (monster.type === 'lurker') {
-    if (monster.disguised) col = Math.floor(time * 2.4) % 2;
-    else if (monster.wakeTimer > 0) col = 2;
-    else col = 3 + (Math.floor(time * 12) % 3);
-  } else if (monster.type === 'warden') {
-    col =
-      monster.state === 'CHASE' || monster.bashing
-        ? 3 + (Math.floor(time * 10) % 3)
-        : Math.floor(time * 5) % 3;
-  }
-  return { col, row };
+  const col =
+    monster.state === 'CHASE'
+      ? 3 + (Math.floor(time * 9) % 3)
+      : Math.floor(time * 4.5) % 3;
+  return { col, row, flipX };
 }
 
 export function drawSheetFrame(ctx, sheet, frameIdx, frameSize, drawSize) {

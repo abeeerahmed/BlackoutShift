@@ -252,12 +252,19 @@ class SoundEngine {
   }
 
   _createNoiseBuffer(seconds) {
+    if (!this._noiseBufCache) this._noiseBufCache = new Map();
+    const key = Math.round(Math.max(0.02, seconds) * 100);
+    const cached = this._noiseBufCache.get(key);
+    if (cached) return cached;
     const sr = this.ctx.sampleRate;
-    const len = Math.floor(sr * seconds);
+    const len = Math.max(64, Math.floor(sr * (key / 100)));
     const buf = this.ctx.createBuffer(1, len, sr);
     const data = buf.getChannelData(0);
     for (let i = 0; i < len; i++) {
       data[i] = Math.random() * 2 - 1;
+    }
+    if (this._noiseBufCache.size < 24) {
+      this._noiseBufCache.set(key, buf);
     }
     return buf;
   }

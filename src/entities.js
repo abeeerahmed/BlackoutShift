@@ -108,152 +108,125 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
   };
 
   const monsters = [];
-  let spawnIdx = 0;
+  const gw = map.gridW || GRID_W;
+  const usedSpawnKeys = new Set();
+  const doorKeys = new Set((map.doors || []).map((d) => d.ty * gw + d.tx));
+  const spawnPool = Array.isArray(map.monsterSpawns) ? map.monsterSpawns : [];
 
-  for (let i = 0; i < sectorConfig.stalkers; i++) {
-    const sp = map.monsterSpawns[spawnIdx % map.monsterSpawns.length];
-    spawnIdx++;
-    const sAng = rng() * Math.PI * 2;
-    monsters.push({
-      id: `stalker-${i + 1}`,
-      type: 'stalker',
-      x: sp.x,
-      y: sp.y,
-      radius: 15,
-      angle: sAng,
-      visualAngle: sAng,
-      state: 'PATROL',
-      targetX: sp.x,
-      targetY: sp.y,
-      patrolSpeed: (map.isTutorial ? 46 : 72) + sectorConfig.sector * 3.5,
-      investigateSpeed: (map.isTutorial ? 82 : 122) + sectorConfig.sector * 4.5,
-      chaseSpeed: (map.isTutorial ? 105 : 154) + sectorConfig.sector * 5.5,
-      stateTimer: 0,
-      stepTimer: 0,
-      pathTimer: 0,
-      cachedStep: null,
-      pingTimer: 0,
-      stunTimer: 0,
-      bashTimer: 0,
-      bashing: false,
-      wakeTimer: 0,
-      frozen: false,
-      sawChaseLocker: false,
-      wasCloseChase: false,
-      trail: [],
-      trailTimer: 0,
-    });
-  }
+  const keyFor = (sp) => {
+    const tx = sp.tx ?? Math.floor(sp.x / TILE);
+    const ty = sp.ty ?? Math.floor(sp.y / TILE);
+    return ty * gw + tx;
+  };
 
-  for (let i = 0; i < sectorConfig.watchers; i++) {
-    const sp = map.monsterSpawns[spawnIdx % map.monsterSpawns.length];
-    spawnIdx++;
-    const wAng = rng() * Math.PI * 2;
-    monsters.push({
-      id: `watcher-${i + 1}`,
-      type: 'watcher',
-      x: sp.x,
-      y: sp.y,
-      radius: 14,
-      angle: wAng,
-      visualAngle: wAng,
-      state: 'PATROL',
-      targetX: sp.x,
-      targetY: sp.y,
-      patrolSpeed: 58 + sectorConfig.sector * 2.5,
-      investigateSpeed: 102 + sectorConfig.sector * 3.5,
-      chaseSpeed: 144 + sectorConfig.sector * 4.5,
-      stateTimer: 0,
-      stepTimer: 0,
-      pathTimer: 0,
-      cachedStep: null,
-      pingTimer: 0,
-      stunTimer: 0,
-      bashTimer: 0,
-      bashing: false,
-      wakeTimer: 0,
-      frozen: false,
-      sawChaseLocker: false,
-      wasCloseChase: false,
-      trail: [],
-      trailTimer: 0,
-    });
-  }
+  const claimUniqueSpawn = (preferBoss = false) => {
+    // 1. Prefer explicitly tagged boss spawn for Wardens
+    if (preferBoss) {
+      for (let i = 0; i < spawnPool.length; i++) {
+        const sp = spawnPool[i];
+        const k = keyFor(sp);
+        if (sp.isBossSpawn && !usedSpawnKeys.has(k)) {
+          usedSpawnKeys.add(k);
+          return sp;
+        }
+      }
+      // Otherwise choose the farthest unused pre-selected spawn from playerStart
+      let bestSp = null;
+      let bestD = -1;
+      for (let i = 0; i < spawnPool.length; i++) {
+        const sp = spawnPool[i];
+        const k = keyFor(sp);
+        if (usedSpawnKeys.has(k)) continue;
+        const d = Math.hypot(sp.x - map.playerStart.x, sp.y - map.playerStart.y);
+        if (d > bestD) {
+          bestD = d;
+          bestSp = sp;
+        }
+      }
+      if (bestSp) {
+        usedSpawnKeys.add(keyFor(bestSp));
+        return bestSp;
+      }
+    }
 
-  for (let i = 0; i < (sectorConfig.husks || 0); i++) {
-    const sp = map.monsterSpawns[spawnIdx % map.monsterSpawns.length];
-    spawnIdx++;
-    const hAng = rng() * Math.PI * 2;
-    monsters.push({
-      id: `husk-${i + 1}`,
-      type: 'husk',
-      x: sp.x,
-      y: sp.y,
-      radius: 14,
-      angle: hAng,
-      visualAngle: hAng,
-      state: 'PATROL',
-      targetX: sp.x,
-      targetY: sp.y,
-      patrolSpeed: 74 + sectorConfig.sector * 2.5,
-      investigateSpeed: 140 + sectorConfig.sector * 4.5,
-      chaseSpeed: 180 + sectorConfig.sector * 5.5,
-      stateTimer: 0,
-      stepTimer: 0,
-      pathTimer: 0,
-      cachedStep: null,
-      pingTimer: 0,
-      stunTimer: 0,
-      bashTimer: 0,
-      bashing: false,
-      wakeTimer: 0,
-      frozen: false,
-      sawChaseLocker: false,
-      wasCloseChase: false,
-      trail: [],
-      trailTimer: 0,
-    });
-  }
+    // 2. Normal monsters claim the next unused non-boss spawn (or any unused spawn)
+    for (let i = 0; i < spawnPool.length; i++) {
+      const sp = spawnPool[i];
+      const k = keyFor(sp);
+      if (!sp.isBossSpawn && !usedSpawnKeys.has(k)) {
+        usedSpawnKeys.add(k);
+        return sp;
+      }
+    }
+    for (let i = 0; i < spawnPool.length; i++) {
+      const sp = spawnPool[i];
+      const k = keyFor(sp);
+      if (!usedSpawnKeys.has(k)) {
+        usedSpawnKeys.add(k);
+        return sp;
+      }
+    }
 
-  for (let i = 0; i < (sectorConfig.lurkers || 0); i++) {
-    const sp = map.monsterSpawns[spawnIdx % map.monsterSpawns.length];
-    spawnIdx++;
-    const lAng = rng() * Math.PI * 2;
-    monsters.push({
-      id: `lurker-${i + 1}`,
-      type: 'lurker',
-      x: sp.x,
-      y: sp.y,
-      radius: 15,
-      angle: lAng,
-      visualAngle: lAng,
-      state: 'PATROL',
-      disguised: true,
-      targetX: sp.x,
-      targetY: sp.y,
-      patrolSpeed: 40 + sectorConfig.sector * 2,
-      investigateSpeed: 98 + sectorConfig.sector * 3,
-      chaseSpeed: 158 + sectorConfig.sector * 5,
-      stateTimer: 0,
-      stepTimer: 0,
-      pathTimer: 0,
-      cachedStep: null,
-      pingTimer: 0,
-      stunTimer: 0,
-      bashTimer: 0,
-      bashing: false,
-      wakeTimer: 0,
-      frozen: false,
-      sawChaseLocker: false,
-      wasCloseChase: false,
-      trail: [],
-      trailTimer: 0,
-    });
-  }
+    // 3. Safe fallback if custom/test map supplied fewer spawn entries than monsters:
+    // find the farthest unused open tile from playerStart & existing monsters (never stack!).
+    const fallbackTiles = (map.walkableTiles || [])
+      .filter((t) => {
+        const k = t.ty * gw + t.tx;
+        if (usedSpawnKeys.has(k) || doorKeys.has(k)) return false;
+        const wx = (t.tx + 0.5) * TILE;
+        const wy = (t.ty + 0.5) * TILE;
+        return Math.hypot(wx - map.playerStart.x, wy - map.playerStart.y) >= TILE * 4.5;
+      })
+      .sort((a, b) => (b.d || 0) - (a.d || 0));
+
+    if (fallbackTiles.length > 0) {
+      const pick = fallbackTiles[0];
+      usedSpawnKeys.add(pick.ty * gw + pick.tx);
+      return {
+        x: (pick.tx + 0.5) * TILE,
+        y: (pick.ty + 0.5) * TILE,
+        tx: pick.tx,
+        ty: pick.ty,
+      };
+    }
+    return null;
+  };
+
+  const sectorNum = Math.max(0, sectorConfig.sector || 0);
+  const diffScale = Math.min(1, Math.max(0, sectorNum - 1) / 6);
+  const makeAiMemory = (sp, type) => {
+    const searchBaseByType = {
+      warden: 6.2,
+      stalker: 5.0,
+      watcher: 4.8,
+      husk: 4.0,
+      lurker: 3.2,
+    };
+    const searchPtsByType = {
+      warden: 4,
+      stalker: 3,
+      watcher: 3,
+      husk: 2,
+      lurker: 2,
+    };
+    return {
+      lastKnownX: sp.x,
+      lastKnownY: sp.y,
+      searchWaypoints: [],
+      searchDurationBase: (searchBaseByType[type] || 4.2) + diffScale * 1.6,
+      searchMaxPoints: searchPtsByType[type] || 3,
+      searchPauseTimer: 0,
+      searchBaseAngle: 0,
+      stuckTimer: 0,
+      lastProgressX: sp.x,
+      lastProgressY: sp.y,
+      hearingMult: 1 + diffScale * 0.2,
+    };
+  };
 
   for (let i = 0; i < (sectorConfig.wardens || 0); i++) {
-    const sp = map.monsterSpawns[spawnIdx % map.monsterSpawns.length];
-    spawnIdx++;
+    const sp = claimUniqueSpawn(true);
+    if (!sp) break;
     const wAng = rng() * Math.PI * 2;
     monsters.push({
       id: `warden-${i + 1}`,
@@ -267,9 +240,10 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
       state: 'PATROL',
       targetX: sp.x,
       targetY: sp.y,
-      patrolSpeed: 70 + Math.min(22, sectorConfig.sector * 2.5),
-      investigateSpeed: 130 + Math.min(26, sectorConfig.sector * 3.5),
-      chaseSpeed: 172 + Math.min(26, sectorConfig.sector * 3.5),
+      patrolSpeed: 70 + Math.min(20, sectorNum * 2.2),
+      investigateSpeed: 128 + Math.min(24, sectorNum * 3.0),
+      searchSpeed: 98 + Math.min(20, sectorNum * 2.4),
+      chaseSpeed: 170 + Math.min(24, sectorNum * 3.2),
       roarCooldown: 6.5,
       stateTimer: 0,
       stepTimer: 0,
@@ -285,6 +259,156 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
       wasCloseChase: false,
       trail: [],
       trailTimer: 0,
+      ...makeAiMemory(sp, 'warden'),
+    });
+  }
+
+  for (let i = 0; i < (sectorConfig.stalkers || 0); i++) {
+    const sp = claimUniqueSpawn(false);
+    if (!sp) break;
+    const sAng = rng() * Math.PI * 2;
+    monsters.push({
+      id: `stalker-${i + 1}`,
+      type: 'stalker',
+      x: sp.x,
+      y: sp.y,
+      radius: 15,
+      angle: sAng,
+      visualAngle: sAng,
+      state: 'PATROL',
+      targetX: sp.x,
+      targetY: sp.y,
+      patrolSpeed: (map.isTutorial ? 46 : 72) + Math.min(22, sectorNum * 3.0),
+      investigateSpeed: (map.isTutorial ? 82 : 120) + Math.min(28, sectorNum * 4.0),
+      searchSpeed: (map.isTutorial ? 66 : 92) + Math.min(22, sectorNum * 3.2),
+      chaseSpeed: (map.isTutorial ? 105 : 152) + Math.min(34, sectorNum * 4.8),
+      stateTimer: 0,
+      stepTimer: 0,
+      pathTimer: 0,
+      cachedStep: null,
+      pingTimer: 0,
+      stunTimer: 0,
+      bashTimer: 0,
+      bashing: false,
+      wakeTimer: 0,
+      frozen: false,
+      sawChaseLocker: false,
+      wasCloseChase: false,
+      trail: [],
+      trailTimer: 0,
+      ...makeAiMemory(sp, 'stalker'),
+    });
+  }
+
+  for (let i = 0; i < (sectorConfig.watchers || 0); i++) {
+    const sp = claimUniqueSpawn(false);
+    if (!sp) break;
+    const wAng = rng() * Math.PI * 2;
+    monsters.push({
+      id: `watcher-${i + 1}`,
+      type: 'watcher',
+      x: sp.x,
+      y: sp.y,
+      radius: 14,
+      angle: wAng,
+      visualAngle: wAng,
+      state: 'PATROL',
+      targetX: sp.x,
+      targetY: sp.y,
+      patrolSpeed: 58 + Math.min(18, sectorNum * 2.2),
+      investigateSpeed: 100 + Math.min(22, sectorNum * 3.0),
+      searchSpeed: 76 + Math.min(18, sectorNum * 2.4),
+      chaseSpeed: 142 + Math.min(28, sectorNum * 4.0),
+      stateTimer: 0,
+      stepTimer: 0,
+      pathTimer: 0,
+      cachedStep: null,
+      pingTimer: 0,
+      stunTimer: 0,
+      bashTimer: 0,
+      bashing: false,
+      wakeTimer: 0,
+      frozen: false,
+      sawChaseLocker: false,
+      wasCloseChase: false,
+      trail: [],
+      trailTimer: 0,
+      ...makeAiMemory(sp, 'watcher'),
+    });
+  }
+
+  for (let i = 0; i < (sectorConfig.husks || 0); i++) {
+    const sp = claimUniqueSpawn(false);
+    if (!sp) break;
+    const hAng = rng() * Math.PI * 2;
+    monsters.push({
+      id: `husk-${i + 1}`,
+      type: 'husk',
+      x: sp.x,
+      y: sp.y,
+      radius: 14,
+      angle: hAng,
+      visualAngle: hAng,
+      state: 'PATROL',
+      targetX: sp.x,
+      targetY: sp.y,
+      patrolSpeed: 74 + Math.min(18, sectorNum * 2.2),
+      investigateSpeed: 138 + Math.min(26, sectorNum * 3.8),
+      searchSpeed: 104 + Math.min(22, sectorNum * 3.0),
+      chaseSpeed: 178 + Math.min(34, sectorNum * 4.8),
+      stateTimer: 0,
+      stepTimer: 0,
+      pathTimer: 0,
+      cachedStep: null,
+      pingTimer: 0,
+      stunTimer: 0,
+      bashTimer: 0,
+      bashing: false,
+      wakeTimer: 0,
+      frozen: false,
+      sawChaseLocker: false,
+      wasCloseChase: false,
+      trail: [],
+      trailTimer: 0,
+      ...makeAiMemory(sp, 'husk'),
+    });
+  }
+
+  for (let i = 0; i < (sectorConfig.lurkers || 0); i++) {
+    const sp = claimUniqueSpawn(false);
+    if (!sp) break;
+    const lAng = rng() * Math.PI * 2;
+    monsters.push({
+      id: `lurker-${i + 1}`,
+      type: 'lurker',
+      x: sp.x,
+      y: sp.y,
+      radius: 15,
+      angle: lAng,
+      visualAngle: lAng,
+      state: 'PATROL',
+      disguised: true,
+      targetX: sp.x,
+      targetY: sp.y,
+      patrolSpeed: 40 + Math.min(14, sectorNum * 1.8),
+      investigateSpeed: 96 + Math.min(20, sectorNum * 2.8),
+      searchSpeed: 74 + Math.min(16, sectorNum * 2.2),
+      chaseSpeed: 156 + Math.min(30, sectorNum * 4.2),
+      stateTimer: 0,
+      stepTimer: 0,
+      pathTimer: 0,
+      cachedStep: null,
+      pingTimer: 0,
+      stunTimer: 0,
+      bashTimer: 0,
+      bashing: false,
+      wakeTimer: 0,
+      frozen: false,
+      sawChaseLocker: false,
+      wasCloseChase: false,
+      trail: [],
+      trailTimer: 0,
+      ...makeAiMemory(sp, 'lurker'),
     });
   }
 
@@ -319,7 +443,14 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
       timer: sectorConfig.extractDuration,
       alarmTimer: 0,
       doorAnim: 0,
+      stage: 'IDLE',
+      halfwayAnnounced: false,
+      finalHoldAnnounced: false,
+      openAnnounced: false,
     },
+    envEvent: null,
+    envEventCooldown: map.isTutorial ? 9999 : 24 + rng() * 10,
+    envBeamFlicker: 0,
     heartbeatTimer: 0,
     lockerBreathTimer: 0,
     watcherStaticTimer: 0,
@@ -342,7 +473,95 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
   };
 }
 
+function buildSearchWaypoints(map, originX, originY, rng, count = 3) {
+  const candidates = [];
+  const searchRadiusPx = TILE * 5.2;
+
+  // Prioritize nearby lockers & doors (monsters check obvious hiding spots & thresholds without cheating)
+  if (map.lockers) {
+    for (let i = 0; i < map.lockers.length; i++) {
+      const l = map.lockers[i];
+      const d = Math.hypot(l.x - originX, l.y - originY);
+      if (d > 24 && d <= searchRadiusPx) {
+        candidates.push({ x: l.x, y: l.y, priority: 2 });
+      }
+    }
+  }
+  if (map.doors) {
+    for (let i = 0; i < map.doors.length; i++) {
+      const dr = map.doors[i];
+      if (dr.locked && !dr.open) continue;
+      const d = Math.hypot(dr.x - originX, dr.y - originY);
+      if (d > 24 && d <= searchRadiusPx) {
+        candidates.push({ x: dr.x, y: dr.y, priority: 2 });
+      }
+    }
+  }
+  if (map.walkableTiles) {
+    for (let i = 0; i < map.walkableTiles.length; i++) {
+      const wt = map.walkableTiles[i];
+      const wx = (wt.tx + 0.5) * TILE;
+      const wy = (wt.ty + 0.5) * TILE;
+      const d = Math.hypot(wx - originX, wy - originY);
+      if (d >= TILE * 1.5 && d <= searchRadiusPx) {
+        candidates.push({ x: wx, y: wy, priority: 1 });
+      }
+    }
+  }
+
+  // Deterministic Fisher-Yates shuffle within priority groups
+  const high = candidates.filter((c) => c.priority === 2);
+  const normal = candidates.filter((c) => c.priority === 1);
+  const shuf = (arr) => {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = arr[i];
+      arr[i] = arr[j];
+      arr[j] = tmp;
+    }
+    return arr;
+  };
+  const ordered = [...shuf(high), ...shuf(normal)];
+  const picked = [];
+  for (let i = 0; i < ordered.length && picked.length < count; i++) {
+    const pt = ordered[i];
+    if (picked.some((p) => Math.hypot(p.x - pt.x, p.y - pt.y) < TILE * 1.6)) continue;
+    if (!bfsNextStep(map, originX, originY, pt.x, pt.y)) continue;
+    picked.push({ x: pt.x, y: pt.y });
+  }
+  return picked;
+}
+
+function enterSearchState(m, state, originX, originY) {
+  const rng = state.rng || Math.random;
+  m.state = 'SEARCH';
+  m.lastKnownX = originX;
+  m.lastKnownY = originY;
+  m.sawChaseLocker = false;
+  m.searchPauseTimer = 0.45;
+  m.searchBaseAngle = m.angle || 0;
+  m.stateTimer = m.searchDurationBase || 4.5;
+  m.searchWaypoints = buildSearchWaypoints(
+    state.map,
+    originX,
+    originY,
+    rng,
+    m.searchMaxPoints || 3
+  );
+  if (m.searchWaypoints.length > 0) {
+    const nextWp = m.searchWaypoints.shift();
+    m.targetX = nextWp.x;
+    m.targetY = nextWp.y;
+  } else {
+    m.targetX = originX;
+    m.targetY = originY;
+  }
+  m.cachedStep = null;
+  m.pathTimer = 0;
+}
+
 export function emitRipple(state, x, y, maxRadius, color, source, notifyMonsters = false) {
+  if (state.ripples.length >= 42) state.ripples.shift();
   state.ripples.push({
     x,
     y,
@@ -358,32 +577,38 @@ export function emitRipple(state, x, y, maxRadius, color, source, notifyMonsters
   for (const m of state.monsters) {
     if (m.stunTimer > 0) continue;
     const d = Math.hypot(m.x - x, m.y - y);
+    const hearMult = m.hearingMult || 1;
     if (m.type === 'stalker' || m.type === 'warden') {
-      const hearReach = maxRadius * (m.type === 'warden' ? 1.28 : 1.18) + 60;
+      const hearReach = maxRadius * (m.type === 'warden' ? 1.28 : 1.18) * hearMult + 55;
       if (d <= hearReach) {
         const wasPassive = m.state === 'PATROL';
+        m.lastKnownX = x;
+        m.lastKnownY = y;
+        m.searchPauseTimer = 0;
         if (source === 'decoy') {
           m.state = 'INVESTIGATE';
           m.targetX = x;
           m.targetY = y;
           m.stateTimer = 4.6;
+          m.searchWaypoints = [];
           m.cachedStep = null;
-        } else if (source === 'alarm' || source === 'breaker') {
+        } else if (source === 'alarm' || source === 'breaker' || source === 'env_event') {
           if (m.state !== 'CHASE') {
             m.state = 'INVESTIGATE';
             m.targetX = x;
             m.targetY = y;
             m.stateTimer = 4.2;
+            m.searchWaypoints = [];
             m.cachedStep = null;
           }
         } else if (source === 'player' || source === 'hazard' || source === 'door') {
           if (d < 165 || maxRadius >= 210) {
             if (m.state !== 'CHASE') state.stalkerAlerts += 1;
             m.state = 'CHASE';
-            m.stateTimer = 3.2;
-          } else {
+            m.stateTimer = m.type === 'warden' ? 4.0 : 3.2;
+          } else if (m.state !== 'CHASE') {
             m.state = 'INVESTIGATE';
-            m.stateTimer = 3.5;
+            m.stateTimer = 3.6;
           }
           m.targetX = x;
           m.targetY = y;
@@ -395,21 +620,40 @@ export function emitRipple(state, x, y, maxRadius, color, source, notifyMonsters
           state.threatPings.push({
             x: m.x,
             y: m.y,
-            color: '#ef4444',
+            color: m.type === 'warden' ? '#f43f5e' : '#ef4444',
             life: 1.5,
             maxLife: 1.5,
           });
         }
       }
-    } else if (
-      (m.type === 'watcher' || m.type === 'husk') &&
-      (source === 'decoy' || source === 'alarm' || source === 'breaker')
-    ) {
-      if (d <= maxRadius * 0.95) {
+    } else if (m.type === 'watcher' || m.type === 'husk') {
+      const respondsTo =
+        source === 'decoy' ||
+        source === 'alarm' ||
+        source === 'breaker' ||
+        source === 'env_event' ||
+        (m.type === 'watcher' && (source === 'hazard' || source === 'door' || (source === 'player' && maxRadius >= 180)));
+      if (respondsTo && d <= maxRadius * 0.92 * hearMult) {
+        if (m.state !== 'CHASE') {
+          m.state = 'INVESTIGATE';
+          m.lastKnownX = x;
+          m.lastKnownY = y;
+          m.targetX = x;
+          m.targetY = y;
+          m.stateTimer = 3.2;
+          m.searchPauseTimer = 0;
+          m.cachedStep = null;
+        }
+      }
+    } else if (m.type === 'lurker' && !m.disguised && (source === 'alarm' || source === 'hazard' || source === 'decoy')) {
+      if (d <= maxRadius * 0.78 && m.state !== 'CHASE') {
         m.state = 'INVESTIGATE';
+        m.lastKnownX = x;
+        m.lastKnownY = y;
         m.targetX = x;
         m.targetY = y;
-        m.stateTimer = 3.2;
+        m.stateTimer = 2.6;
+        m.searchPauseTimer = 0;
         m.cachedStep = null;
       }
     }
@@ -417,7 +661,9 @@ export function emitRipple(state, x, y, maxRadius, color, source, notifyMonsters
 }
 
 function spawnParticles(state, x, y, color, count = 8) {
+  const cap = 160;
   for (let i = 0; i < count; i++) {
+    if (state.particles.length >= cap) state.particles.shift();
     const a = Math.random() * Math.PI * 2;
     const sp = 35 + Math.random() * 110;
     state.particles.push({
@@ -434,6 +680,7 @@ function spawnParticles(state, x, y, color, count = 8) {
 }
 
 function addFloater(state, x, y, text, color = '#fde68a') {
+  if (state.floaters.length >= 24) state.floaters.shift();
   state.floaters.push({
     x,
     y: y - 10,
@@ -1049,6 +1296,11 @@ export function performInteract(state) {
     state.extraction.active = true;
     state.extraction.timer = state.sectorConfig.extractDuration;
     state.extraction.alarmTimer = 0.05;
+    state.extraction.stage = 'CALLING';
+    state.extraction.halfwayAnnounced = false;
+    state.extraction.finalHoldAnnounced = false;
+    state.extraction.openAnnounced = false;
+    state.envEvent = null;
     state.shake = Math.max(state.shake, 7);
     state.events.push({
       type: 'radio',
@@ -1081,6 +1333,30 @@ function pickRandomWalkable(map, rng = Math.random, minTx = 0) {
 
 function markExplored(state, activeSegs) {
   const p = state.player;
+  const last = state._exploreCache;
+  if (last) {
+    const moved = Math.hypot(p.x - last.x, p.y - last.y);
+    const turned = Math.abs(normalizeAngle(p.aimAngle - last.aim));
+    const dtSince = state.time - last.time;
+    if (
+      moved < 10 &&
+      turned < 0.1 &&
+      p.flashlightOn === last.light &&
+      p.beamMode === last.mode &&
+      dtSince < 0.12
+    ) {
+      return;
+    }
+  }
+  state._exploreCache = {
+    x: p.x,
+    y: p.y,
+    aim: p.aimAngle,
+    light: p.flashlightOn,
+    mode: p.beamMode,
+    time: state.time,
+  };
+
   const gw = state.map.gridW || GRID_W;
   const gh = state.map.gridH || GRID_H;
   const ptx = Math.floor(p.x / TILE);
@@ -1206,6 +1482,64 @@ export function stepSimulation(state, input, dt) {
   p.noiseMeter = Math.max(0, p.noiseMeter - dt * 1.4);
   state.shake = Math.max(0, state.shake - dt * 18);
 
+  // Balanced Environmental Events (fair, non-lethal tactical tension outside tutorial/extraction)
+  state.envBeamFlicker = 0;
+  if (!state.map.isTutorial && !state.extraction.active) {
+    if (state.envEvent) {
+      state.envEvent.remaining -= dt;
+      if (state.envEvent.kind === 'power_flicker') {
+        state.envBeamFlicker = 0.45 + 0.35 * Math.abs(Math.sin(state.time * 18));
+      } else if (state.envEvent.kind === 'breaker_interference') {
+        state.envBeamFlicker = 0.22;
+      }
+      if (state.envEvent.remaining <= 0) {
+        state.envEvent = null;
+        state.envEventCooldown = 26 + (state.rng ? state.rng() : Math.random()) * 12;
+      }
+    } else {
+      state.envEventCooldown = (state.envEventCooldown ?? 28) - dt;
+      if (state.envEventCooldown <= 0) {
+        const r = state.rng || Math.random;
+        const pool = [
+          { kind: 'power_flicker', duration: 7.5, label: 'POWER SURGE: Lights fluctuating across the deck' },
+          { kind: 'emergency_lights', duration: 9.0, label: 'BACKUP LAMPS ONLINE: Emergency lighting active' },
+          { kind: 'steam_surge', duration: 9.0, label: 'STEAM SURGE: Pressurized vents mask footsteps!' },
+          { kind: 'machinery_clank', duration: 5.0, label: 'HEAVY CLANG: Distant machinery drew nearby entities' },
+          { kind: 'breaker_interference', duration: 6.5, label: 'EM INTERFERENCE: Radio & optics experiencing static' },
+        ];
+        const chosen = pool[Math.floor(r() * pool.length)];
+        let ex = p.x;
+        let ey = p.y;
+        if (chosen.kind === 'machinery_clank' && state.map.rooms && state.map.rooms.length > 1) {
+          const farRooms = state.map.rooms.filter(
+            (rm) => Math.hypot((rm.cx + 0.5) * TILE - p.x, (rm.cy + 0.5) * TILE - p.y) >= TILE * 6
+          );
+          const pickRoom = farRooms.length > 0
+            ? farRooms[Math.floor(r() * farRooms.length)]
+            : state.map.rooms[state.map.rooms.length - 1];
+          ex = (pickRoom.cx + 0.5) * TILE;
+          ey = (pickRoom.cy + 0.5) * TILE;
+          emitRipple(state, ex, ey, 340, '#94a3b8', 'env_event', true);
+        }
+        state.envEvent = {
+          kind: chosen.kind,
+          remaining: chosen.duration,
+          duration: chosen.duration,
+          label: chosen.label,
+          x: ex,
+          y: ey,
+        };
+        const sp = computeSpatial(p.x, p.y, ex, ey, 720, activeSegs);
+        state.events.push({
+          type: 'env_event',
+          kind: chosen.kind,
+          label: chosen.label,
+          ...sp,
+        });
+      }
+    }
+  }
+
   // Smooth Door Slide & Ceiling Light Flicker State
   if (state.map.doors) {
     for (const d of state.map.doors) {
@@ -1213,24 +1547,32 @@ export function stepSimulation(state, input, dt) {
       d.openAnim += (target - d.openAnim) * Math.min(1, dt * 8);
     }
   }
+  const activeEnvKind = state.envEvent?.kind || null;
   if (state.map.ceilingLights) {
     const blackout = state.sectorConfig.contract?.id === 'blackout';
     for (const cl of state.map.ceilingLights) {
-      if (blackout) {
+      if (blackout && activeEnvKind !== 'emergency_lights') {
         cl.lit = 0;
         continue;
       }
-      const flick = Math.sin(state.time * 17 + cl.phase) * Math.sin(state.time * 5.3 + cl.id);
-      cl.lit = flick < -0.15 ? 0 : 0.28 + Math.max(0, flick) * 0.35;
+      if (activeEnvKind === 'emergency_lights') {
+        cl.lit = 0.62 + 0.16 * Math.sin(state.time * 6 + cl.phase);
+      } else if (activeEnvKind === 'power_flicker') {
+        const surge = Math.sin(state.time * 29 + cl.phase);
+        cl.lit = surge > 0.25 ? 0.55 : 0.04;
+      } else {
+        const flick = Math.sin(state.time * 17 + cl.phase) * Math.sin(state.time * 5.3 + cl.id);
+        cl.lit = flick < -0.15 ? 0 : 0.28 + Math.max(0, flick) * 0.35;
+      }
     }
   }
 
-  // Steam Vent cycles
-  let inActiveSteam = false;
+  // Steam Vent cycles (Steam Surge pressurizes all vents simultaneously)
+  let inActiveSteam = activeEnvKind === 'steam_surge';
   if (state.map.steamVents) {
     for (const v of state.map.steamVents) {
       const cycle = (state.time + v.phase) % 11;
-      v.active = state.map.isTutorial ? true : cycle < 5.0;
+      v.active = state.map.isTutorial || activeEnvKind === 'steam_surge' ? true : cycle < 5.0;
       if (v.active && Math.hypot(p.x - v.x, p.y - v.y) <= v.r) {
         inActiveSteam = true;
       }
@@ -1403,6 +1745,7 @@ export function stepSimulation(state, input, dt) {
           !p.crouching || p.carryWeight > 0.35
         );
         if (p.wetTimer > 0) {
+          if (state.footprints.length >= 36) state.footprints.shift();
           state.footprints.push({
             x: p.x,
             y: p.y,
@@ -1510,18 +1853,52 @@ export function stepSimulation(state, input, dt) {
     if (e.radius >= e.maxRadius) state.empRings.splice(i, 1);
   }
 
-  // Extraction Countdown & Alarm
+  // Extraction Countdown, Staged Readability & Alarm
   if (state.extraction.active) {
+    const totalDur = Math.max(1, state.sectorConfig.extractDuration || 10);
     state.extraction.timer = Math.max(0, state.extraction.timer - dt);
     if (state.extraction.timer <= 1.2) {
       state.extraction.doorAnim = Math.min(1, (1.2 - state.extraction.timer) / 1.2);
     }
+
+    if (state.extraction.timer <= 0) {
+      state.extraction.stage = 'OPEN';
+      if (!state.extraction.openAnnounced) {
+        state.extraction.openAnnounced = true;
+        state.events.push({ type: 'door', open: true, slam: false, pan: 0, distFactor: 1 });
+        state.events.push({
+          type: 'radio',
+          callout: 'HQ: LIFT DOORS OPEN — GET INSIDE THE BAY NOW!',
+        });
+      }
+    } else if (state.extraction.timer <= 3.2) {
+      state.extraction.stage = 'FINAL_HOLD';
+      if (!state.extraction.finalHoldAnnounced) {
+        state.extraction.finalHoldAnnounced = true;
+        state.events.push({
+          type: 'radio',
+          callout: 'HQ: LIFT 3 SECONDS OUT — BRACE FOR FINAL CONTACT!',
+        });
+      }
+    } else if (state.extraction.timer <= totalDur * 0.55) {
+      state.extraction.stage = 'APPROACHING';
+      if (!state.extraction.halfwayAnnounced) {
+        state.extraction.halfwayAnnounced = true;
+        state.events.push({
+          type: 'radio',
+          callout: 'HQ: LIFT AT 50% DESCENT — HOSTILES CONVERGING!',
+        });
+      }
+    } else {
+      state.extraction.stage = 'CALLING';
+    }
+
     state.extraction.alarmTimer -= dt;
     if (state.extraction.alarmTimer <= 0) {
-      state.extraction.alarmTimer = 1.45;
+      state.extraction.alarmTimer = state.extraction.stage === 'FINAL_HOLD' ? 1.05 : 1.45;
       emitRipple(state, state.map.lift.x, state.map.lift.y, 520, '#f87171', 'alarm', true);
       state.events.push({ type: 'alarm' });
-      const prog = 1 - state.extraction.timer / state.sectorConfig.extractDuration;
+      const prog = 1 - state.extraction.timer / totalDur;
       state.events.push({ type: 'lift_rumble', intensity: 0.35 + prog * 0.65 });
     }
 
@@ -1786,51 +2163,89 @@ export function stepSimulation(state, input, dt) {
       state.events.push({ type: 'close_call' });
     }
 
+    // If player hid unseen inside a locker during a chase, monster searches around last known position
     if (m.state === 'CHASE' && p.hidingLocker && !m.sawChaseLocker) {
-      m.state = 'INVESTIGATE';
-      m.stateTimer = 2.5;
+      enterSearchState(m, state, m.targetX, m.targetY);
     }
 
-    if (m.state === 'CHASE' || m.state === 'INVESTIGATE') {
+    const tutMinTx = state.map.isTutorial && p.bagValue === 0 ? 11 : 0;
+
+    if (m.state === 'CHASE' || m.state === 'INVESTIGATE' || m.state === 'SEARCH') {
       m.stateTimer -= dt;
       if (m.state === 'CHASE' && (!p.hidingLocker || m.sawChaseLocker)) {
-        if (m.type === 'watcher' && hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs)) {
+        if (m.type === 'watcher' && !inSmoke && hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs)) {
           m.targetX = p.x;
           m.targetY = p.y;
-        } else if (m.type === 'warden' && (hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs) || distToPlayer < 175)) {
+          m.lastKnownX = p.x;
+          m.lastKnownY = p.y;
+        } else if (m.type === 'warden' && !inSmoke && (hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs) || (distToPlayer < 165 && !p.crouching))) {
           m.targetX = p.x;
           m.targetY = p.y;
+          m.lastKnownX = p.x;
+          m.lastKnownY = p.y;
         } else if (m.type === 'stalker' && distToPlayer < 130 && !p.crouching) {
           m.targetX = p.x;
           m.targetY = p.y;
+          m.lastKnownX = p.x;
+          m.lastKnownY = p.y;
+        } else if (m.type === 'lurker' && !inSmoke && distToPlayer < 175 && hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs)) {
+          m.targetX = p.x;
+          m.targetY = p.y;
+          m.lastKnownX = p.x;
+          m.lastKnownY = p.y;
         }
       }
-      const tutMinTx = state.map.isTutorial && p.bagValue === 0 ? 11 : 0;
+
       if (m.stateTimer <= 0) {
-        m.state = 'PATROL';
-        m.sawChaseLocker = false;
-        const wp = pickRandomWalkable(state.map, state.rng || Math.random, tutMinTx);
-        m.targetX = wp.x;
-        m.targetY = wp.y;
-        m.cachedStep = null;
+        if (m.state === 'CHASE' || m.state === 'INVESTIGATE') {
+          enterSearchState(m, state, m.lastKnownX ?? m.targetX, m.lastKnownY ?? m.targetY);
+        } else {
+          // Gradually lose interest and return to PATROL
+          m.state = 'PATROL';
+          m.sawChaseLocker = false;
+          m.searchWaypoints = [];
+          m.searchPauseTimer = 0;
+          const wp = pickRandomWalkable(state.map, state.rng || Math.random, tutMinTx);
+          m.targetX = wp.x;
+          m.targetY = wp.y;
+          m.cachedStep = null;
+        }
       }
     }
 
     if (Math.hypot(m.targetX - m.x, m.targetY - m.y) < 24) {
       if (m.state === 'PATROL') {
-        const tutMinTx = state.map.isTutorial && p.bagValue === 0 ? 11 : 0;
         const wp = pickRandomWalkable(state.map, state.rng || Math.random, tutMinTx);
         m.targetX = wp.x;
         m.targetY = wp.y;
         m.cachedStep = null;
+      } else if (m.state === 'INVESTIGATE') {
+        // Reached heard sound without sighting player -> sweep surrounding area
+        enterSearchState(m, state, m.targetX, m.targetY);
+      } else if (m.state === 'SEARCH') {
+        if (m.searchPauseTimer <= 0) {
+          m.searchPauseTimer = m.type === 'watcher' ? 0.85 : 0.55;
+          m.searchBaseAngle = m.angle || 0;
+        }
+        if (m.searchWaypoints && m.searchWaypoints.length > 0) {
+          const nextWp = m.searchWaypoints.shift();
+          m.targetX = nextWp.x;
+          m.targetY = nextWp.y;
+          m.cachedStep = null;
+        } else {
+          m.stateTimer = Math.min(m.stateTimer, 0.9);
+        }
       } else {
         m.stateTimer = Math.min(m.stateTimer, 1.0);
       }
     }
 
-    // Door Bashing Check when CHASE / INVESTIGATE
+    // Door Bashing Check when CHASE / INVESTIGATE / SEARCH (never bashes locked vault doors)
     let bashingDoor = null;
-    if (state.map.doors && (m.state === 'CHASE' || m.state === 'INVESTIGATE')) {
+    if (
+      state.map.doors &&
+      (m.state === 'CHASE' || m.state === 'INVESTIGATE' || m.state === 'SEARCH')
+    ) {
       for (const d of state.map.doors) {
         if (
           !d.open &&
@@ -1847,6 +2262,7 @@ export function stepSimulation(state, input, dt) {
 
     m.bashing = Boolean(bashingDoor);
     if (bashingDoor) {
+      m.stuckTimer = 0;
       m.bashTimer -= dt;
       if (m.bashTimer <= 0) {
         m.bashTimer = m.type === 'warden' ? 0.65 : 0.9;
@@ -1871,6 +2287,14 @@ export function stepSimulation(state, input, dt) {
           spawnParticles(state, bashingDoor.x, bashingDoor.y, '#ef4444', 14);
         }
       }
+    } else if (m.state === 'SEARCH' && m.searchPauseTimer > 0) {
+      // Head-scanning sweep pause at search point (especially tense for Watchers!)
+      m.searchPauseTimer = Math.max(0, m.searchPauseTimer - dt);
+      m.stuckTimer = 0;
+      const sweepSpeed = m.type === 'watcher' ? 4.4 : 3.2;
+      const sweepSpan = m.type === 'watcher' ? 1.15 : 0.85;
+      m.angle = (m.searchBaseAngle || 0) + Math.sin(state.time * sweepSpeed + m.x * 0.03) * sweepSpan;
+      m.visualAngle = lerpAngle(m.visualAngle ?? m.angle, m.angle, 1 - Math.exp(-10 * dt));
     } else {
       m.pathTimer -= dt;
       if (
@@ -1878,8 +2302,26 @@ export function stepSimulation(state, input, dt) {
         m.pathTimer <= 0 ||
         Math.hypot(m.cachedStep.x - m.x, m.cachedStep.y - m.y) < 12
       ) {
-        m.pathTimer = m.state === 'CHASE' ? 0.22 : 0.45;
+        m.pathTimer = m.state === 'CHASE' ? 0.22 : m.state === 'SEARCH' ? 0.35 : 0.45;
         m.cachedStep = bfsNextStep(state.map, m.x, m.y, m.targetX, m.targetY);
+        if (!m.cachedStep) {
+          // Target is unreachable (e.g. behind locked vault door): advance search or pick reachable waypoint
+          if (m.state === 'SEARCH' && m.searchWaypoints && m.searchWaypoints.length > 0) {
+            const alt = m.searchWaypoints.shift();
+            m.targetX = alt.x;
+            m.targetY = alt.y;
+          } else {
+            const wp = pickRandomWalkable(state.map, state.rng || Math.random, tutMinTx);
+            m.targetX = wp.x;
+            m.targetY = wp.y;
+            if (m.state !== 'PATROL') {
+              m.state = 'PATROL';
+              m.stateTimer = 0;
+              m.searchWaypoints = [];
+            }
+          }
+          m.cachedStep = bfsNextStep(state.map, m.x, m.y, m.targetX, m.targetY);
+        }
       }
 
       let speed =
@@ -1887,11 +2329,14 @@ export function stepSimulation(state, input, dt) {
           ? m.chaseSpeed
           : m.state === 'INVESTIGATE'
             ? m.investigateSpeed
-            : m.patrolSpeed;
+            : m.state === 'SEARCH'
+              ? m.searchSpeed || m.patrolSpeed * 1.15
+              : m.patrolSpeed;
       if (watcherDazzled) speed *= 0.45;
 
-      const dx = m.cachedStep.x - m.x;
-      const dy = m.cachedStep.y - m.y;
+      const stepTarget = m.cachedStep || { x: m.x, y: m.y };
+      const dx = stepTarget.x - m.x;
+      const dy = stepTarget.y - m.y;
       const d = Math.hypot(dx, dy);
       if (d > 1) {
         m.trailTimer = (m.trailTimer || 0) - dt;
@@ -1915,6 +2360,32 @@ export function stepSimulation(state, input, dt) {
         m.y = res.y;
         m.angle = Math.atan2(dy, dx);
         m.visualAngle = lerpAngle(m.visualAngle ?? m.angle, m.angle, 1 - Math.exp(-14 * dt));
+
+        // Stuck detection & smooth recovery
+        const movedSinceCheck = Math.hypot(m.x - (m.lastProgressX ?? m.x), m.y - (m.lastProgressY ?? m.y));
+        if (movedSinceCheck < 6) {
+          m.stuckTimer = (m.stuckTimer || 0) + dt;
+          if (m.stuckTimer >= 0.85) {
+            m.stuckTimer = 0;
+            m.lastProgressX = m.x;
+            m.lastProgressY = m.y;
+            m.cachedStep = null;
+            m.pathTimer = 0;
+            if (m.state === 'SEARCH' && m.searchWaypoints && m.searchWaypoints.length > 0) {
+              const alt = m.searchWaypoints.shift();
+              m.targetX = alt.x;
+              m.targetY = alt.y;
+            } else {
+              const wp = pickRandomWalkable(state.map, state.rng || Math.random, tutMinTx);
+              m.targetX = wp.x;
+              m.targetY = wp.y;
+            }
+          }
+        } else {
+          m.stuckTimer = 0;
+          m.lastProgressX = m.x;
+          m.lastProgressY = m.y;
+        }
       }
 
       // Monster footsteps emit ripples + directional stereo SFX

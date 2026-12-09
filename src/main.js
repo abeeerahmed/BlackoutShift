@@ -40,6 +40,7 @@ import {
   SUIT_DEFS,
   UPGRADE_DEFS,
   clearMidRun,
+  calculateExtractionRewards,
   getCareerRank,
   getOperatorLevelInfo,
   getPlayerStats,
@@ -50,8 +51,18 @@ import {
   loadSave,
   resetSave,
   saveMidRun,
+  tryPurchaseBundle,
+  tryPurchaseConsumable,
+  tryPurchaseSuit,
+  tryPurchaseUpgrade,
+  trySellConsumable,
   writeSave,
 } from './upgrades.js';
+import {
+  VALID_WORLD_OBJECT_IDS,
+  getDiscoveredCount,
+  resolveWorldObjectStates,
+} from './worldObjectsGuide.js';
 
 const canvas = document.getElementById('gameCanvas');
 const renderer = new GameRenderer(canvas);
@@ -115,6 +126,12 @@ const tabGuideThreats = document.getElementById('tabGuideThreats');
 const guideBasicsPane = document.getElementById('guideBasicsPane');
 const guideItemsPane = document.getElementById('guideItemsPane');
 const guideThreatsPane = document.getElementById('guideThreatsPane');
+const guideScrollBody = guideOverlay ? guideOverlay.querySelector('.guide-scroll-body') : null;
+const worldObjectsGrid = document.getElementById('worldObjectsGrid');
+const worldObjDrawer = document.getElementById('worldObjDrawer');
+const worldObjLogCount = document.getElementById('worldObjLogCount');
+const btnWorldCtxAll = document.getElementById('btnWorldCtxAll');
+const btnWorldCtxTraining = document.getElementById('btnWorldCtxTraining');
 const btnGuideStartTraining = document.getElementById('btnGuideStartTraining');
 const btnCloseGuide = document.getElementById('btnCloseGuide');
 const transitionOverlay = document.getElementById('transitionOverlay');
@@ -899,10 +916,8 @@ function renderShop(mode, initialTab = null) {
       cashBtn.disabled = cashShort > 0;
       cashBtn.addEventListener('click', () => {
         audio.unlock();
-        if (save.bankedCash < def.cost) return;
-        save.bankedCash -= def.cost;
-        save.ownedSuits[def.id] = true;
-        save.equippedSuit = def.id;
+        const res = tryPurchaseSuit(save, def.id, 'cash');
+        if (!res.ok) return;
         writeSave(save);
         audio.playPurchase();
         showToast(`${def.codename} (${def.name}) recruited & equipped!`, 2.6);
@@ -918,10 +933,8 @@ function renderShop(mode, initialTab = null) {
       coreBtn.disabled = coreShort > 0;
       coreBtn.addEventListener('click', () => {
         audio.unlock();
-        if ((save.relicCores || 0) < coreNeed) return;
-        save.relicCores -= coreNeed;
-        save.ownedSuits[def.id] = true;
-        save.equippedSuit = def.id;
+        const res = tryPurchaseSuit(save, def.id, 'cores');
+        if (!res.ok) return;
         writeSave(save);
         audio.playPurchase();
         showToast(`${def.codename} unlocked with ${coreNeed}◆ Relic Cores!`, 2.6);
@@ -970,12 +983,11 @@ function renderShop(mode, initialTab = null) {
       btn.disabled = short > 0;
       btn.addEventListener('click', () => {
         audio.unlock();
-        if (save.bankedCash < cost) return;
-        save.bankedCash -= cost;
-        save.upgrades[def.id] = lvl + 1;
+        const res = tryPurchaseUpgrade(save, def.id);
+        if (!res.ok) return;
         writeSave(save);
         audio.playPurchase();
-        showToast(`${def.name} upgraded to LVL ${lvl + 1}!`, 2.2);
+        showToast(`${def.name} upgraded to LVL ${res.newLevel}!`, 2.2);
         renderShop(mode);
       });
     }
@@ -1030,13 +1042,8 @@ function renderShop(mode, initialTab = null) {
       btn.disabled = shortC > 0;
       btn.addEventListener('click', () => {
         audio.unlock();
-        if ((save.relicCores || 0) < b.coreCost) return;
-        save.relicCores -= b.coreCost;
-        for (const [id, qty] of Object.entries(b.items)) {
-          const cdef = CONSUMABLE_DEFS.find((c) => c.id === id);
-          const cap = cdef ? cdef.maxCarry : 3;
-          save.inventory[id] = Math.min(cap, (save.inventory[id] || 0) + qty);
-        }
+        const res = tryPurchaseBundle(save, b.id);
+        if (!res.ok) return;
         writeSave(save);
         audio.playPurchase();
         showToast(`Opened ${b.name}!`, 2.2);
@@ -1048,13 +1055,8 @@ function renderShop(mode, initialTab = null) {
       btn.disabled = short > 0;
       btn.addEventListener('click', () => {
         audio.unlock();
-        if (save.bankedCash < b.cost) return;
-        save.bankedCash -= b.cost;
-        for (const [id, qty] of Object.entries(b.items)) {
-          const cdef = CONSUMABLE_DEFS.find((c) => c.id === id);
-          const cap = cdef ? cdef.maxCarry : 3;
-          save.inventory[id] = Math.min(cap, (save.inventory[id] || 0) + qty);
-        }
+        const res = tryPurchaseBundle(save, b.id);
+        if (!res.ok) return;
         writeSave(save);
         audio.playPurchase();
         showToast(`Purchased ${b.name}!`, 2.2);
@@ -1097,9 +1099,8 @@ function renderShop(mode, initialTab = null) {
       btn.disabled = short > 0;
       btn.addEventListener('click', () => {
         audio.unlock();
-        if (save.bankedCash < def.cost || count >= def.maxCarry) return;
-        save.bankedCash -= def.cost;
-        save.inventory[def.id] = count + 1;
+        const res = tryPurchaseConsumable(save, def.id);
+        if (!res.ok) return;
         writeSave(save);
         audio.playPurchase();
         renderShop(mode);
@@ -1114,12 +1115,11 @@ function renderShop(mode, initialTab = null) {
       sellBtn.textContent = `SELL +$${sellPrice}`;
       sellBtn.addEventListener('click', () => {
         audio.unlock();
-        if ((save.inventory[def.id] || 0) <= 0) return;
-        save.inventory[def.id] -= 1;
-        save.bankedCash += sellPrice;
+        const res = trySellConsumable(save, def.id);
+        if (!res.ok) return;
         writeSave(save);
         audio.playPickup(false);
-        showToast(`Sold 1x ${def.name} for +$${sellPrice}`, 1.8);
+        showToast(`Sold 1x ${def.name} for +$${res.refund}`, 1.8);
         renderShop(mode);
       });
       row.appendChild(sellBtn);
@@ -1631,10 +1631,16 @@ function updateHUD() {
 
   if (runState.extraction.active) {
     extractBanner.classList.remove('hidden');
+    const stg = runState.extraction.stage;
+    const tStr = runState.extraction.timer.toFixed(1);
     extractText.textContent =
-      runState.extraction.timer > 0
-        ? `LIFT ARRIVING: ${runState.extraction.timer.toFixed(1)}s — HOLD BAY!`
-        : 'ELEVATOR OPEN! STEP INTO LIFT BAY!';
+      runState.extraction.timer <= 0 || stg === 'OPEN'
+        ? 'ELEVATOR OPEN — STEP INSIDE LIFT BAY!'
+        : stg === 'FINAL_HOLD'
+          ? `FINAL HOLD: ${tStr}s — BRACE FOR CONTACT!`
+          : stg === 'APPROACHING'
+            ? `LIFT APPROACHING: ${tStr}s — HOLD BAY!`
+            : `LIFT INBOUND: ${tStr}s — HOLD BAY!`;
   } else {
     extractBanner.classList.add('hidden');
   }
@@ -1708,7 +1714,10 @@ function handleEvents(events) {
     } else if (ev.type === 'monster_growl') {
       audio.playMonsterGrowl(ev.monsterType, ev.pan, ev.distFactor, ev.occluded, ev.mood);
     }
-    else if (ev.type === 'glass_crunch') audio.playGlassCrunch(ev.pan, ev.distFactor);
+    else if (ev.type === 'glass_crunch') {
+      audio.playGlassCrunch(ev.pan, ev.distFactor);
+      markWorldObjectDiscovered('steam_vent_glass');
+    }
     else if (ev.type === 'water_splash') audio.playSplash(ev.pan, ev.distFactor);
     else if (ev.type === 'door') audio.playDoor(ev.open, ev.slam, ev.pan, ev.distFactor);
     else if (ev.type === 'door_bang') audio.playDoorBang(ev.pan, ev.distFactor, ev.occluded);
@@ -1726,14 +1735,17 @@ function handleEvents(events) {
     }
     else if (ev.type === 'cctv_hack') {
       audio.playCctvHack();
+      markWorldObjectDiscovered('cctv_terminal');
       if (runState) renderer.addFloatingText(runState.player.x, runState.player.y, 'CCTV HACKED!', '#38bdf8');
       if (currentSector > 0) advanceMissions({ tech: 1 });
     }
     else if (ev.type === 'trap_snap') {
       audio.playTrapSnap(ev.pan, ev.distFactor);
+      markWorldObjectDiscovered('shock_trap');
       vibrate(35);
     } else if (ev.type === 'trap_disarm') {
       audio.playTrapDisarm();
+      markWorldObjectDiscovered('shock_trap');
       vibrate(15);
       if (runState) renderer.addFloatingText(runState.player.x, runState.player.y, `+$${runState.stats?.trapScrapBonus || 45} SCRAP`, '#4ade80');
       if (currentSector > 0) advanceMissions({ tech: 1 });
@@ -1745,6 +1757,7 @@ function handleEvents(events) {
     else if (ev.type === 'lurker_growl') audio.playLurkerGrowl(ev.pan, ev.distFactor, ev.occluded);
     else if (ev.type === 'keycard_beep') {
       audio.playKeycardBeep();
+      markWorldObjectDiscovered('keycard_vault');
       if (runState) renderer.addFloatingText(runState.player.x, runState.player.y, 'KEYCARD!', '#fbbf24');
       if (ev.vaultUnlock && currentSector > 0) advanceMissions({ vaults: 1 });
     }
@@ -1837,6 +1850,15 @@ function handleEvents(events) {
     } else if (ev.type === 'warden_roar') {
       audio.playWardenRoar(ev.pan, ev.distFactor, ev.occluded);
       vibrate([60, 40, 80]);
+    } else if (ev.type === 'env_event') {
+      if (ev.kind === 'steam_surge') {
+        audio.playSmokeHiss();
+        markWorldObjectDiscovered('steam_vent_glass');
+      }
+      else if (ev.kind === 'machinery_clank') audio.playDoorBang(ev.pan || 0, ev.distFactor ?? 0.55, Boolean(ev.occluded));
+      else if (ev.kind === 'breaker_interference') audio.playWatcherStatic(0.55);
+      else if (ev.kind === 'power_flicker' || ev.kind === 'emergency_lights') audio.playClick(ev.kind === 'emergency_lights');
+      if (ev.label) showToast(ev.label, 3.2);
     } else if (ev.type === 'radio') {
       const txt = ev.callout || '';
       const voKey = /LIFT/i.test(txt)
@@ -1874,32 +1896,35 @@ function handleEvents(events) {
       audio.setLobbyMusic(true);
       vibrate([40, 40, 90]);
       clearMidRun();
-      const baseBag = runState.player.bagValue;
-      const cfg = runState.sectorConfig;
-      const contract = cfg.contract || { id: 'standard', name: 'STANDARD SHIFT', bonusMult: 0, flatBonus: 0 };
-      const surplus = Math.max(0, baseBag - cfg.quota);
-      const surplusBonus = Math.round(surplus * 0.15);
-      const contractBonus =
-        contract.id === 'silent'
-          ? runState.stalkerAlerts === 0
-            ? contract.flatBonus
-            : 0
-          : Math.round(baseBag * (contract.bonusMult || 0));
       const prevSector = currentSector;
+      const cfg = runState.sectorConfig;
+      const rewards = calculateExtractionRewards({
+        baseBag: runState.player.bagValue,
+        sectorConfig: cfg,
+        stalkerAlerts: runState.stalkerAlerts || 0,
+        closeCalls: runState.closeCalls || 0,
+        usedVault: Boolean(runState.player.usedVault),
+        hp: runState.player.hp ?? 2,
+        maxHp: runState.player.maxHp ?? 2,
+        prevStreak: save.streak || 0,
+      });
+      const {
+        baseBag,
+        surplus,
+        surplusBonus,
+        contractBonus,
+        contractName,
+        streakBonus,
+        closeCallBonus,
+        bossBounty,
+        totalCash: earned,
+        earnedStars,
+        coresEarned,
+        xpGain,
+      } = rewards;
       if (prevSector > 0) {
-        save.streak = (save.streak || 0) + 1;
+        save.streak = rewards.newStreak;
         save.bestStreak = Math.max(save.bestStreak || 0, save.streak);
-      }
-      const streakBonus = prevSector > 0 ? Math.min(120, save.streak * 15) : 0;
-      const closeCallBonus = (runState.closeCalls || 0) * 12;
-      const bossBounty = cfg.isBossSector ? 220 : 0;
-      const earned = baseBag + surplusBonus + contractBonus + streakBonus + closeCallBonus + bossBounty;
-
-      // 1-3★ Sector Mastery Stars, Sector-Unlocked Story Files & Slower Operator XP Leveling
-      let earnedStars = 1;
-      if (prevSector > 0) {
-        if (runState.stalkerAlerts === 0 || surplus >= 85) earnedStars += 1;
-        if (runState.player.usedVault || (runState.player.hp ?? 2) >= (runState.player.maxHp ?? 2)) earnedStars += 1;
         const prevStars = save.sectorStars?.[String(prevSector)] || 0;
         if (!save.sectorStars) save.sectorStars = {};
         save.sectorStars[String(prevSector)] = Math.max(prevStars, earnedStars);
@@ -1915,18 +1940,11 @@ function handleEvents(events) {
           }
         }
       }
-      // Relic Cores are rare: +1◆ on 2★+ clear (or S02+ clear), +1◆ for cracking Vault, +1◆ for Boss floor
-      const coresEarned = prevSector > 0
-        ? (prevSector >= 2 || earnedStars >= 2 ? 1 : 0) +
-          (runState.player.usedVault ? 1 : 0) +
-          (cfg.isBossSector ? 1 : 0)
-        : 0;
       save.relicCores = (save.relicCores || 0) + coresEarned;
 
       const suitKey = runState.suitId || save.equippedSuit || 'scavenger';
       if (!save.operatorXp) save.operatorXp = {};
       const oldLv = getOperatorLevelInfo(save.operatorXp[suitKey] || 0).level;
-      const xpGain = prevSector === 0 ? 25 : 35 + prevSector * 12 + earnedStars * 10 + (bossBounty > 0 ? 45 : 0);
       save.operatorXp[suitKey] = (save.operatorXp[suitKey] || 0) + xpGain;
       const newLv = getOperatorLevelInfo(save.operatorXp[suitKey]).level;
       if (newLv > oldLv) {
@@ -1937,7 +1955,7 @@ function handleEvents(events) {
         status: 'EXTRACTED',
         sector: prevSector,
         biome: cfg.biome.name,
-        contractName: contract.name,
+        contractName,
         baseBag,
         surplusBonus,
         contractBonus,
@@ -1955,7 +1973,10 @@ function handleEvents(events) {
       save.totalExtracts += 1;
       save.stats.trapsDisarmed = (save.stats.trapsDisarmed || 0) + (runState.player.disarmCount || 0);
       save.stats.terminalsHacked = (save.stats.terminalsHacked || 0) + (runState.player.hackCount || 0);
-      if (runState.player.usedVault) save.stats.vaultsOpened = (save.stats.vaultsOpened || 0) + 1;
+      if (runState.player.usedVault) {
+        save.stats.vaultsOpened = (save.stats.vaultsOpened || 0) + 1;
+        markWorldObjectDiscovered('keycard_vault');
+      }
       save.stats.closeCalls = (save.stats.closeCalls || 0) + (runState.closeCalls || 0);
       if (prevSector > 0) {
         advanceMissions({
@@ -1971,6 +1992,8 @@ function handleEvents(events) {
 
       if (prevSector === 0) {
         save.tutorialDone = true;
+        markWorldObjectDiscovered('cctv_terminal');
+        markWorldObjectDiscovered('steam_vent_glass');
         currentSector = 1;
       } else if (isDailyMode) {
         const today = getDailyDateKey();
@@ -2091,7 +2114,9 @@ function tick(now) {
     renderer.render(runState, dt);
     if (runState.phase === 'PLAYING') updateHUD();
   } else {
-    renderer.renderAttractBackdrop(now / 1000);
+    if (!titleOverlay.classList.contains('hidden')) {
+      renderer.renderAttractBackdrop(now / 1000);
+    }
     audio.setLobbyMusic(true);
   }
 
@@ -2099,9 +2124,21 @@ function tick(now) {
 }
 
 // === INPUT LISTENERS ===
-window.addEventListener('resize', () => {
+const handleViewportResize = () => {
   renderer.resize();
+};
+window.addEventListener('resize', handleViewportResize);
+window.addEventListener('orientationchange', () => {
+  handleViewportResize();
+  setTimeout(handleViewportResize, 140);
 });
+
+const flushMidRunProgress = () => {
+  if (runState && runState.phase === 'PLAYING' && !runState.map?.isTutorial) {
+    saveMidRun(serializeRunState(runState));
+  }
+  writeSave(save);
+};
 
 // Global Tactile UI Sound Feedback on all menu & tab buttons
 document.addEventListener('click', (e) => {
@@ -2114,6 +2151,8 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    keys.clear();
+    flushMidRunProgress();
     audio.suspend();
     if (runState && runState.phase === 'PLAYING' && !runState.paused) {
       togglePause(true);
@@ -2121,6 +2160,16 @@ document.addEventListener('visibilitychange', () => {
   } else {
     audio.resume();
   }
+});
+
+window.addEventListener('pagehide', () => {
+  keys.clear();
+  flushMidRunProgress();
+  audio.suspend();
+});
+
+window.addEventListener('blur', () => {
+  keys.clear();
 });
 
 window.addEventListener('mousemove', (e) => {
@@ -2701,6 +2750,173 @@ function openSettingsModal(returnTo) {
   settingsOverlay.classList.remove('hidden');
 }
 
+let selectedWorldObjectId = null;
+let worldObjectContext = 'all';
+
+function markWorldObjectDiscovered(objectId) {
+  if (!VALID_WORLD_OBJECT_IDS.includes(objectId)) return;
+  if (!save.discoveredObjects || typeof save.discoveredObjects !== 'object') {
+    save.discoveredObjects = {};
+  }
+  if (!save.discoveredObjects[objectId]) {
+    save.discoveredObjects[objectId] = true;
+    writeSave(save);
+    if (guideOverlay && !guideOverlay.classList.contains('hidden')) {
+      renderWorldObjectsPanel();
+    }
+  }
+}
+
+function renderWorldObjectsPanel() {
+  if (!worldObjectsGrid) return;
+  const liveRunMap = runState && runState.phase === 'PLAYING' ? runState.map : null;
+  const contextMode = worldObjectContext === 'all' && liveRunMap ? 'live' : worldObjectContext;
+  const items = resolveWorldObjectStates({
+    discoveredObjects: save.discoveredObjects,
+    sectorContext: contextMode,
+    runMap: liveRunMap,
+  });
+
+  if (worldObjLogCount) {
+    worldObjLogCount.textContent = `${getDiscoveredCount(save.discoveredObjects)} / ${VALID_WORLD_OBJECT_IDS.length} LOGGED`;
+  }
+  if (btnWorldCtxAll) {
+    const active = worldObjectContext === 'all';
+    btnWorldCtxAll.classList.toggle('active', active);
+    btnWorldCtxAll.setAttribute('aria-pressed', String(active));
+  }
+  if (btnWorldCtxTraining) {
+    const active = worldObjectContext === 'training';
+    btnWorldCtxTraining.classList.toggle('active', active);
+    btnWorldCtxTraining.setAttribute('aria-pressed', String(active));
+  }
+
+  worldObjectsGrid.replaceChildren();
+  for (const obj of items) {
+    const isExpanded = selectedWorldObjectId === obj.id;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `world-obj-card is-${obj.status}${isExpanded ? ' is-expanded' : ''}`;
+    btn.dataset.objId = obj.id;
+    btn.dataset.status = obj.status;
+    btn.setAttribute('aria-expanded', String(isExpanded));
+
+    const art = createEl('span', 'world-obj-art');
+    const img = document.createElement('img');
+    img.src = obj.icon;
+    img.alt = obj.iconAlt;
+    art.appendChild(img);
+    if (obj.status === 'undiscovered') {
+      const sealed = createEl('span', 'world-obj-sealed-badge', 'CLASSIFIED');
+      sealed.setAttribute('aria-hidden', 'true');
+      art.appendChild(sealed);
+    }
+
+    const body = createEl('span', 'world-obj-body');
+    const meta = createEl('span', 'world-obj-meta');
+    meta.append(
+      createEl('span', 'world-obj-code', obj.code),
+      createEl('span', 'world-obj-status', obj.statusLabel)
+    );
+    const title = createEl('span', 'world-obj-title', obj.name);
+    const desc = createEl(
+      'span',
+      'world-obj-desc',
+      obj.status === 'disabled' ? obj.disabledReason : obj.displayDesc
+    );
+
+    const effectsRow = createEl('span', 'world-obj-effects');
+    obj.effects.forEach((eff, idx) => {
+      if (idx > 0) effectsRow.appendChild(createEl('span', 'spec-sep', '/'));
+      effectsRow.appendChild(createEl('span', '', eff));
+    });
+
+    body.append(meta, title, desc, effectsRow);
+    btn.append(art, body);
+    btn.addEventListener('click', () => {
+      audio.unlock();
+      audio.playClick(true);
+      selectedWorldObjectId = selectedWorldObjectId === obj.id ? null : obj.id;
+      renderWorldObjectsPanel();
+      if (selectedWorldObjectId && worldObjDrawer) {
+        worldObjDrawer.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+    });
+    worldObjectsGrid.appendChild(btn);
+  }
+
+  if (!worldObjDrawer) return;
+  const selected = items.find((o) => o.id === selectedWorldObjectId);
+  if (!selected) {
+    worldObjDrawer.classList.add('hidden');
+    worldObjDrawer.replaceChildren();
+    return;
+  }
+
+  worldObjDrawer.classList.remove('hidden');
+  worldObjDrawer.classList.toggle('is-disabled-drawer', selected.status === 'disabled');
+  worldObjDrawer.replaceChildren();
+
+  const head = createEl('div', 'world-drawer-head');
+  const lead = createEl('div', 'world-drawer-lead');
+  const dArt = createEl('div', 'world-drawer-art');
+  const dImg = document.createElement('img');
+  dImg.src = selected.icon;
+  dImg.alt = selected.iconAlt;
+  dArt.appendChild(dImg);
+
+  const headText = createEl('div');
+  headText.appendChild(createEl('div', 'world-drawer-title', `${selected.code} // ${selected.name}`));
+  const subText =
+    selected.status === 'disabled'
+      ? `${selected.statusLabel} — ${selected.disabledReason}`
+      : selected.status === 'undiscovered'
+        ? 'UNVERIFIED FIELD ENTRY — BRIEFING SPEC UNSEALED'
+        : 'VERIFIED FIELD ENTRY — ACTIVE SECTOR HARDWARE';
+  headText.appendChild(createEl('div', 'world-drawer-sub', subText));
+  lead.append(dArt, headText);
+
+  const actions = createEl('div', 'world-drawer-actions');
+  if (selected.status === 'undiscovered') {
+    const verifyBtn = document.createElement('button');
+    verifyBtn.type = 'button';
+    verifyBtn.className = 'world-drawer-verify';
+    verifyBtn.textContent = 'LOG AS VERIFIED';
+    verifyBtn.addEventListener('click', () => {
+      audio.unlock();
+      audio.playPickup('keycard');
+      markWorldObjectDiscovered(selected.id);
+      renderWorldObjectsPanel();
+    });
+    actions.appendChild(verifyBtn);
+  }
+  const closeDrawerBtn = document.createElement('button');
+  closeDrawerBtn.type = 'button';
+  closeDrawerBtn.className = 'world-drawer-close';
+  closeDrawerBtn.textContent = 'COLLAPSE';
+  closeDrawerBtn.addEventListener('click', () => {
+    selectedWorldObjectId = null;
+    renderWorldObjectsPanel();
+  });
+  actions.appendChild(closeDrawerBtn);
+  head.append(lead, actions);
+
+  const specs = createEl('div', 'world-drawer-specs');
+  const specEntries = [
+    ['INTERACTION', selected.promptSpec],
+    ['OUTPUT / DURATION', selected.outputSpec],
+    ['RISK / COUNTER', selected.riskSpec],
+  ];
+  for (const [label, val] of specEntries) {
+    const cell = createEl('div', 'world-spec-cell');
+    cell.append(createEl('span', '', label), createEl('strong', '', val));
+    specs.appendChild(cell);
+  }
+
+  const note = createEl('p', 'world-drawer-note', selected.tacticalNote);
+  worldObjDrawer.append(head, specs, note);
+}
+
 function switchGuideTab(tab) {
   tabGuideBasics.classList.toggle('active', tab === 'basics');
   tabGuideItems.classList.toggle('active', tab === 'items');
@@ -2708,10 +2924,18 @@ function switchGuideTab(tab) {
   guideBasicsPane.classList.toggle('hidden', tab !== 'basics');
   guideItemsPane.classList.toggle('hidden', tab !== 'items');
   guideThreatsPane.classList.toggle('hidden', tab !== 'threats');
+  if (tab === 'items') {
+    renderWorldObjectsPanel();
+  }
+  if (guideScrollBody) {
+    guideScrollBody.scrollTop = 0;
+  }
 }
 
 function openGuideModal(returnTo) {
   guideReturnTo = returnTo;
+  selectedWorldObjectId = null;
+  worldObjectContext = runState && runState.phase === 'PLAYING' && runState.map?.isTutorial ? 'training' : 'all';
   switchGuideTab('basics');
   if (returnTo === 'title') hideAllOverlays();
   else pauseOverlay.classList.add('hidden');
@@ -2726,6 +2950,18 @@ btnPauseGuide.addEventListener('click', () => openGuideModal('pause'));
 tabGuideBasics.addEventListener('click', () => switchGuideTab('basics'));
 tabGuideItems.addEventListener('click', () => switchGuideTab('items'));
 tabGuideThreats.addEventListener('click', () => switchGuideTab('threats'));
+if (btnWorldCtxAll) {
+  btnWorldCtxAll.addEventListener('click', () => {
+    worldObjectContext = 'all';
+    renderWorldObjectsPanel();
+  });
+}
+if (btnWorldCtxTraining) {
+  btnWorldCtxTraining.addEventListener('click', () => {
+    worldObjectContext = 'training';
+    renderWorldObjectsPanel();
+  });
+}
 btnGuideStartTraining.addEventListener('click', () => startSector(0, false));
 btnCloseGuide.addEventListener('click', () => {
   guideOverlay.classList.add('hidden');
@@ -2849,4 +3085,5 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 
 applySettings();
 refreshTitleUI();
+renderWorldObjectsPanel();
 requestAnimationFrame(tick);

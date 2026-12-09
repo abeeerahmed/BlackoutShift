@@ -5,23 +5,22 @@ export const GRID_W = 28;
 export const GRID_H = 22;
 export const TILE = 48;
 
-const ROOM_NAMES = [
-  'LIFT BAY',
-  'GENERATOR HALL',
-  'CRYO STORAGE',
-  'REACTOR WING',
-  'SECURITY POST',
-  'BIO LAB',
-  'COOLANT VAULT',
-  'TURBINE ROOM',
-  'SUB-DEPOT',
-  'MAINTENANCE BAY',
+const ROOM_ARCHETYPES = [
+  { archetype: 'turbine', names: ['GENERATOR HALL', 'TURBINE ROOM', 'REACTOR WING'], minW: 5, maxW: 7, minH: 4, maxH: 5 },
+  { archetype: 'storage', names: ['CRYO STORAGE', 'SUB-DEPOT', 'SUPPLY BAY'], minW: 4, maxW: 5, minH: 4, maxH: 5 },
+  { archetype: 'security', names: ['SECURITY POST', 'WATCH STATION'], minW: 4, maxW: 5, minH: 4, maxH: 4 },
+  { archetype: 'biolab', names: ['BIO LAB', 'MED QUARANTINE'], minW: 4, maxW: 6, minH: 4, maxH: 5 },
+  { archetype: 'maintenance', names: ['MAINTENANCE BAY', 'COOLANT VAULT'], minW: 4, maxW: 6, minH: 4, maxH: 5 },
+  { archetype: 'hazard', names: ['CONTAINMENT HALL', 'BREACH CORRIDOR'], minW: 5, maxW: 6, minH: 4, maxH: 5 },
 ];
 
 const LOOT_TIERS = [
   { name: 'Data Drive', rarity: 'common', value: 45, weight: 0.06, color: '#38bdf8', radius: 9 },
-  { name: 'Fusion Cell', rarity: 'uncommon', value: 90, weight: 0.14, color: '#f59e0b', radius: 11 },
+  { name: 'Encrypted Ledger', rarity: 'common', value: 70, weight: 0.09, color: '#22d3ee', radius: 10 },
+  { name: 'Fusion Cell', rarity: 'uncommon', value: 95, weight: 0.14, color: '#f59e0b', radius: 11 },
+  { name: 'Bio-Sample Canister', rarity: 'uncommon', value: 130, weight: 0.17, color: '#34d399', radius: 11 },
   { name: 'Reactor Core', rarity: 'rare', value: 165, weight: 0.24, color: '#fb7185', radius: 13 },
+  { name: 'Relic Fragment', rarity: 'epic', value: 195, weight: 0.22, color: '#c084fc', radius: 13 },
 ];
 
 export const LOOT_RARITY_ORDER = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
@@ -32,15 +31,15 @@ export function getLootRarity(item) {
     return item.rarity;
   }
   if (item.name === 'Relic Core') return 'legendary';
-  if (item.name === 'Prototype Core') return 'epic';
+  if (item.name === 'Prototype Core' || item.name === 'Relic Fragment') return 'epic';
   if (item.name === 'Reactor Core') return 'rare';
-  if (item.name === 'Fusion Cell') return 'uncommon';
-  if (item.name === 'Data Drive') return 'common';
+  if (item.name === 'Fusion Cell' || item.name === 'Bio-Sample Canister') return 'uncommon';
+  if (item.name === 'Data Drive' || item.name === 'Encrypted Ledger') return 'common';
   const val = Number(item.value) || 0;
   if (val >= 260) return 'legendary';
   if (val >= 195) return 'epic';
   if (val >= 145) return 'rare';
-  if (val >= 75) return 'uncommon';
+  if (val >= 85) return 'uncommon';
   return 'common';
 }
 
@@ -239,32 +238,321 @@ export function getActiveSegments(map) {
   return segs;
 }
 
-export function generateMap(sectorConfig, rng = Math.random) {
+function shuffleInPlace(arr, rng) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = randInt(rng, 0, i);
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+export function getTotalMonsterCount(sectorConfig) {
+  if (!sectorConfig) return 0;
+  return (
+    (sectorConfig.stalkers || 0) +
+    (sectorConfig.watchers || 0) +
+    (sectorConfig.husks || 0) +
+    (sectorConfig.lurkers || 0) +
+    (sectorConfig.wardens || 0)
+  );
+}
+
+function selectUniqueMonsterSpawns({
+  grid,
+  walkableTiles,
+  stdDist,
+  doors,
+  liftRoom,
+  occupied,
+  totalMonsters,
+  wardensCount,
+  gw,
+  gh,
+  rng,
+}) {
+  if (totalMonsters <= 0) return [];
+  const doorKeys = new Set((doors || []).map((d) => d.ty * gw + d.tx));
+  const isInsideLiftRoom = (tx, ty) =>
+    tx >= liftRoom.x &&
+    tx < liftRoom.x + liftRoom.w &&
+    ty >= liftRoom.y &&
+    ty < liftRoom.y + liftRoom.h;
+
+  const isEligible = (t, minPathDist, minEuclid) => {
+    const k = t.ty * gw + t.tx;
+    if (grid[t.ty][t.tx] !== 0) return false;
+    if (doorKeys.has(k)) return false;
+    if (occupied.has(k)) return false;
+    if (stdDist[k] === -1) return false;
+    if (isInsideLiftRoom(t.tx, t.ty)) return false;
+    if (t.d < minPathDist) return false;
+    return Math.hypot(t.tx - liftRoom.cx, t.ty - liftRoom.cy) >= minEuclid;
+  };
+
+  const countOpenNeighbors = (tx, ty) => {
+    let n = 0;
+    if (ty > 1 && grid[ty - 1][tx] === 0) n++;
+    if (ty < gh - 2 && grid[ty + 1][tx] === 0) n++;
+    if (tx > 1 && grid[ty][tx - 1] === 0) n++;
+    if (tx < gw - 2 && grid[ty][tx + 1] === 0) n++;
+    return n;
+  };
+
+  const primaryPool = shuffleInPlace(
+    walkableTiles.filter((t) => isEligible(t, 12, 7.5)),
+    rng
+  );
+  const secondaryPool = shuffleInPlace(
+    walkableTiles.filter((t) => !isEligible(t, 12, 7.5) && isEligible(t, 8, 5.5)),
+    rng
+  );
+  const emergencyPool = shuffleInPlace(
+    walkableTiles.filter((t) => !isEligible(t, 8, 5.5) && isEligible(t, 5, 4.5)),
+    rng
+  );
+
+  const selected = [];
+  const usedKeys = new Set();
+
+  const tryPickFromPool = (pool, minSpacing, preferOpen = false, isBossSpawn = false) => {
+    for (let i = 0; i < pool.length; i++) {
+      const t = pool[i];
+      const k = t.ty * gw + t.tx;
+      if (usedKeys.has(k)) continue;
+      if (preferOpen && countOpenNeighbors(t.tx, t.ty) < 3) continue;
+      let tooClose = false;
+      for (let j = 0; j < selected.length; j++) {
+        if (Math.hypot(selected[j].tx - t.tx, selected[j].ty - t.ty) < minSpacing) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (tooClose) continue;
+      usedKeys.add(k);
+      occupied.add(k);
+      selected.push({
+        x: (t.tx + 0.5) * TILE,
+        y: (t.ty + 0.5) * TILE,
+        tx: t.tx,
+        ty: t.ty,
+        isBossSpawn,
+      });
+      return true;
+    }
+    return false;
+  };
+
+  // Reserve deep, open spawn tiles first for Boss Wardens
+  if (wardensCount > 0) {
+    const deepPrimary = primaryPool
+      .slice()
+      .sort((a, b) => b.d - a.d);
+    const deepSecondary = secondaryPool
+      .slice()
+      .sort((a, b) => b.d - a.d);
+    for (let w = 0; w < wardensCount; w++) {
+      const placed =
+        tryPickFromPool(deepPrimary, 6, true, true) ||
+        tryPickFromPool(deepPrimary, 4, false, true) ||
+        tryPickFromPool(deepSecondary, 4, false, true) ||
+        tryPickFromPool(emergencyPool, 2, false, true);
+      if (!placed) break;
+    }
+  }
+
+  // Assign remaining monsters with progressive spacing relaxation (never duplicating a tile)
+  const spacingTiers = [5.5, 4.0, 3.0, 2.0, 1.0];
+  const pools = [primaryPool, secondaryPool, emergencyPool];
+  for (const minSpacing of spacingTiers) {
+    for (const pool of pools) {
+      while (selected.length < totalMonsters) {
+        if (!tryPickFromPool(pool, minSpacing, false, false)) break;
+      }
+      if (selected.length >= totalMonsters) break;
+    }
+    if (selected.length >= totalMonsters) break;
+  }
+
+  return selected;
+}
+
+export function validateGeneratedMap(map, sectorConfig) {
+  const errors = [];
+  if (!map || !map.grid || !map.playerStart || !map.lift) {
+    return { valid: false, errors: ['Missing required map structures'], stats: {} };
+  }
+
+  const gw = map.gridW || GRID_W;
+  const gh = map.gridH || GRID_H;
+  const startTx = Math.floor(map.playerStart.x / TILE);
+  const startTy = Math.floor(map.playerStart.y / TILE);
+  const doorKeys = new Set((map.doors || []).map((d) => d.ty * gw + d.tx));
+
+  if (isWall(map, startTx, startTy)) {
+    errors.push(`Player start (${startTx},${startTy}) is inside a wall`);
+  }
+  if (doorKeys.has(startTy * gw + startTx)) {
+    errors.push(`Player start (${startTx},${startTy}) overlaps a door`);
+  }
+
+  const fullDist = computeDistances(map.grid, startTx, startTy, gw, gh, null);
+  const lockedDoorKeys = new Set(
+    (map.doors || []).filter((d) => d.locked && !d.open && !d.broken).map((d) => d.ty * gw + d.tx)
+  );
+  const stdDist = computeDistances(
+    map.grid,
+    startTx,
+    startTy,
+    gw,
+    gh,
+    lockedDoorKeys.size > 0 ? lockedDoorKeys : null
+  );
+
+  // Lift & console accessibility
+  const liftTx = map.lift.tx ?? Math.floor(map.lift.x / TILE);
+  const liftTy = map.lift.ty ?? Math.floor(map.lift.y / TILE);
+  const conTx = Math.floor(map.lift.consoleX / TILE);
+  const conTy = Math.floor(map.lift.consoleY / TILE);
+  if (isWall(map, liftTx, liftTy) || stdDist[liftTy * gw + liftTx] === -1) {
+    errors.push('Extraction lift bay is unreachable');
+  }
+  if (isWall(map, conTx, conTy) || stdDist[conTy * gw + conTx] === -1) {
+    errors.push('Extraction lift console is unreachable');
+  }
+
+  // Room connectivity
+  for (const r of map.rooms || []) {
+    if (isWall(map, r.cx, r.cy) || fullDist[r.cy * gw + r.cx] === -1) {
+      errors.push(`Room ${r.id} (${r.name}) center is unreachable`);
+    }
+  }
+
+  // Door placement & locked-door progression
+  for (const d of map.doors || []) {
+    if (isWall(map, d.tx, d.ty)) {
+      errors.push(`Door ${d.id} placed inside a wall at (${d.tx},${d.ty})`);
+    }
+    if (fullDist[d.ty * gw + d.tx] === -1) {
+      errors.push(`Door ${d.id} at (${d.tx},${d.ty}) is unreachable`);
+    }
+  }
+
+  if (lockedDoorKeys.size > 0) {
+    const breakerReachable =
+      map.breaker &&
+      !isWall(map, map.breaker.tx, map.breaker.ty) &&
+      stdDist[map.breaker.ty * gw + map.breaker.tx] !== -1;
+    const keycardReachable = (map.keycards || []).some(
+      (kc) => !isWall(map, kc.tx, kc.ty) && stdDist[kc.ty * gw + kc.tx] !== -1
+    );
+    if (!breakerReachable && !keycardReachable) {
+      errors.push('Locked vault has no reachable breaker or keycard outside the vault');
+    }
+  }
+
+  // Loot accessibility & quota fairness
+  let reachableStdLootValue = 0;
+  for (const item of map.loot || []) {
+    const itx = item.tx ?? Math.floor(item.x / TILE);
+    const ity = item.ty ?? Math.floor(item.y / TILE);
+    if (isWall(map, itx, ity) || fullDist[ity * gw + itx] === -1) {
+      errors.push(`Loot item ${item.id} (${item.name}) is unreachable at (${itx},${ity})`);
+    } else if (stdDist[ity * gw + itx] !== -1) {
+      reachableStdLootValue += item.value || 0;
+    }
+  }
+  const quota = sectorConfig?.quota || 0;
+  if (quota > 0 && reachableStdLootValue < quota) {
+    errors.push(
+      `Reachable non-vault loot ($${reachableStdLootValue}) is below sector quota ($${quota})`
+    );
+  }
+
+  // Monster spawn uniqueness, safety, and capacity (including Wardens)
+  const expectedMonsters = getTotalMonsterCount(sectorConfig);
+  const spawns = map.monsterSpawns || [];
+  const minPlayerTileDist = map.isTutorial ? 4 : 4.5;
+  const seenSpawnKeys = new Set();
+  for (let i = 0; i < spawns.length; i++) {
+    const ms = spawns[i];
+    const tx = ms.tx ?? Math.floor(ms.x / TILE);
+    const ty = ms.ty ?? Math.floor(ms.y / TILE);
+    const k = ty * gw + tx;
+    if (seenSpawnKeys.has(k)) {
+      errors.push(`Duplicate monster spawn position at (${tx},${ty})`);
+    }
+    seenSpawnKeys.add(k);
+    if (isWall(map, tx, ty)) {
+      errors.push(`Monster spawn ${i} is inside a wall at (${tx},${ty})`);
+    }
+    if (doorKeys.has(k)) {
+      errors.push(`Monster spawn ${i} overlaps a door at (${tx},${ty})`);
+    }
+    if (stdDist[k] === -1) {
+      errors.push(`Monster spawn ${i} at (${tx},${ty}) is inaccessible from player area`);
+    }
+    if (Math.hypot(tx - startTx, ty - startTy) < minPlayerTileDist) {
+      errors.push(`Monster spawn ${i} at (${tx},${ty}) is too close to player start`);
+    }
+  }
+  if (spawns.length < expectedMonsters) {
+    errors.push(
+      `Insufficient monster spawns: got ${spawns.length}, need ${expectedMonsters} (including Wardens)`
+    );
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    stats: {
+      reachableStdLootValue,
+      quota,
+      uniqueMonsterSpawns: seenSpawnKeys.size,
+      expectedMonsters,
+    },
+  };
+}
+
+function buildMapOnce(sectorConfig, rng = Math.random) {
   const gw = GRID_W;
   const gh = GRID_H;
   const grid = Array.from({ length: gh }, () => Array(gw).fill(1));
   const rooms = [];
   const biome = sectorConfig.biome || getBiomeForSector(sectorConfig.sector);
 
+  const liftCorners = [
+    { x: 2, y: 2, consoleDx: 1, consoleDy: 1 },
+    { x: gw - 7, y: 2, consoleDx: 3, consoleDy: 1 },
+    { x: 2, y: gh - 7, consoleDx: 1, consoleDy: 3 },
+    { x: gw - 7, y: gh - 7, consoleDx: 3, consoleDy: 3 },
+  ];
+  const corner = liftCorners[randInt(rng, 0, liftCorners.length - 1)];
+
   const liftRoom = {
     id: 0,
-    name: ROOM_NAMES[0],
-    x: 2,
-    y: 2,
+    name: 'LIFT BAY',
+    archetype: 'lift',
+    x: corner.x,
+    y: corner.y,
     w: 5,
     h: 5,
-    cx: 4,
-    cy: 4,
+    cx: corner.x + 2,
+    cy: corner.y + 2,
+    consoleTx: corner.x + corner.consoleDx,
+    consoleTy: corner.y + corner.consoleDy,
   };
   rooms.push(liftRoom);
   carveRect(grid, liftRoom.x, liftRoom.y, liftRoom.w, liftRoom.h, gw, gh);
 
   const targetRooms = randInt(rng, 8, 10);
   let attempts = 0;
-  while (rooms.length < targetRooms && attempts < 150) {
+  while (rooms.length < targetRooms && attempts < 180) {
     attempts++;
-    const w = randInt(rng, 4, 6);
-    const h = randInt(rng, 4, 5);
+    const archDef = ROOM_ARCHETYPES[(rooms.length - 1 + randInt(rng, 0, 1)) % ROOM_ARCHETYPES.length];
+    const w = randInt(rng, archDef.minW, archDef.maxW);
+    const h = randInt(rng, archDef.minH, archDef.maxH);
     const x = randInt(rng, 2, gw - w - 2);
     const y = randInt(rng, 2, gh - h - 2);
 
@@ -279,7 +567,8 @@ export function generateMap(sectorConfig, rng = Math.random) {
 
     const room = {
       id: rooms.length,
-      name: ROOM_NAMES[rooms.length % ROOM_NAMES.length],
+      name: archDef.names[randInt(rng, 0, archDef.names.length - 1)],
+      archetype: archDef.archetype,
       x,
       y,
       w,
@@ -302,6 +591,10 @@ export function generateMap(sectorConfig, rng = Math.random) {
         vaultRoom = rooms[i];
       }
     }
+    if (vaultRoom) {
+      vaultRoom.archetype = 'vault';
+      vaultRoom.name = 'SEALED VAULT';
+    }
   }
 
   const nonVaultRooms = vaultRoom ? rooms.filter((r) => r !== vaultRoom) : rooms.slice();
@@ -323,7 +616,7 @@ export function generateMap(sectorConfig, rng = Math.random) {
   for (let i = 1; i < nonVaultRooms.length; i++) {
     const prev = nonVaultRooms[i - 1];
     const curr = nonVaultRooms[i];
-    const cWidth = i % 2 === 1 ? 1 : 2;
+    const cWidth = rng() < 0.56 ? 1 : 2;
     if (!pathHitsVault(prev, curr, cWidth)) {
       carveCorridor(grid, prev.cx, prev.cy, curr.cx, curr.cy, gw, gh, cWidth);
     } else if (!pathHitsVault(curr, prev, cWidth)) {
@@ -404,14 +697,22 @@ export function generateMap(sectorConfig, rng = Math.random) {
     ty: liftRoom.cy,
     x: (liftRoom.cx + 0.5) * TILE,
     y: (liftRoom.cy + 0.5) * TILE,
-    consoleX: (liftRoom.x + 1.5) * TILE,
-    consoleY: (liftRoom.y + 1.5) * TILE,
+    consoleX: (liftRoom.consoleTx + 0.5) * TILE,
+    consoleY: (liftRoom.consoleTy + 0.5) * TILE,
     halfSize: TILE * 1.35,
   };
 
   const occupied = new Set();
   occupied.add(liftRoom.cy * gw + liftRoom.cx);
-  occupied.add((liftRoom.y + 1) * gw + (liftRoom.x + 1));
+  occupied.add(liftRoom.consoleTy * gw + liftRoom.consoleTx);
+
+  const findRoomAt = (tx, ty) => {
+    for (let i = 0; i < rooms.length; i++) {
+      const r = rooms[i];
+      if (tx >= r.x && tx < r.x + r.w && ty >= r.y && ty < r.y + r.h) return r;
+    }
+    return null;
+  };
 
   // Detect 1-tile doorway bottlenecks for interactive doors
   const doors = [];
@@ -532,10 +833,11 @@ export function generateMap(sectorConfig, rng = Math.random) {
 
   let totalLootValue = 0;
   let lootSafety = 0;
+  let relicFragmentPlaced = false;
   while (
     (totalLootValue < sectorConfig.lootTargetTotal || loot.length < 6) &&
     lootCandidates.length > 0 &&
-    lootSafety < 220
+    lootSafety < 240
   ) {
     lootSafety++;
     const pick = lootCandidates[randInt(rng, 0, lootCandidates.length - 1)];
@@ -543,10 +845,28 @@ export function generateMap(sectorConfig, rng = Math.random) {
     if (occupied.has(k)) continue;
     occupied.add(k);
 
-    let tierIdx = 0;
+    const roomHere = findRoomAt(pick.tx, pick.ty);
+    const arch = roomHere?.archetype || 'corridor';
     const roll = rng();
-    if (pick.d > 15 && roll < 0.28) tierIdx = 2;
-    else if (roll < 0.50) tierIdx = 1;
+    let tierIdx = 0;
+    if (sectorConfig.sector >= 2 && !relicFragmentPlaced && pick.d > 17 && roll < 0.14) {
+      tierIdx = 5; // Relic Fragment ($195)
+      relicFragmentPlaced = true;
+    } else if (pick.d > 14 && (arch === 'turbine' || arch === 'hazard' || roll < 0.24)) {
+      tierIdx = roll < 0.55 ? 4 : 3; // Reactor Core ($165) or Bio-Sample ($130)
+    } else if (arch === 'biolab' && roll < 0.65) {
+      tierIdx = 3; // Bio-Sample Canister ($130)
+    } else if (arch === 'security' && roll < 0.65) {
+      tierIdx = 1; // Encrypted Ledger ($70)
+    } else if (roll < 0.24) {
+      tierIdx = 3; // Bio-Sample Canister
+    } else if (roll < 0.56) {
+      tierIdx = 2; // Fusion Cell
+    } else if (roll < 0.78) {
+      tierIdx = 1; // Encrypted Ledger
+    } else {
+      tierIdx = 0; // Data Drive
+    }
     const tier = LOOT_TIERS[tierIdx];
     totalLootValue += tier.value;
 
@@ -662,29 +982,21 @@ export function generateMap(sectorConfig, rng = Math.random) {
     });
   }
 
-  // Monster spawns far from Lift Bay (and not behind locked vault)
-  const farTiles = walkableTiles.filter(
-    (t) => t.d >= 12 && stdDist[t.ty * gw + t.tx] !== -1
-  );
-  const spawnPool =
-    farTiles.length > 0
-      ? farTiles
-      : walkableTiles.filter((t) => t.d >= 7 && stdDist[t.ty * gw + t.tx] !== -1);
-  const monsterSpawns = [];
-  const totalMonsters =
-    sectorConfig.stalkers + sectorConfig.watchers + (sectorConfig.husks || 0) + (sectorConfig.lurkers || 0);
-  for (let i = 0; i < totalMonsters; i++) {
-    const pick =
-      spawnPool[randInt(rng, 0, spawnPool.length - 1)] ||
-      walkableTiles[walkableTiles.length - 1];
-    occupied.add(pick.ty * gw + pick.tx);
-    monsterSpawns.push({
-      x: (pick.tx + 0.5) * TILE,
-      y: (pick.ty + 0.5) * TILE,
-      tx: pick.tx,
-      ty: pick.ty,
-    });
-  }
+  // Unique monster spawns far from Lift Bay (includes Wardens, never stacked or inside walls/doors/vault)
+  const totalMonsters = getTotalMonsterCount(sectorConfig);
+  const monsterSpawns = selectUniqueMonsterSpawns({
+    grid,
+    walkableTiles,
+    stdDist,
+    doors,
+    liftRoom,
+    occupied,
+    totalMonsters,
+    wardensCount: sectorConfig.wardens || 0,
+    gw,
+    gh,
+    rng,
+  });
 
   // Security CCTV Terminals (1-2)
   const terminals = [];
@@ -787,18 +1099,24 @@ export function generateMap(sectorConfig, rng = Math.random) {
     });
   }
 
-  // Storytelling room props (crates, blood smears, dead monitors)
+  // Storytelling room props matched to room archetype (crates, blood smears, dead monitors)
   const props = [];
   const propPool = walkableTiles.filter((t) => t.d >= 3 && !occupied.has(t.ty * gw + t.tx));
-  const targetProps = randInt(rng, 6, 10);
+  const targetProps = randInt(rng, 7, 12);
   for (let i = 0; i < propPool.length * 2 && props.length < targetProps; i++) {
     if (propPool.length === 0) break;
     const pick = propPool[randInt(rng, 0, propPool.length - 1)];
     const k = pick.ty * gw + pick.tx;
     if (occupied.has(k)) continue;
     occupied.add(k);
+    const roomHere = findRoomAt(pick.tx, pick.ty);
+    const arch = roomHere?.archetype || 'corridor';
     const rRoll = rng();
-    const kind = rRoll < 0.48 ? 'crate' : rRoll < 0.8 ? 'blood' : 'monitor';
+    let kind;
+    if (arch === 'security') kind = rRoll < 0.65 ? 'monitor' : 'crate';
+    else if (arch === 'biolab' || arch === 'hazard') kind = rRoll < 0.55 ? 'blood' : rRoll < 0.85 ? 'monitor' : 'crate';
+    else if (arch === 'storage' || arch === 'maintenance') kind = rRoll < 0.72 ? 'crate' : 'blood';
+    else kind = rRoll < 0.48 ? 'crate' : rRoll < 0.78 ? 'blood' : 'monitor';
     props.push({
       id: props.length + 1,
       x: (pick.tx + 0.5) * TILE,
@@ -842,6 +1160,103 @@ export function generateMap(sectorConfig, rng = Math.random) {
     },
     explored: new Uint8Array(gw * gh),
   };
+}
+
+export function generateMap(sectorConfig, rng = Math.random) {
+  const MAX_ATTEMPTS = 8;
+  let bestMap = null;
+  let bestErrorCount = Infinity;
+
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const candidate = buildMapOnce(sectorConfig, rng);
+    const validation = validateGeneratedMap(candidate, sectorConfig);
+    candidate.validation = validation;
+    if (validation.valid) {
+      return candidate;
+    }
+    if (validation.errors.length < bestErrorCount) {
+      bestErrorCount = validation.errors.length;
+      bestMap = candidate;
+    }
+  }
+
+  // Deterministic repair fallback if all attempts had minor edge shortfalls
+  const map = bestMap;
+  if (map) {
+    const gw = map.gridW || GRID_W;
+    const gh = map.gridH || GRID_H;
+    const startTx = Math.floor(map.playerStart.x / TILE);
+    const startTy = Math.floor(map.playerStart.y / TILE);
+    const lockedKeys = new Set(
+      (map.doors || []).filter((d) => d.locked && !d.open && !d.broken).map((d) => d.ty * gw + d.tx)
+    );
+    const stdDist = computeDistances(
+      map.grid,
+      startTx,
+      startTy,
+      gw,
+      gh,
+      lockedKeys.size > 0 ? lockedKeys : null
+    );
+    const doorKeys = new Set((map.doors || []).map((d) => d.ty * gw + d.tx));
+    const usedLootKeys = new Set((map.loot || []).map((l) => l.ty * gw + l.tx));
+    let reachableVal = (map.loot || []).reduce(
+      (acc, l) => acc + (stdDist[l.ty * gw + l.tx] !== -1 ? l.value || 0 : 0),
+      0
+    );
+    const quota = sectorConfig?.quota || 0;
+    if (reachableVal < quota) {
+      const safeTiles = (map.walkableTiles || []).filter(
+        (t) =>
+          t.d >= 4 &&
+          stdDist[t.ty * gw + t.tx] !== -1 &&
+          !doorKeys.has(t.ty * gw + t.tx) &&
+          !usedLootKeys.has(t.ty * gw + t.tx)
+      );
+      shuffleInPlace(safeTiles, rng);
+      for (const t of safeTiles) {
+        if (reachableVal >= quota) break;
+        const tier = LOOT_TIERS[1];
+        usedLootKeys.add(t.ty * gw + t.tx);
+        map.loot.push({
+          id: map.loot.length + 1,
+          x: (t.tx + 0.5) * TILE,
+          y: (t.ty + 0.5) * TILE,
+          tx: t.tx,
+          ty: t.ty,
+          collected: false,
+          ...tier,
+        });
+        reachableVal += tier.value;
+      }
+    }
+
+    const expectedMonsters = getTotalMonsterCount(sectorConfig);
+    const seenSpawn = new Set((map.monsterSpawns || []).map((ms) => ms.ty * gw + ms.tx));
+    if (map.monsterSpawns.length < expectedMonsters) {
+      const candidates = (map.walkableTiles || [])
+        .filter(
+          (t) =>
+            stdDist[t.ty * gw + t.tx] !== -1 &&
+            !doorKeys.has(t.ty * gw + t.tx) &&
+            !seenSpawn.has(t.ty * gw + t.tx) &&
+            Math.hypot(t.tx - startTx, t.ty - startTy) >= 4.5
+        )
+        .sort((a, b) => b.d - a.d);
+      for (const t of candidates) {
+        if (map.monsterSpawns.length >= expectedMonsters) break;
+        seenSpawn.add(t.ty * gw + t.tx);
+        map.monsterSpawns.push({
+          x: (t.tx + 0.5) * TILE,
+          y: (t.ty + 0.5) * TILE,
+          tx: t.tx,
+          ty: t.ty,
+        });
+      }
+    }
+    map.validation = validateGeneratedMap(map, sectorConfig);
+  }
+  return map;
 }
 
 export function generateTutorialMap(sectorConfig) {
@@ -1012,6 +1427,13 @@ export function resolveCircleWorldCollision(map, x, y, radius, ignoreDoors = fal
   return { x: nx, y: ny };
 }
 
+const BFS_DIRS = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
+
 export function bfsNextStep(map, sx, sy, gx, gy, allowLockedDoors = false) {
   const gw = map.gridW || GRID_W;
   const gh = map.gridH || GRID_H;
@@ -1021,36 +1443,48 @@ export function bfsNextStep(map, sx, sy, gx, gy, allowLockedDoors = false) {
   const gty = Math.max(1, Math.min(gh - 2, Math.floor(gy / TILE)));
 
   if (stx === gtx && sty === gty) {
-    return { x: gx, y: gy };
+    return { x: gx, y: gy, reachable: true };
+  }
+  if (map.grid[gty][gtx] !== 0) {
+    return null;
   }
 
-  const lockedSet = new Set();
+  let lockedSet = null;
   if (!allowLockedDoors && map.doors) {
-    for (const d of map.doors) {
+    for (let i = 0; i < map.doors.length; i++) {
+      const d = map.doors[i];
       if (d.locked && !d.open && !d.broken) {
+        if (!lockedSet) lockedSet = new Set();
         lockedSet.add(d.ty * gw + d.tx);
       }
     }
   }
 
   const total = gw * gh;
-  const parent = new Int32Array(total).fill(-1);
-  const visited = new Uint8Array(total);
-  const queue = new Int32Array(total);
+  let scratch = map._bfsScratch;
+  if (!scratch || scratch.total !== total) {
+    scratch = {
+      total,
+      parent: new Int32Array(total),
+      visited: new Uint8Array(total),
+      queue: new Int32Array(total),
+    };
+    map._bfsScratch = scratch;
+  }
+  const { parent, visited, queue } = scratch;
+  parent.fill(-1);
+  visited.fill(0);
+
   let head = 0;
   let tail = 0;
 
   const startIdx = sty * gw + stx;
   const goalIdx = gty * gw + gtx;
+  if (lockedSet && lockedSet.has(goalIdx)) {
+    return null;
+  }
   visited[startIdx] = 1;
   queue[tail++] = startIdx;
-
-  const dirs = [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-  ];
 
   let found = false;
   while (head < tail) {
@@ -1060,14 +1494,14 @@ export function bfsNextStep(map, sx, sy, gx, gy, allowLockedDoors = false) {
       break;
     }
     const cx = cur % gw;
-    const cy = Math.floor(cur / gw);
-    for (const [dx, dy] of dirs) {
-      const nx = cx + dx;
-      const ny = cy + dy;
+    const cy = (cur - cx) / gw;
+    for (let i = 0; i < 4; i++) {
+      const nx = cx + BFS_DIRS[i][0];
+      const ny = cy + BFS_DIRS[i][1];
       if (nx <= 0 || ny <= 0 || nx >= gw - 1 || ny >= gh - 1) continue;
       if (map.grid[ny][nx] !== 0) continue;
       const nIdx = ny * gw + nx;
-      if (lockedSet.has(nIdx)) continue;
+      if (lockedSet && lockedSet.has(nIdx)) continue;
       if (visited[nIdx]) continue;
       visited[nIdx] = 1;
       parent[nIdx] = cur;
@@ -1076,7 +1510,7 @@ export function bfsNextStep(map, sx, sy, gx, gy, allowLockedDoors = false) {
   }
 
   if (!found) {
-    return { x: gx, y: gy };
+    return null;
   }
 
   let step = goalIdx;
@@ -1084,9 +1518,10 @@ export function bfsNextStep(map, sx, sy, gx, gy, allowLockedDoors = false) {
     step = parent[step];
   }
   const ntx = step % gw;
-  const nty = Math.floor(step / gw);
+  const nty = (step - ntx) / gw;
   return {
     x: (ntx + 0.5) * TILE,
     y: (nty + 0.5) * TILE,
+    reachable: true,
   };
 }

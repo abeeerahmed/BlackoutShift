@@ -373,168 +373,185 @@
 
   <!-- Interactive Field Manual / How-to-Play Overlay -->
   <section id="guideOverlay" class="overlay hidden">
-    <div class="panel panel-wide">
-      <div class="tag-row">
-        <span class="hazard-tag">OPERATOR FIELD MANUAL</span>
-        <span class="bank-tag">NEW PLAYER GUIDE</span>
-      </div>
-      <h2>HOW TO PLAY &amp; ITEM GUIDE</h2>
-      <div class="tab-row">
-        <button id="tabGuideBasics" class="tab-btn active" type="button">BASICS &amp; CONTROLS</button>
-        <button id="tabGuideItems" class="tab-btn" type="button">ITEMS &amp; GEAR</button>
-        <button id="tabGuideThreats" class="tab-btn" type="button">MONSTERS &amp; SUITS</button>
-      </div>
-
-      <div id="guideBasicsPane" class="guide-pane">
-        <div class="guide-steps">
-          <div class="guide-vis-card">
-            <span class="sprite-ico ico-items" style="--idx: 2;"></span>
-            <div>
-              <strong>01. GRAB LOOT TO QUOTA</strong>
-              <div class="guide-chips"><span>DATA $45</span><span>CORE $165</span></div>
-            </div>
-          </div>
-          <div class="guide-vis-card">
-            <span class="sprite-ico ico-props" style="--idx: 11;"></span>
-            <div>
-              <strong>02. STAMINA SNEAK &amp; SHIELD</strong>
-              <div class="guide-chips"><span>SNEAK USES STAMINA</span><span>PAUSE TO RECOVER</span></div>
-            </div>
-          </div>
-          <div class="guide-vis-card">
-            <span class="sprite-ico ico-props" style="--idx: 0;"></span>
-            <div>
-              <strong>03. HIDE OR DISTRACT</strong>
-              <div class="guide-chips"><span>LOCKERS</span><span>BOLT LURES</span></div>
-            </div>
-          </div>
-          <div class="guide-vis-card">
-            <span class="sprite-ico ico-props" style="--idx: 9;"></span>
-            <div>
-              <strong>04. CALL LIFT &amp; EXTRACT</strong>
-              <div class="guide-chips"><span>HOLD 9-12s</span><span>BANK CASH</span></div>
-            </div>
-          </div>
+    <div class="panel panel-wide guide-panel">
+      <div class="guide-header-shell">
+        <div class="tag-row">
+          <span class="hazard-tag">OPERATOR FIELD MANUAL</span>
+          <span class="bank-tag">NEW PLAYER GUIDE</span>
         </div>
-        <div class="intel-grid" style="margin-top:8px;">
-          <div class="intel-card">
-            <h3>TOUCH CONTROLLER</h3>
-            <p><strong>Left Stick:</strong> Walk &amp; Auto-Aim Light • <strong>SNEAK:</strong> Silent steps (costs Stamina while moving; pause to catch breath!) • <strong>RUN:</strong> Hold to sprint • <strong>USE:</strong> Grab / Open / Hide / Disarm / Lift.</p>
-          </div>
-          <div class="intel-card">
-            <h3>TACTICAL BUTTONS &amp; BEAM</h3>
-            <p><strong>LIGHT:</strong> Toggle flashlight • <strong>STD/HIGH/STLT:</strong> Tap top-right beam chip • <strong>BOLT:</strong> Lure Stalkers • <strong>SONAR:</strong> Ping foes through walls • <strong>PACK ▲:</strong> Use gadgets.</p>
-          </div>
+        <h2>HOW TO PLAY &amp; ITEM GUIDE</h2>
+        <div class="tab-row">
+          <button id="tabGuideBasics" class="tab-btn active" type="button">BASICS &amp; CONTROLS</button>
+          <button id="tabGuideItems" class="tab-btn" type="button">ITEMS &amp; GEAR</button>
+          <button id="tabGuideThreats" class="tab-btn" type="button">MONSTERS &amp; SUITS</button>
         </div>
       </div>
 
-      <div id="guideItemsPane" class="guide-pane hidden">
-        <h3 class="section-lbl">PACK GADGETS (TAP PACK ▲)</h3>
-        <div class="guide-grid">
-          <div class="guide-vis-card">
-            <span class="sprite-ico ico-fx" style="--idx: 0;"></span>
-            <div><strong>FLARE STICK ($70)</strong><div class="guide-chips"><span>18s LIGHT</span><span>FREEZES HUSK</span></div></div>
+      <div class="guide-scroll-body">
+        <div id="guideBasicsPane" class="guide-pane">
+          <div class="guide-steps">
+            <div class="guide-vis-card">
+              <span class="sprite-ico ico-items" style="--idx: 2;"></span>
+              <div>
+                <strong>01. GRAB LOOT TO QUOTA</strong>
+                <div class="guide-chips"><span>DATA $45</span><span>CORE $165</span></div>
+              </div>
+            </div>
+            <div class="guide-vis-card">
+              <span class="sprite-ico ico-props" style="--idx: 11;"></span>
+              <div>
+                <strong>02. STAMINA SNEAK &amp; SHIELD</strong>
+                <div class="guide-chips"><span>SNEAK USES STAMINA</span><span>PAUSE TO RECOVER</span></div>
+              </div>
+            </div>
+            <div class="guide-vis-card">
+              <span class="sprite-ico ico-props" style="--idx: 0;"></span>
+              <div>
+                <strong>03. HIDE OR DISTRACT</strong>
+                <div class="guide-chips"><span>LOCKERS</span><span>BOLT LURES</span></div>
+              </div>
+            </div>
+            <div class="guide-vis-card">
+              <span class="sprite-ico ico-props" style="--idx: 9;"></span>
+              <div>
+                <strong>04. CALL LIFT &amp; EXTRACT</strong>
+                <div class="guide-chips"><span>HOLD 9-12s</span><span>BANK CASH</span></div>
+              </div>
+            </div>
           </div>
-          <div class="guide-vis-card">
-            <span class="sprite-ico ico-props" style="--idx: 13;"></span>
-            <div><strong>EMP CHARGE ($110)</strong><div class="guide-chips"><span>STUNS ALL 4.5s</span><span>220px BLAST</span></div></div>
-          </div>
-          <div class="guide-vis-card">
-            <span class="sprite-ico ico-items" style="--idx: 4;"></span>
-            <div><strong>SPARE CELL ($60)</strong><div class="guide-chips"><span>+65% BATTERY</span><span>INSTANT</span></div></div>
-          </div>
-          <div class="guide-vis-card">
-            <span class="sprite-ico ico-items" style="--idx: 1;"></span>
-            <div><strong>ADRENALINE ($85)</strong><div class="guide-chips"><span>6s INF STAMINA</span><span>+25% SPEED</span></div></div>
-          </div>
-          <div class="guide-vis-card">
-            <span class="sprite-ico ico-props" style="--idx: 12;"></span>
-            <div><strong>MOTION SENSOR ($75)</strong><div class="guide-chips"><span>45s RADAR</span><span>WALL PINGS</span></div></div>
-          </div>
-          <div class="guide-vis-card">
-            <span class="sprite-ico ico-fx" style="--idx: 5;"></span>
-            <div><strong>SMOKE CANISTER ($80)</strong><div class="guide-chips"><span>9s CLOUD</span><span>BREAKS GAZE</span></div></div>
+          <div class="intel-grid" style="margin-top:8px;">
+            <div class="intel-card">
+              <h3>TOUCH CONTROLLER</h3>
+              <p><strong>Left Stick:</strong> Walk &amp; Auto-Aim Light • <strong>SNEAK:</strong> Silent steps (costs Stamina while moving; pause to catch breath!) • <strong>RUN:</strong> Hold to sprint • <strong>USE:</strong> Grab / Open / Hide / Disarm / Lift.</p>
+            </div>
+            <div class="intel-card">
+              <h3>TACTICAL BUTTONS &amp; BEAM</h3>
+              <p><strong>LIGHT:</strong> Toggle flashlight • <strong>STD/HIGH/STLT:</strong> Tap top-right beam chip • <strong>BOLT:</strong> Lure Stalkers • <strong>SONAR:</strong> Ping foes through walls • <strong>PACK ▲:</strong> Use gadgets.</p>
+            </div>
           </div>
         </div>
-        <h3 class="section-lbl">WORLD OBJECTS &amp; INTERACTABLES</h3>
-        <div class="guide-grid">
-          <div class="guide-vis-card">
-            <span class="sprite-ico ico-items" style="--idx: 5;"></span>
-            <div><strong>KEYCARDS &amp; VAULT</strong><div class="guide-chips"><span>SILENT UNLOCK</span><span>$340-$480 RELIC</span></div></div>
+
+        <div id="guideItemsPane" class="guide-pane hidden">
+          <h3 class="section-lbl">PACK GADGETS (TAP PACK ▲)</h3>
+          <div class="pack-gadget-grid">
+            <div class="pack-gadget-card">
+              <span class="pack-gadget-art"><img src="./assets/gadget_flare.png" alt="Flare Stick" /></span>
+              <div class="pack-gadget-body">
+                <strong>FLARE STICK ($95)</strong>
+                <div class="obj-specs-inline"><span>18s LIGHT</span><span class="spec-sep">/</span><span>FREEZES HUSK</span></div>
+              </div>
+            </div>
+            <div class="pack-gadget-card">
+              <span class="pack-gadget-art"><img src="./assets/gadget_emp.png" alt="EMP Charge" /></span>
+              <div class="pack-gadget-body">
+                <strong>EMP CHARGE ($150)</strong>
+                <div class="obj-specs-inline"><span>STUNS ALL 4.5s</span><span class="spec-sep">/</span><span>220px BLAST</span></div>
+              </div>
+            </div>
+            <div class="pack-gadget-card">
+              <span class="pack-gadget-art"><img src="./assets/gadget_cell.png" alt="Spare Cell" /></span>
+              <div class="pack-gadget-body">
+                <strong>SPARE CELL ($80)</strong>
+                <div class="obj-specs-inline"><span>+65% BATTERY</span><span class="spec-sep">/</span><span>INSTANT</span></div>
+              </div>
+            </div>
+            <div class="pack-gadget-card">
+              <span class="pack-gadget-art"><img src="./assets/gadget_adrenaline.png" alt="Adrenaline" /></span>
+              <div class="pack-gadget-body">
+                <strong>ADRENALINE ($115)</strong>
+                <div class="obj-specs-inline"><span>6s INF STAMINA</span><span class="spec-sep">/</span><span>+25% SPEED</span></div>
+              </div>
+            </div>
+            <div class="pack-gadget-card">
+              <span class="pack-gadget-art"><img src="./assets/gadget_sensor.png" alt="Motion Sensor" /></span>
+              <div class="pack-gadget-body">
+                <strong>MOTION SENSOR ($100)</strong>
+                <div class="obj-specs-inline"><span>45s RADAR</span><span class="spec-sep">/</span><span>WALL PINGS</span></div>
+              </div>
+            </div>
+            <div class="pack-gadget-card">
+              <span class="pack-gadget-art"><img src="./assets/gadget_smoke.png" alt="Smoke Canister" /></span>
+              <div class="pack-gadget-body">
+                <strong>SMOKE CANISTER ($110)</strong>
+                <div class="obj-specs-inline"><span>9s CLOUD</span><span class="spec-sep">/</span><span>BREAKS GAZE</span></div>
+              </div>
+            </div>
           </div>
-          <div class="guide-vis-card">
-            <span class="sprite-ico ico-props" style="--idx: 10;"></span>
-            <div><strong>CCTV TERMINAL</strong><div class="guide-chips"><span>REVEALS MAP 10s</span><span>LOOT + FOES</span></div></div>
+
+          <div class="world-obj-header">
+            <div class="world-obj-title-grp">
+              <h3 class="section-lbl">WORLD OBJECTS &amp; INTERACTABLES</h3>
+              <span id="worldObjLogCount" class="world-obj-count">2 / 4 LOGGED</span>
+            </div>
+            <div class="world-obj-ctx-group" role="group" aria-label="Sector availability filter">
+              <button id="btnWorldCtxAll" class="world-ctx-btn active" type="button" aria-pressed="true">SECTOR 01+</button>
+              <button id="btnWorldCtxTraining" class="world-ctx-btn" type="button" aria-pressed="false">TRAINING S00</button>
+            </div>
           </div>
-          <div class="guide-vis-card">
-            <span class="sprite-ico ico-props" style="--idx: 11;"></span>
-            <div><strong>SHOCK TRAP</strong><div class="guide-chips"><span>SNEAK + USE = +$45</span><span>STUNS FOES 5.5s</span></div></div>
+
+          <div id="worldObjectsGrid" class="world-obj-grid"></div>
+          <div id="worldObjDrawer" class="world-obj-drawer hidden" aria-live="polite"></div>
+        </div>
+
+        <div id="guideThreatsPane" class="guide-pane hidden">
+          <h3 class="section-lbl">MONSTERS &amp; COUNTERS</h3>
+          <div class="codex-grid">
+            <div class="codex-card">
+              <img class="codex-thumb" src="./assets/jumpscare_stalker.png" alt="The Stalker" />
+              <div class="codex-body">
+                <div class="codex-title">STALKER (BLIND)</div>
+                <div class="codex-meta">RED RIPPLES • HUNTS NOISE</div>
+                <div class="guide-chips"><span>SNEAK</span><span>TOSS BOLT</span></div>
+              </div>
+            </div>
+            <div class="codex-card">
+              <img class="codex-thumb" src="./assets/jumpscare_watcher.png" alt="The Watcher" />
+              <div class="codex-body">
+                <div class="codex-title">WATCHER (SIGHT)</div>
+                <div class="codex-meta">VIOLET GAZE • FLICKERS BEAM</div>
+                <div class="guide-chips"><span>CUT LIGHT</span><span>SMOKE / LOCKER</span></div>
+              </div>
+            </div>
+            <div class="codex-card">
+              <img class="codex-thumb" src="./assets/jumpscare_husk.png" alt="The Husk" />
+              <div class="codex-body">
+                <div class="codex-title">HUSK (S02+)</div>
+                <div class="codex-meta">WHITE RIPPLES • FREEZES IN LIGHT</div>
+                <div class="guide-chips"><span>STARE BACK</span><span>DROP FLARE</span></div>
+              </div>
+            </div>
+            <div class="codex-card">
+              <img class="codex-thumb" src="./assets/jumpscare_lurker.png" alt="The Lurker" />
+              <div class="codex-body">
+                <div class="codex-title">LURKER (S03+)</div>
+                <div class="codex-meta">AMBER RIPPLES • FLOOR AMBUSH</div>
+                <div class="guide-chips"><span>WIDE SNEAK</span><span>EMP STUN</span></div>
+              </div>
+            </div>
+            <div class="codex-card">
+              <img class="codex-thumb" src="./assets/jumpscare_warden.png" alt="The Warden Boss" />
+              <div class="codex-body">
+                <div class="codex-title">THE WARDEN (BOSS S04)</div>
+                <div class="codex-meta">CRIMSON ROAR • BREACHES DOORS</div>
+                <div class="guide-chips"><span>EMP STUN 4.5s</span><span>+$250 BOUNTY</span></div>
+              </div>
+            </div>
           </div>
-          <div class="guide-vis-card">
-            <span class="sprite-ico ico-props" style="--idx: 6;"></span>
-            <div><strong>STEAM VENTS &amp; GLASS</strong><div class="guide-chips"><span>STEAM MASKS NOISE</span><span>AVOID GLASS</span></div></div>
+          <h3 class="section-lbl">6 PLAYABLE OPERATORS (MALE &amp; FEMALE FREE BY DEFAULT)</h3>
+          <div class="guide-grid">
+            <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_scavenger.png" alt="Vex" /><div><strong>VEX • MALE STARTER (FREE)</strong><div class="guide-chips"><span>BALANCED</span><span>+1 FREE FLARE</span></div></div></div>
+            <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_medic.png" alt="Dr. Kira" /><div><strong>DR. KIRA • FEMALE STARTER (FREE)</strong><div class="guide-chips"><span>RIG 3/3 SHIELD</span><span>FAST STAMINA</span></div></div></div>
+            <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_engineer.png" alt="Jax" /><div><strong>JAX • ENGINEER ($850 / 6◆)</strong><div class="guide-chips"><span>2x HACK/DISARM</span><span>+$65 SCRAP</span></div></div></div>
+            <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_hazmat.png" alt="Dr. Sato" /><div><strong>DR. SATO • HAZMAT ($1350 / 10◆)</strong><div class="guide-chips"><span>SHOCK IMMUNE</span><span>+25% BATTERY</span></div></div></div>
+            <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_ghost.png" alt="Nyx" /><div><strong>NYX • GHOST ($2100 / 15◆)</strong><div class="guide-chips"><span>-28% NOISE</span><span>-30% SNEAK DRAIN</span></div></div></div>
+            <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_specops.png" alt="Cmdr. Kane" /><div><strong>CMDR. KANE • SPEC-OPS ($3200 / 22◆)</strong><div class="guide-chips"><span>+2 BOLTS</span><span>+10% SPRINT</span></div></div></div>
           </div>
         </div>
       </div>
 
-      <div id="guideThreatsPane" class="guide-pane hidden">
-        <h3 class="section-lbl">MONSTERS &amp; COUNTERS</h3>
-        <div class="codex-grid">
-          <div class="codex-card">
-            <img class="codex-thumb" src="./assets/jumpscare_stalker.png" alt="The Stalker" />
-            <div class="codex-body">
-              <div class="codex-title">STALKER (BLIND)</div>
-              <div class="codex-meta">RED RIPPLES • HUNTS NOISE</div>
-              <div class="guide-chips"><span>SNEAK</span><span>TOSS BOLT</span></div>
-            </div>
-          </div>
-          <div class="codex-card">
-            <img class="codex-thumb" src="./assets/jumpscare_watcher.png" alt="The Watcher" />
-            <div class="codex-body">
-              <div class="codex-title">WATCHER (SIGHT)</div>
-              <div class="codex-meta">VIOLET GAZE • FLICKERS BEAM</div>
-              <div class="guide-chips"><span>CUT LIGHT</span><span>SMOKE / LOCKER</span></div>
-            </div>
-          </div>
-          <div class="codex-card">
-            <img class="codex-thumb" src="./assets/jumpscare_husk.png" alt="The Husk" />
-            <div class="codex-body">
-              <div class="codex-title">HUSK (S02+)</div>
-              <div class="codex-meta">WHITE RIPPLES • FREEZES IN LIGHT</div>
-              <div class="guide-chips"><span>STARE BACK</span><span>DROP FLARE</span></div>
-            </div>
-          </div>
-          <div class="codex-card">
-            <img class="codex-thumb" src="./assets/jumpscare_lurker.png" alt="The Lurker" />
-            <div class="codex-body">
-              <div class="codex-title">LURKER (S03+)</div>
-              <div class="codex-meta">AMBER RIPPLES • FLOOR AMBUSH</div>
-              <div class="guide-chips"><span>WIDE SNEAK</span><span>EMP STUN</span></div>
-            </div>
-          </div>
-          <div class="codex-card">
-            <img class="codex-thumb" src="./assets/jumpscare_warden.png" alt="The Warden Boss" />
-            <div class="codex-body">
-              <div class="codex-title">THE WARDEN (BOSS S04)</div>
-              <div class="codex-meta">CRIMSON ROAR • BREACHES DOORS</div>
-              <div class="guide-chips"><span>EMP STUN 5.5s</span><span>+$350 BOUNTY</span></div>
-            </div>
-          </div>
-        </div>
-        <h3 class="section-lbl">6 PLAYABLE OPERATORS (MALE &amp; FEMALE FREE BY DEFAULT)</h3>
-        <div class="guide-grid">
-          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_scavenger.png" alt="Vex" /><div><strong>VEX • MALE STARTER (FREE)</strong><div class="guide-chips"><span>BALANCED</span><span>+1 FREE FLARE</span></div></div></div>
-          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_medic.png" alt="Dr. Kira" /><div><strong>DR. KIRA • FEMALE STARTER (FREE)</strong><div class="guide-chips"><span>RIG 3/3 SHIELD</span><span>FAST STAMINA</span></div></div></div>
-          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_engineer.png" alt="Jax" /><div><strong>JAX • ENGINEER ($850 / 6◆)</strong><div class="guide-chips"><span>2x HACK/DISARM</span><span>+$65 SCRAP</span></div></div></div>
-          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_hazmat.png" alt="Dr. Sato" /><div><strong>DR. SATO • HAZMAT ($1350 / 10◆)</strong><div class="guide-chips"><span>SHOCK IMMUNE</span><span>+25% BATTERY</span></div></div></div>
-          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_ghost.png" alt="Nyx" /><div><strong>NYX • GHOST ($2100 / 15◆)</strong><div class="guide-chips"><span>-28% NOISE</span><span>-30% SNEAK DRAIN</span></div></div></div>
-          <div class="guide-vis-card"><img class="op-portrait-xs" src="./assets/portrait_specops.png" alt="Cmdr. Kane" /><div><strong>CMDR. KANE • SPEC-OPS ($3200 / 22◆)</strong><div class="guide-chips"><span>+2 BOLTS</span><span>+10% SPRINT</span></div></div></div>
-        </div>
-      </div>
-
-      <div class="panel-actions">
-        <button id="btnGuideStartTraining" class="btn-accent" type="button">PLAY LIVE TUTORIAL</button>
-        <button id="btnCloseGuide" class="btn-primary" type="button">GOT IT — CLOSE</button>
+      <div class="panel-actions guide-footer">
+        <button id="btnGuideStartTraining" class="btn-secondary guide-btn-tutorial" type="button">PLAY LIVE TUTORIAL</button>
+        <button id="btnCloseGuide" class="btn-primary guide-btn-close" type="button">GOT IT — CLOSE</button>
       </div>
     </div>
   </section>

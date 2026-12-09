@@ -1,4 +1,4 @@
-import { drawSheetCell, drawSheetFrame, getPlayerFrame } from './animator.js';
+import { drawSheetCell, drawSheetFrame, getMonsterFrame, getPlayerFrame } from './animator.js';
 import { assets } from './assets.js';
 import { getBeamParams } from './entities.js';
 import { GRID_W, GRID_H, TILE, getActiveSegments } from './map.js';
@@ -89,6 +89,7 @@ export class GameRenderer {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
+    ctx.imageSmoothingEnabled = false;
     drawSheetFrame(ctx, assets.propsSheet, frameIdx, 128, drawSize);
     ctx.restore();
     return true;
@@ -203,17 +204,34 @@ export class GameRenderer {
         ? (Math.random() - 0.5) * 4.5
         : 0;
     const lungeY = m.bashing ? Math.abs(Math.sin(time * 18)) * -4 : 0;
+    const mSheet = assets.sheets[m.type];
+    const usePixelSheet = Boolean(mSheet && mSheet.width === 768 && mSheet.height === 640);
+    const drawSize =
+      m.type === 'warden'
+        ? 88
+        : m.type === 'lurker'
+          ? (m.disguised ? 52 : 64)
+          : 66;
+    const anchorY = m.type === 'warden' ? 0.94 : 0.92;
 
-    // Articulated ghost afterimage trails for Husk / chasing predators
+    // Ghost afterimage trails for Husk / chasing predators
     if (m.trail && m.trail.length > 0 && (m.type === 'husk' || m.state === 'CHASE')) {
       for (let i = 0; i < m.trail.length; i++) {
         const tr = m.trail[i];
         const a = ((i + 1) / (m.trail.length + 1)) * 0.24;
+        const trTime = time - (m.trail.length - i) * 0.04;
         ctx.save();
         ctx.globalAlpha = a;
         ctx.translate(tr.x, tr.y + 8);
-        ctx.scale(0.95, 0.95);
-        drawArticulatedMonster(ctx, m, time - (m.trail.length - i) * 0.04);
+        if (usePixelSheet) {
+          const { col, row, flipX } = getMonsterFrame(m, trTime);
+          ctx.scale((flipX ? -1 : 1) * 0.95, 0.95);
+          ctx.imageSmoothingEnabled = false;
+          drawSheetCell(ctx, mSheet, col, row, 128, drawSize, drawSize, 0.5, anchorY);
+        } else {
+          ctx.scale(0.95, 0.95);
+          drawArticulatedMonster(ctx, m, trTime);
+        }
         ctx.restore();
       }
     }
@@ -262,9 +280,18 @@ export class GameRenderer {
     const mTilt = m.state === 'CHASE' && m.stunTimer <= 0 && !m.frozen ? Math.cos(m.angle || 0) * 0.06 : 0;
     ctx.translate(m.x + shakeX, m.y + 8 + hoverBob + lungeY - Math.abs(chasePulse) * 1.8);
     ctx.rotate(mTilt);
-    ctx.scale(mScaleX, mScaleY);
 
-    drawArticulatedMonster(ctx, m, time);
+    if (usePixelSheet) {
+      const { col, row, flipX } = getMonsterFrame(m, time);
+      ctx.save();
+      ctx.scale((flipX ? -1 : 1) * mScaleX, mScaleY);
+      ctx.imageSmoothingEnabled = false;
+      drawSheetCell(ctx, mSheet, col, row, 128, drawSize, drawSize, 0.5, anchorY);
+      ctx.restore();
+    } else {
+      ctx.scale(mScaleX, mScaleY);
+      drawArticulatedMonster(ctx, m, time);
+    }
 
     // Rising furnace ember sparks for The Warden
     if (m.type === 'warden' && this.quality !== 'low') {
@@ -322,14 +349,17 @@ export class GameRenderer {
     if (assets.itemsSheet) {
       const frameMap = {
         'Data Drive': 0,
+        'Encrypted Ledger': 0,
         'Fusion Cell': 1,
+        'Bio-Sample Canister': 1,
         'Reactor Core': 2,
+        'Relic Fragment': 3,
         'Prototype Core': 3,
         'Relic Core': 6,
       };
       const fIdx = frameMap[item.name] ?? 1;
       drawSheetFrame(ctx, assets.itemsSheet, fIdx, 128, item.radius * 2.3);
-    } else if (item.name === 'Data Drive') {
+    } else if (item.name === 'Data Drive' || item.name === 'Encrypted Ledger') {
       ctx.fillStyle = '#0f172a';
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 1.8;
@@ -542,29 +572,62 @@ export class GameRenderer {
   }
 
   _drawJumpscare(ctx, state) {
-    const prog = Math.max(0, 1 - state.deathTimer / 0.62);
-    const scale = 1.04 + prog * 0.48;
+    const prog = Math.max(0, Math.min(1, 1 - state.deathTimer / 0.62));
+    const rush = Math.pow(prog, 0.72);
+    const scale = 1.04 + rush * 0.68;
     const killerType = state.killer?.type || 'stalker';
     const jsImg = assets.jumpscares[killerType] || assets.jumpscares.stalker;
 
     ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = '#040102';
+    ctx.fillStyle = '#030102';
     ctx.fillRect(0, 0, this.viewW, this.viewH);
 
     if (jsImg) {
       const base = Math.max(this.viewW, this.viewH) * scale;
-      const jx = (this.viewW - base) * 0.5 + (Math.random() - 0.5) * 34;
-      const jy = (this.viewH - base) * 0.5 + (Math.random() - 0.5) * 34;
+      const jitter = 20 + prog * 28;
+      const jx = (this.viewW - base) * 0.5 + (Math.random() - 0.5) * jitter;
+      const jy = (this.viewH - base) * 0.5 + (Math.random() - 0.5) * jitter;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(jsImg, jx, jy, base, base);
+
+      // Subtle red chromatic offset echo during peak lunge
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = 0.22 + prog * 0.16;
+      const shift = (Math.random() - 0.5) * 18;
+      ctx.drawImage(jsImg, jx + shift, jy, base, base);
+      ctx.restore();
     }
 
-    ctx.fillStyle = `rgba(220, 38, 38, ${0.16 + prog * 0.24})`;
+    // Dark horror tunnel vignette to focus terror directly on the monster's face
+    const vig = ctx.createRadialGradient(
+      this.viewW * 0.5,
+      this.viewH * 0.48,
+      Math.min(this.viewW, this.viewH) * 0.18,
+      this.viewW * 0.5,
+      this.viewH * 0.5,
+      Math.max(this.viewW, this.viewH) * 0.72
+    );
+    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vig.addColorStop(0.68, 'rgba(30, 2, 6, 0.42)');
+    vig.addColorStop(1, 'rgba(4, 0, 2, 0.92)');
+    ctx.fillStyle = vig;
     ctx.fillRect(0, 0, this.viewW, this.viewH);
-    for (let i = 0; i < 14; i++) {
+
+    // Impact white-red strobe on first 90ms + crimson horror tint
+    if (prog < 0.14) {
+      ctx.fillStyle = `rgba(255, 228, 230, ${(1 - prog / 0.14) * 0.42})`;
+      ctx.fillRect(0, 0, this.viewW, this.viewH);
+    }
+    ctx.fillStyle = `rgba(220, 38, 38, ${0.14 + prog * 0.22})`;
+    ctx.fillRect(0, 0, this.viewW, this.viewH);
+
+    for (let i = 0; i < 12; i++) {
       const y = Math.random() * this.viewH;
-      const h = 3 + Math.random() * 14;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(239, 68, 68, 0.35)' : 'rgba(56, 189, 248, 0.22)';
+      const h = 2 + Math.random() * 11;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(239, 68, 68, 0.34)' : 'rgba(56, 189, 248, 0.18)';
       ctx.fillRect(0, y, this.viewW, h);
     }
     ctx.restore();
@@ -652,9 +715,11 @@ export class GameRenderer {
     const startTy = Math.max(0, Math.floor((this.camY - 64) / TILE));
     const endTy = Math.min(gh - 1, Math.ceil((this.camY + viewWorldH + 64) / TILE));
 
-    // Painted HD PBR Floors + Contact Shadows
+    // Crisp Pixel-Art Environment Floors + Contact Shadows
     const floorCellW = floorImg ? Math.max(64, Math.floor(floorImg.width / 4)) : 64;
     const floorCellH = floorImg ? Math.max(64, Math.floor(floorImg.height / 4)) : 64;
+    const prevFloorSmooth = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = false;
     for (let ty = startTy; ty <= endTy; ty++) {
       for (let tx = startTx; tx <= endTx; tx++) {
         if (map.grid[ty][tx] === 0) {
@@ -684,6 +749,7 @@ export class GameRenderer {
         }
       }
     }
+    ctx.imageSmoothingEnabled = prevFloorSmooth;
 
     for (const d of map.decals) {
       ctx.fillStyle = `rgba(0, 0, 0, ${d.alpha})`;
@@ -866,10 +932,36 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    ctx.fillStyle = 'rgba(255,255,255,0.72)';
+    ctx.fillStyle = state.extraction.active && state.extraction.stage === 'OPEN'
+      ? '#4ade80'
+      : 'rgba(255,255,255,0.78)';
     ctx.font = '700 10px Consolas, monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('EXTRACTION LIFT', lift.x, lift.y - 4);
+    const liftLabel = !state.extraction.active
+      ? 'EXTRACTION LIFT'
+      : state.extraction.stage === 'OPEN'
+        ? 'BOARD LIFT NOW!'
+        : `HOLD BAY ${state.extraction.timer.toFixed(1)}s`;
+    ctx.fillText(liftLabel, lift.x, lift.y - 4);
+
+    if (state.extraction.active) {
+      const totalDur = Math.max(1, state.sectorConfig.extractDuration || 10);
+      const prog = Math.max(0, Math.min(1, 1 - state.extraction.timer / totalDur));
+      const isOpen = state.extraction.stage === 'OPEN';
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(lift.x, lift.y + 8, 22, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = isOpen ? '#4ade80' : state.extraction.stage === 'FINAL_HOLD' ? '#fb7185' : '#ef4444';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(lift.x, lift.y + 8, 22, -Math.PI * 0.5, -Math.PI * 0.5 + prog * Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Beveled Lift Console Terminal + Pulsing Beacon
     ctx.fillStyle = '#1e293b';
@@ -976,11 +1068,14 @@ export class GameRenderer {
       }
     }
 
-    // 2.5D Extruded HD PBR Walls + Front Bulkhead Faces + Beveled Top Rim
+    // 2.5D Extruded Pixel-Art Biome Walls + Detailed Front Bulkhead Faces + Beveled Top Rim
     const wallTopCellW = wallTopImg ? Math.max(64, Math.floor(wallTopImg.width / 4)) : 64;
     const wallTopCellH = wallTopImg ? Math.max(64, Math.floor(wallTopImg.height / 4)) : 64;
     const wallFrontCellW = wallFrontImg ? Math.max(64, Math.floor(wallFrontImg.width / 4)) : 64;
     const wallFrontCellH = wallFrontImg ? wallFrontImg.height : 64;
+    const wallFrontDrawH = 22;
+    const prevWallSmooth = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = false;
     for (let ty = startTy; ty <= endTy; ty++) {
       for (let tx = startTx; tx <= endTx; tx++) {
         if (map.grid[ty][tx] === 1) {
@@ -993,10 +1088,10 @@ export class GameRenderer {
             ctx.drawImage(wallTopImg, sx, sy, wallTopCellW, wallTopCellH, x, y, TILE, TILE);
             if (hasFloorBelow && wallFrontImg) {
               const fsx = (tx % 4) * wallFrontCellW;
-              ctx.drawImage(wallFrontImg, fsx, 0, wallFrontCellW, wallFrontCellH, x, y + TILE - 16, TILE, 16);
+              ctx.drawImage(wallFrontImg, fsx, 0, wallFrontCellW, wallFrontCellH, x, y + TILE - wallFrontDrawH, TILE, wallFrontDrawH);
               // Crisp architectural rim bevel where wall roof meets bulkhead face
-              ctx.fillStyle = 'rgba(226, 232, 240, 0.16)';
-              ctx.fillRect(x, y + TILE - 16, TILE, 1.2);
+              ctx.fillStyle = 'rgba(226, 232, 240, 0.22)';
+              ctx.fillRect(x, y + TILE - wallFrontDrawH, TILE, 1.5);
             }
           } else if (procTex) {
             ctx.drawImage(procTex.wall, x, y);
@@ -1007,6 +1102,7 @@ export class GameRenderer {
         }
       }
     }
+    ctx.imageSmoothingEnabled = prevWallSmooth;
 
     // Drifting Atmospheric Mist
     for (const mc of this.mistClouds) {
@@ -1021,12 +1117,15 @@ export class GameRenderer {
     }
 
     // Flashlight Cone
+    const envFlic = state.envBeamFlicker || 0;
     const flickerNoise =
       state.watcherFlicker > 0.15 && Math.random() < state.watcherFlicker * 0.45
         ? 0.25 + Math.random() * 0.5
-        : p.battery < 18 && Math.random() < 0.18
-          ? 0.45
-          : 1;
+        : envFlic > 0.1 && Math.random() < envFlic * 0.35
+          ? 0.62 + Math.random() * 0.32
+          : p.battery < 18 && Math.random() < 0.18
+            ? 0.45
+            : 1;
 
     const beamParams = getBeamParams(state);
     const beamActive = p.flashlightOn && !p.hidingLocker && p.battery > 0;
@@ -1072,6 +1171,7 @@ export class GameRenderer {
           ctx.save();
           ctx.translate(brk.x, brk.y + 6);
           if (assets.propsSheet) {
+            ctx.imageSmoothingEnabled = false;
             drawSheetCell(ctx, assets.propsSheet, 2, 0, 128, 38, 38, 0.5, 0.78);
           } else {
             ctx.fillStyle = brk.activated ? '#14532d' : '#7c2d12';
@@ -1094,6 +1194,7 @@ export class GameRenderer {
             ctx.save();
             ctx.translate(tm.x, tm.y + 6);
             if (assets.propsSheet) {
+              ctx.imageSmoothingEnabled = false;
               drawSheetCell(ctx, assets.propsSheet, 10, 0, 128, 36, 36, 0.5, 0.78);
             } else {
               ctx.fillStyle = '#0f172a';
@@ -1116,6 +1217,7 @@ export class GameRenderer {
           ctx.save();
           ctx.translate(l.x, l.y + 8);
           if (assets.propsSheet) {
+            ctx.imageSmoothingEnabled = false;
             drawSheetCell(ctx, assets.propsSheet, 0, 0, 128, 42, 42, 0.5, 0.78);
           } else {
             ctx.fillStyle = p.hidingLocker === l ? '#0ea5e9' : '#334155';
@@ -1752,6 +1854,18 @@ export class GameRenderer {
     if (this.grainPattern) {
       ctx.fillStyle = this.grainPattern;
       ctx.fillRect(0, 0, this.viewW, this.viewH);
+    }
+
+    if (state.envEvent) {
+      if (state.envEvent.kind === 'emergency_lights') {
+        const emPulse = 0.05 + 0.04 * Math.sin(state.time * 5);
+        ctx.fillStyle = `rgba(245, 158, 11, ${emPulse})`;
+        ctx.fillRect(0, 0, this.viewW, this.viewH);
+      } else if (state.envEvent.kind === 'breaker_interference' && Math.random() < 0.32) {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.09)';
+        const iy = Math.random() * this.viewH;
+        ctx.fillRect(0, iy, this.viewW, 2 + Math.random() * 5);
+      }
     }
 
     if (state.watcherFlicker > 0.2 && Math.random() < state.watcherFlicker * 0.6) {

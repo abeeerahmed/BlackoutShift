@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
+    "test": "node --test src/*.test.js",
+    "lint": "node tools/lint_check.mjs",
+    "build": "npm run build:web",
     "build:web": "node tools/build_www.mjs",
     "cap:sync": "npm run build:web && npx cap sync android",
     "build:android": "npm run cap:sync && node tools/build_android_apk.mjs",

@@ -3,6 +3,10 @@ import {
   createDailyMissionState,
   syncDailyMissionState,
 } from './dailyQuests.js';
+import {
+  DEFAULT_DISCOVERED_OBJECTS,
+  deriveMigratedDiscoveredObjects,
+} from './worldObjectsGuide.js';
 
 const SAVE_KEY = 'blackout_shift_save_v2';
 const LEGACY_SAVE_KEY = 'blackout_shift_save_v1';
@@ -64,10 +68,12 @@ export const BIOMES = {
 export function getBiomeForSector(sector) {
   if (sector <= 0) return BIOMES.training;
   if (sector <= 2) return BIOMES.bunker;
-  if (sector <= 4) return BIOMES.hospital;
-  if (sector === 5) return BIOMES.subway;
+  if (sector === 3) return BIOMES.hospital;
+  if (sector <= 5) return BIOMES.subway;
   return BIOMES.reactor;
 }
+
+export const BOSS_WARDEN_BOUNTY = 250;
 
 export const UPGRADE_DEFS = [
   {
@@ -169,8 +175,8 @@ export const SUIT_DEFS = [
     coreCost: 0,
     accent: '#f59e0b',
     stats: { speed: 3, stealth: 3, shield: 2, battery: 3 },
-    perk: '+1 Free Flare Every Shift',
-    desc: 'Default Male Operator. Balanced survival rig with dependable mobility and +1 free Flare Stick each run.',
+    perk: '-12% Heavy Slow + 1 Free Flare',
+    desc: 'Default Male Operator. Balanced hauler rig: -12% heavy-loot slowdown and +1 free Flare Stick each run.',
   },
   {
     id: 'medic',
@@ -441,6 +447,7 @@ const DEFAULT_SAVE = {
     vaultsOpened: 0,
     closeCalls: 0,
   },
+  discoveredObjects: { ...DEFAULT_DISCOVERED_OBJECTS },
   settings: {
     renderMode: '3d',
     graphics: 'high',
@@ -504,6 +511,150 @@ const VALID_GRAPHICS = new Set(['high', 'med', 'low']);
 const VALID_STORY_IDS = STORY_CHAPTER_DEFS.map((c) => c.id);
 const VALID_ACH_IDS = ACHIEVEMENT_DEFS.map((a) => a.id);
 
+export function sanitizeSave(parsed, dateKey = undefined) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return structuredClone(DEFAULT_SAVE);
+  }
+
+  const best = Math.max(1, safeNonNegInt(parsed.bestSector, 1, 999));
+  const cleared = {};
+  if (parsed.clearedSectors && typeof parsed.clearedSectors === 'object' && !Array.isArray(parsed.clearedSectors)) {
+    for (const [k, v] of Object.entries(parsed.clearedSectors)) {
+      if (/^\d{1,3}$/.test(k) && v) cleared[k] = true;
+    }
+  }
+  for (let s = 1; s < best; s++) cleared[String(s)] = true;
+
+  const ownedSuits = { ...DEFAULT_SAVE.ownedSuits };
+  if (parsed.ownedSuits && typeof parsed.ownedSuits === 'object' && !Array.isArray(parsed.ownedSuits)) {
+    for (const id of VALID_SUIT_IDS) {
+      if (Object.prototype.hasOwnProperty.call(parsed.ownedSuits, id)) {
+        ownedSuits[id] = Boolean(parsed.ownedSuits[id]);
+      }
+    }
+  }
+  ownedSuits.scavenger = true;
+  ownedSuits.medic = true;
+
+  const candidateSuit =
+    typeof parsed.equippedSuit === 'string' && VALID_SUIT_IDS.has(parsed.equippedSuit)
+      ? parsed.equippedSuit
+      : 'scavenger';
+  const equippedSuit = ownedSuits[candidateSuit] ? candidateSuit : 'scavenger';
+
+  const operatorXp = {};
+  for (const id of VALID_SUIT_IDS) {
+    operatorXp[id] = safeNonNegInt(parsed.operatorXp?.[id], 0, 1000000);
+  }
+
+  const sectorStars = {};
+  if (parsed.sectorStars && typeof parsed.sectorStars === 'object' && !Array.isArray(parsed.sectorStars)) {
+    for (const [k, v] of Object.entries(parsed.sectorStars)) {
+      if (/^\d{1,3}$/.test(k)) {
+        sectorStars[k] = safeNonNegInt(v, 0, 3);
+      }
+    }
+  }
+
+  const bestiary = {};
+  for (const mId of ['stalker', 'watcher', 'husk', 'lurker', 'warden']) {
+    bestiary[mId] = {
+      seen: safeNonNegInt(parsed.bestiary?.[mId]?.seen, 0, 999999),
+      deaths: safeNonNegInt(parsed.bestiary?.[mId]?.deaths, 0, 999999),
+    };
+  }
+
+  const upgrades = {};
+  for (const def of UPGRADE_DEFS) {
+    upgrades[def.id] = safeNonNegInt(parsed.upgrades?.[def.id], 0, def.maxLevel);
+  }
+
+  const inventory = {};
+  for (const def of CONSUMABLE_DEFS) {
+    const defVal = DEFAULT_SAVE.inventory[def.id] || 0;
+    const rawVal = parsed.inventory?.[def.id];
+    inventory[def.id] =
+      rawVal !== undefined ? safeNonNegInt(rawVal, defVal, def.maxCarry) : defVal;
+  }
+
+  const missions = syncDailyMissionState(parsed.missions, dateKey);
+
+  const ps = parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings) ? parsed.settings : {};
+  const graphics =
+    typeof ps.graphics === 'string' && VALID_GRAPHICS.has(ps.graphics)
+      ? ps.graphics
+      : DEFAULT_SAVE.settings.graphics;
+
+  const streak = safeNonNegInt(parsed.streak, 0, 99999);
+  const bestStreak = Math.max(streak, safeNonNegInt(parsed.bestStreak, 0, 99999));
+
+  return {
+    bankedCash:
+      parsed.bankedCash !== undefined
+        ? safeNonNegInt(parsed.bankedCash, DEFAULT_SAVE.bankedCash)
+        : DEFAULT_SAVE.bankedCash,
+    relicCores:
+      parsed.relicCores !== undefined
+        ? safeNonNegInt(parsed.relicCores, DEFAULT_SAVE.relicCores, 99999)
+        : DEFAULT_SAVE.relicCores,
+    bestSector: best,
+    totalExtracts: safeNonNegInt(parsed.totalExtracts, 0, 999999),
+    streak,
+    bestStreak,
+    tutorialDone: Boolean(parsed.tutorialDone),
+    equippedSuit,
+    ownedSuits,
+    clearedSectors: cleared,
+    readStory: safeBoolMap(parsed.readStory, VALID_STORY_IDS),
+    operatorXp,
+    sectorStars,
+    achievements: safeBoolMap(parsed.achievements, VALID_ACH_IDS),
+    bestiary,
+    stats: {
+      trapsDisarmed: safeNonNegInt(parsed.stats?.trapsDisarmed, 0, 999999),
+      terminalsHacked: safeNonNegInt(parsed.stats?.terminalsHacked, 0, 999999),
+      vaultsOpened: safeNonNegInt(parsed.stats?.vaultsOpened, 0, 999999),
+      closeCalls: safeNonNegInt(parsed.stats?.closeCalls, 0, 999999),
+    },
+    discoveredObjects: deriveMigratedDiscoveredObjects(parsed),
+    settings: {
+      renderMode: '3d',
+      graphics,
+      sfxVol: ps.sfxVol !== undefined ? safeUnitNum(ps.sfxVol, DEFAULT_SAVE.settings.sfxVol) : DEFAULT_SAVE.settings.sfxVol,
+      ambVol: ps.ambVol !== undefined ? safeUnitNum(ps.ambVol, DEFAULT_SAVE.settings.ambVol) : DEFAULT_SAVE.settings.ambVol,
+      musicVol: ps.musicVol !== undefined ? safeUnitNum(ps.musicVol, DEFAULT_SAVE.settings.musicVol) : DEFAULT_SAVE.settings.musicVol,
+      radioComms: ps.radioComms !== false,
+      leftHanded: Boolean(ps.leftHanded),
+      haptics: ps.haptics !== false,
+      showFps: Boolean(ps.showFps),
+    },
+    missions,
+    dailyBest: {
+      dateKey:
+        typeof parsed.dailyBest?.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dailyBest.dateKey)
+          ? parsed.dailyBest.dateKey
+          : '',
+      score: safeNonNegInt(parsed.dailyBest?.score, 0, 9999999),
+      extracted: Boolean(parsed.dailyBest?.extracted),
+    },
+    upgrades,
+    inventory,
+  };
+}
+
+export function sanitizeMidRun(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  if (!Number.isInteger(parsed.sector) || parsed.sector < 1 || parsed.sector > 999) return null;
+  const map = parsed.map;
+  if (!map || typeof map !== 'object' || !Array.isArray(map.grid) || map.grid.length < 8) return null;
+  if (!Array.isArray(map.grid[0]) || map.grid[0].length < 8) return null;
+  if (!map.playerStart || typeof map.playerStart.x !== 'number' || typeof map.playerStart.y !== 'number') return null;
+  if (!map.lift || typeof map.lift.x !== 'number' || typeof map.lift.y !== 'number') return null;
+  if (!Array.isArray(map.loot) || !Array.isArray(map.walkableTiles) || map.walkableTiles.length === 0) return null;
+  if (!parsed.player || typeof parsed.player !== 'object') return null;
+  return parsed;
+}
+
 export function loadSave() {
   try {
     let raw = localStorage.getItem(SAVE_KEY);
@@ -512,126 +663,7 @@ export function loadSave() {
     }
     if (!raw) return structuredClone(DEFAULT_SAVE);
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return structuredClone(DEFAULT_SAVE);
-    }
-
-    const best = Math.max(1, safeNonNegInt(parsed.bestSector, 1, 999));
-    const cleared = {};
-    if (parsed.clearedSectors && typeof parsed.clearedSectors === 'object') {
-      for (const [k, v] of Object.entries(parsed.clearedSectors)) {
-        if (/^\d{1,3}$/.test(k) && v) cleared[k] = true;
-      }
-    }
-    for (let s = 1; s < best; s++) cleared[String(s)] = true;
-
-    const equippedSuit =
-      typeof parsed.equippedSuit === 'string' && VALID_SUIT_IDS.has(parsed.equippedSuit)
-        ? parsed.equippedSuit
-        : 'scavenger';
-
-    const ownedSuits = { ...DEFAULT_SAVE.ownedSuits };
-    for (const id of VALID_SUIT_IDS) {
-      if (parsed.ownedSuits && Object.prototype.hasOwnProperty.call(parsed.ownedSuits, id)) {
-        ownedSuits[id] = Boolean(parsed.ownedSuits[id]);
-      }
-    }
-    ownedSuits.scavenger = true;
-    ownedSuits.medic = true;
-
-    const operatorXp = {};
-    for (const id of VALID_SUIT_IDS) {
-      operatorXp[id] = safeNonNegInt(parsed.operatorXp?.[id], 0, 1000000);
-    }
-
-    const sectorStars = {};
-    if (parsed.sectorStars && typeof parsed.sectorStars === 'object') {
-      for (const [k, v] of Object.entries(parsed.sectorStars)) {
-        if (/^\d{1,3}$/.test(k)) {
-          sectorStars[k] = safeNonNegInt(v, 0, 3);
-        }
-      }
-    }
-
-    const bestiary = {};
-    for (const mId of ['stalker', 'watcher', 'husk', 'lurker', 'warden']) {
-      bestiary[mId] = {
-        seen: safeNonNegInt(parsed.bestiary?.[mId]?.seen, 0, 999999),
-        deaths: safeNonNegInt(parsed.bestiary?.[mId]?.deaths, 0, 999999),
-      };
-    }
-
-    const upgrades = {};
-    for (const def of UPGRADE_DEFS) {
-      upgrades[def.id] = safeNonNegInt(parsed.upgrades?.[def.id], 0, def.maxLevel);
-    }
-
-    const inventory = {};
-    for (const def of CONSUMABLE_DEFS) {
-      const defVal = DEFAULT_SAVE.inventory[def.id] || 0;
-      const rawVal = parsed.inventory?.[def.id];
-      inventory[def.id] =
-        rawVal !== undefined ? safeNonNegInt(rawVal, defVal, def.maxCarry) : defVal;
-    }
-
-    const missions = syncDailyMissionState(parsed.missions);
-
-    const ps = parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {};
-    const graphics =
-      typeof ps.graphics === 'string' && VALID_GRAPHICS.has(ps.graphics)
-        ? ps.graphics
-        : DEFAULT_SAVE.settings.graphics;
-
-    return {
-      bankedCash:
-        parsed.bankedCash !== undefined
-          ? safeNonNegInt(parsed.bankedCash, DEFAULT_SAVE.bankedCash)
-          : DEFAULT_SAVE.bankedCash,
-      relicCores:
-        parsed.relicCores !== undefined
-          ? safeNonNegInt(parsed.relicCores, DEFAULT_SAVE.relicCores, 99999)
-          : DEFAULT_SAVE.relicCores,
-      bestSector: best,
-      totalExtracts: safeNonNegInt(parsed.totalExtracts, 0, 999999),
-      streak: safeNonNegInt(parsed.streak, 0, 99999),
-      bestStreak: safeNonNegInt(parsed.bestStreak, 0, 99999),
-      tutorialDone: Boolean(parsed.tutorialDone),
-      equippedSuit,
-      ownedSuits,
-      clearedSectors: cleared,
-      readStory: safeBoolMap(parsed.readStory, VALID_STORY_IDS),
-      operatorXp,
-      sectorStars,
-      achievements: safeBoolMap(parsed.achievements, VALID_ACH_IDS),
-      bestiary,
-      stats: {
-        trapsDisarmed: safeNonNegInt(parsed.stats?.trapsDisarmed, 0, 999999),
-        terminalsHacked: safeNonNegInt(parsed.stats?.terminalsHacked, 0, 999999),
-        vaultsOpened: safeNonNegInt(parsed.stats?.vaultsOpened, 0, 999999),
-        closeCalls: safeNonNegInt(parsed.stats?.closeCalls, 0, 999999),
-      },
-      settings: {
-        renderMode: '3d',
-        graphics,
-        sfxVol: ps.sfxVol !== undefined ? safeUnitNum(ps.sfxVol, DEFAULT_SAVE.settings.sfxVol) : DEFAULT_SAVE.settings.sfxVol,
-        ambVol: ps.ambVol !== undefined ? safeUnitNum(ps.ambVol, DEFAULT_SAVE.settings.ambVol) : DEFAULT_SAVE.settings.ambVol,
-        musicVol: ps.musicVol !== undefined ? safeUnitNum(ps.musicVol, DEFAULT_SAVE.settings.musicVol) : DEFAULT_SAVE.settings.musicVol,
-        radioComms: ps.radioComms !== false,
-        leftHanded: Boolean(ps.leftHanded),
-        haptics: ps.haptics !== false,
-        showFps: Boolean(ps.showFps),
-      },
-      missions,
-      dailyBest: {
-        dateKey: typeof parsed.dailyBest?.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dailyBest.dateKey)
-          ? parsed.dailyBest.dateKey
-          : '',
-        score: safeNonNegInt(parsed.dailyBest?.score, 0, 9999999),
-        extracted: Boolean(parsed.dailyBest?.extracted),
-      },
-      upgrades,
-      inventory,
-    };
+    return sanitizeSave(parsed);
   } catch {
     return structuredClone(DEFAULT_SAVE);
   }
@@ -656,6 +688,7 @@ export function resetSave() {
 }
 
 export function saveMidRun(snapshot) {
+  if (!snapshot) return;
   try {
     localStorage.setItem(MIDRUN_KEY, JSON.stringify(snapshot));
   } catch {
@@ -666,8 +699,15 @@ export function saveMidRun(snapshot) {
 export function loadMidRun() {
   try {
     const raw = localStorage.getItem(MIDRUN_KEY);
-    return raw ? JSON.parse(raw) : null;
+    if (!raw) return null;
+    const valid = sanitizeMidRun(JSON.parse(raw));
+    if (!valid) {
+      clearMidRun();
+      return null;
+    }
+    return valid;
   } catch {
+    clearMidRun();
     return null;
   }
 }
@@ -678,6 +718,153 @@ export function clearMidRun() {
   } catch {
     // Ignore
   }
+}
+
+export function tryPurchaseUpgrade(save, upgradeId) {
+  const def = UPGRADE_DEFS.find((u) => u.id === upgradeId);
+  if (!def || !save || !save.upgrades) return { ok: false, reason: 'invalid' };
+  const lvl = safeNonNegInt(save.upgrades[def.id], 0, def.maxLevel);
+  const cost = getUpgradeCost(def, lvl);
+  if (cost === null) return { ok: false, reason: 'maxed' };
+  const cash = safeNonNegInt(save.bankedCash, 0);
+  if (cash < cost) return { ok: false, reason: 'insufficient_funds', cost, shortfall: cost - cash };
+  save.bankedCash = cash - cost;
+  save.upgrades[def.id] = lvl + 1;
+  return { ok: true, def, newLevel: lvl + 1, cost };
+}
+
+export function tryPurchaseConsumable(save, consumableId) {
+  const def = CONSUMABLE_DEFS.find((c) => c.id === consumableId);
+  if (!def || !save || !save.inventory) return { ok: false, reason: 'invalid' };
+  const count = safeNonNegInt(save.inventory[def.id], 0, def.maxCarry);
+  if (count >= def.maxCarry) return { ok: false, reason: 'full' };
+  const cash = safeNonNegInt(save.bankedCash, 0);
+  if (cash < def.cost) return { ok: false, reason: 'insufficient_funds', cost: def.cost, shortfall: def.cost - cash };
+  save.bankedCash = cash - def.cost;
+  save.inventory[def.id] = count + 1;
+  return { ok: true, def, count: count + 1, cost: def.cost };
+}
+
+export function trySellConsumable(save, consumableId) {
+  const def = CONSUMABLE_DEFS.find((c) => c.id === consumableId);
+  if (!def || !save || !save.inventory) return { ok: false, reason: 'invalid' };
+  const count = safeNonNegInt(save.inventory[def.id], 0, def.maxCarry);
+  if (count <= 0) return { ok: false, reason: 'empty' };
+  const refund = Math.round(def.cost * 0.5);
+  save.inventory[def.id] = count - 1;
+  save.bankedCash = safeNonNegInt(save.bankedCash, 0) + refund;
+  return { ok: true, def, count: count - 1, refund };
+}
+
+export function tryPurchaseSuit(save, suitId, currency = 'cash') {
+  const def = SUIT_DEFS.find((s) => s.id === suitId);
+  if (!def || !save || !save.ownedSuits) return { ok: false, reason: 'invalid' };
+  if (save.ownedSuits[def.id]) return { ok: false, reason: 'already_owned' };
+  if (currency === 'cores') {
+    const coreCost = def.coreCost || 4;
+    const cores = safeNonNegInt(save.relicCores, 0, 99999);
+    if (cores < coreCost) return { ok: false, reason: 'insufficient_cores', coreCost, shortfall: coreCost - cores };
+    save.relicCores = cores - coreCost;
+    save.ownedSuits[def.id] = true;
+    save.equippedSuit = def.id;
+    return { ok: true, def, currency: 'cores', spent: coreCost };
+  }
+  const cash = safeNonNegInt(save.bankedCash, 0);
+  if (cash < def.cost) return { ok: false, reason: 'insufficient_funds', cost: def.cost, shortfall: def.cost - cash };
+  save.bankedCash = cash - def.cost;
+  save.ownedSuits[def.id] = true;
+  save.equippedSuit = def.id;
+  return { ok: true, def, currency: 'cash', spent: def.cost };
+}
+
+export function tryPurchaseBundle(save, bundleId) {
+  const b = BUNDLE_DEFS.find((x) => x.id === bundleId);
+  if (!b || !save || !save.inventory) return { ok: false, reason: 'invalid' };
+  const canFit = Object.entries(b.items).some(([id]) => {
+    const cdef = CONSUMABLE_DEFS.find((c) => c.id === id);
+    return (save.inventory[id] || 0) < (cdef ? cdef.maxCarry : 3);
+  });
+  if (!canFit) return { ok: false, reason: 'full' };
+  const isCore = (b.coreCost || 0) > 0;
+  if (isCore) {
+    const cores = safeNonNegInt(save.relicCores, 0, 99999);
+    if (cores < b.coreCost) return { ok: false, reason: 'insufficient_cores' };
+    save.relicCores = cores - b.coreCost;
+  } else {
+    const cash = safeNonNegInt(save.bankedCash, 0);
+    if (cash < b.cost) return { ok: false, reason: 'insufficient_funds' };
+    save.bankedCash = cash - b.cost;
+  }
+  for (const [id, qty] of Object.entries(b.items)) {
+    const cdef = CONSUMABLE_DEFS.find((c) => c.id === id);
+    const cap = cdef ? cdef.maxCarry : 3;
+    save.inventory[id] = Math.min(cap, safeNonNegInt(save.inventory[id], 0, cap) + qty);
+  }
+  return { ok: true, bundle: b, currency: isCore ? 'cores' : 'cash' };
+}
+
+export function calculateExtractionRewards({
+  baseBag = 0,
+  sectorConfig,
+  stalkerAlerts = 0,
+  closeCalls = 0,
+  usedVault = false,
+  hp = 2,
+  maxHp = 2,
+  prevStreak = 0,
+}) {
+  const safeBag = Math.max(0, Math.floor(Number(baseBag) || 0));
+  const cfg = sectorConfig || { sector: 1, quota: 180, isBossSector: false, contract: SHIFT_CONTRACTS.standard };
+  const prevSector = Math.max(0, Math.floor(Number(cfg.sector) || 0));
+  const contract = cfg.contract || SHIFT_CONTRACTS.standard;
+
+  const surplus = Math.max(0, safeBag - (cfg.quota || 0));
+  const surplusBonus = Math.round(surplus * 0.15);
+  const contractBonus =
+    contract.id === 'silent'
+      ? stalkerAlerts === 0
+        ? contract.flatBonus || 0
+        : 0
+      : Math.round(safeBag * (contract.bonusMult || 0));
+  const newStreak = prevSector > 0 ? Math.max(0, Math.floor(prevStreak || 0)) + 1 : Math.max(0, Math.floor(prevStreak || 0));
+  const streakBonus = prevSector > 0 ? Math.min(120, newStreak * 15) : 0;
+  const closeCallBonus = Math.max(0, Math.floor(closeCalls || 0)) * 12;
+  const bossBounty = cfg.isBossSector ? BOSS_WARDEN_BOUNTY : 0;
+  const totalCash = safeBag + surplusBonus + contractBonus + streakBonus + closeCallBonus + bossBounty;
+
+  let earnedStars = 1;
+  if (prevSector > 0) {
+    if (stalkerAlerts === 0 || surplus >= 85) earnedStars += 1;
+    if (usedVault || hp >= maxHp) earnedStars += 1;
+  }
+
+  const coresEarned =
+    prevSector > 0
+      ? (prevSector >= 2 || earnedStars >= 2 ? 1 : 0) +
+        (usedVault ? 1 : 0) +
+        (cfg.isBossSector ? 1 : 0)
+      : 0;
+
+  const xpGain =
+    prevSector === 0
+      ? 25
+      : 35 + prevSector * 12 + earnedStars * 10 + (bossBounty > 0 ? 45 : 0);
+
+  return {
+    baseBag: safeBag,
+    surplus,
+    surplusBonus,
+    contractBonus,
+    contractName: contract.name,
+    newStreak,
+    streakBonus,
+    closeCallBonus,
+    bossBounty,
+    totalCash,
+    earnedStars,
+    coresEarned,
+    xpGain,
+  };
 }
 
 export function getUpgradeCost(def, currentLevel) {
@@ -693,6 +880,7 @@ export function getPlayerStats(save) {
   const spdMult = 1 + lvBonus * 0.035;
   const drainMult = Math.max(0.75, 1 - lvBonus * 0.045);
   const noiseLvMult = Math.max(0.78, 1 - lvBonus * 0.04);
+  const isScavenger = suit === 'scavenger';
   const isMedic = suit === 'medic';
   const isEngineer = suit === 'engineer';
   const isHazmat = suit === 'hazmat';
@@ -724,7 +912,7 @@ export function getPlayerStats(save) {
     sprintSpeed: Math.round((244 + u.exo * 10) * (isSpecops ? 1.1 : 1) * spdMult),
     maxStamina: 100 + u.exo * 22 + (isMedic ? 15 : 0) + lvBonus * 6,
     staminaRegen: 24 + u.exo * 5 + (isMedic ? 6 : 0) + lvBonus * 2,
-    weightPenaltyScale: Math.max(0.42, 1 - u.exo * 0.18),
+    weightPenaltyScale: Math.max(0.38, (1 - u.exo * 0.18) * (isScavenger ? 0.88 : 1)),
     startingDecoys: 2 + u.decoys + (isSpecops ? 2 : 0),
     sonarRange: 420 + u.sonar * 90 + (isEngineer ? 60 : 0) + lvBonus * 25,
     sonarCooldown: Math.max(11, 28 - u.sonar * 5 - lvBonus),
