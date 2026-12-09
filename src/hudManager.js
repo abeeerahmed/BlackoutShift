@@ -1,0 +1,462 @@
+import { getCustomizationVisuals } from './customization.js';
+import { computeExtractBannerFxState, createArrivalSparkBurst } from './extractBannerFx.js';
+import { formatObjectiveHudText } from './facilityObjectives.js';
+import { computeHudStatChanges } from './hudFeedback.js';
+
+const HUD_PULSE_CLASSES = [
+  'hud-pulse-up',
+  'hud-pulse-down',
+  'hud-card-up',
+  'hud-card-down',
+  'hud-card-milestone',
+  'hud-bar-up',
+  'hud-bar-down',
+];
+
+export function getShortContextLabel(prompt) {
+  if (!prompt) return 'USE';
+  switch (prompt.kind) {
+    case 'loot':
+      return 'GRAB';
+    case 'keycard':
+      return 'CARD';
+    case 'trap':
+      return 'DISARM';
+    case 'terminal':
+      return 'HACK';
+    case 'unlock_door_keycard':
+      return 'UNLOCK';
+    case 'battery':
+      return 'CELL';
+    case 'enter_locker':
+      return 'HIDE';
+    case 'exit_locker':
+      return 'EXIT';
+    case 'door':
+      return prompt.target.open ? 'CLOSE' : 'OPEN';
+    case 'locked_door':
+      return 'LOCKED';
+    case 'breaker':
+      return 'FLIP';
+    case 'call_lift':
+      return 'LIFT';
+    case 'boss_locked':
+      return 'LOCKED';
+    case 'quota_locked':
+      return 'QUOTA';
+    case 'document':
+      return 'SCAN';
+    case 'objective_node':
+      return prompt.verb || 'SYNC';
+    case 'secret_wall':
+      return 'BREACH';
+    case 'boss_pylon':
+      return 'PYLON';
+    default:
+      return 'USE';
+  }
+}
+
+export function createHudManager({
+  elements,
+  audio,
+  createEl,
+  getSave,
+  clearCoachHighlights,
+}) {
+  let toastTimer = 0;
+  let radioTimer = 0;
+  let hudPrevState = null;
+  let prevExtractStage = 'IDLE';
+  let arrivalSparkLoopTimer = 0;
+  const sparkCleanupTimers = new Set();
+  const hudPulseTimers = new WeakMap();
+
+  function clearExtractSparks() {
+    for (const id of sparkCleanupTimers) clearTimeout(id);
+    sparkCleanupTimers.clear();
+    if (elements.extractSparks) elements.extractSparks.replaceChildren();
+    if (elements.extractBanner) {
+      elements.extractBanner.classList.remove('is-arrived', 'stage-final-hold', 'arrival-burst');
+      elements.extractBanner.dataset.stage = 'IDLE';
+    }
+    prevExtractStage = 'IDLE';
+    arrivalSparkLoopTimer = 0;
+  }
+
+  function spawnExtractSparks(count, accentColor, secondaryColor) {
+    const host = elements.extractSparks;
+    if (!host) return;
+    const sparks = createArrivalSparkBurst(count, Math.random, accentColor, secondaryColor);
+    for (const sp of sparks) {
+      const node = createEl('span', 'extract-spark');
+      node.style.setProperty('--sx', `${sp.xPct}%`);
+      node.style.setProperty('--sy', `${sp.yPct}%`);
+      node.style.setProperty('--dx', `${sp.dx}px`);
+      node.style.setProperty('--dy', `${sp.dy}px`);
+      node.style.setProperty('--rot', `${sp.rotDeg}deg`);
+      node.style.setProperty('--len', `${sp.length}px`);
+      node.style.setProperty('--thk', `${sp.thickness}px`);
+      node.style.setProperty('--dur', `${sp.durationMs}ms`);
+      node.style.setProperty('--delay', `${sp.delayMs}ms`);
+      node.style.setProperty('--spark-color', sp.color);
+      host.appendChild(node);
+      const tId = setTimeout(() => {
+        sparkCleanupTimers.delete(tId);
+        if (node.parentNode) node.remove();
+      }, sp.durationMs + sp.delayMs + 80);
+      sparkCleanupTimers.add(tId);
+    }
+  }
+
+  function resetHudState() {
+    hudPrevState = null;
+    clearExtractSparks();
+    document.body.classList.remove('rig-crit');
+  }
+
+  function clearRadio() {
+    if (elements.radioComms) elements.radioComms.classList.add('hidden');
+    radioTimer = 0;
+  }
+
+  function showToast(msg, duration = 2.8) {
+    if (!elements.toastEl) return;
+    elements.toastEl.textContent = msg;
+    elements.toastEl.classList.remove('hidden');
+    toastTimer = duration;
+  }
+
+  function showRadioCallout(text, duration = 3.6, voKey = null) {
+    const save = getSave();
+    if (save.settings && save.settings.radioComms === false) return;
+    if (!elements.radioComms || !elements.radioText) return;
+    elements.radioText.textContent = text;
+    elements.radioComms.classList.remove('hidden');
+    radioTimer = duration;
+    if (voKey) audio.playVoiceover(voKey);
+    else audio.playRadioChirp();
+  }
+
+  function tickTimers(dt) {
+    if (toastTimer > 0) {
+      toastTimer -= dt;
+      if (toastTimer <= 0 && elements.toastEl) {
+        elements.toastEl.classList.add('hidden');
+      }
+    }
+    if (radioTimer > 0) {
+      radioTimer -= dt;
+      if (radioTimer <= 0 && elements.radioComms) {
+        elements.radioComms.classList.add('hidden');
+      }
+    }
+    if (arrivalSparkLoopTimer > 0) {
+      arrivalSparkLoopTimer = Math.max(0, arrivalSparkLoopTimer - dt);
+    }
+  }
+
+  function triggerHudPulse(el, cls) {
+    if (!el) return;
+    const prevTimer = hudPulseTimers.get(el);
+    if (prevTimer) clearTimeout(prevTimer);
+    el.classList.remove(...HUD_PULSE_CLASSES);
+    void el.offsetWidth;
+    el.classList.add(cls);
+    const cleanup = () => {
+      el.classList.remove(cls);
+      hudPulseTimers.delete(el);
+    };
+    el.addEventListener('animationend', cleanup, { once: true });
+    hudPulseTimers.set(el, setTimeout(cleanup, 900));
+  }
+
+  function applyHudPulseEvents(events) {
+    for (const ev of events) {
+      const isUp = ev.dir === 'up';
+      if (ev.key === 'bag') {
+        triggerHudPulse(elements.hudBag, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
+        triggerHudPulse(elements.hudQuotaBar, isUp ? 'hud-bar-up' : 'hud-bar-down');
+        triggerHudPulse(elements.quotaPill, isUp ? 'hud-card-up' : 'hud-card-down');
+      } else if (ev.key === 'quota') {
+        triggerHudPulse(elements.quotaPill, ev.dir === 'milestone' ? 'hud-card-milestone' : 'hud-card-down');
+      } else if (ev.key === 'decoys') {
+        triggerHudPulse(elements.hudDecoys, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
+        triggerHudPulse(elements.quotaPill, isUp ? 'hud-card-up' : 'hud-card-down');
+      } else if (ev.key === 'weight') {
+        triggerHudPulse(elements.hudWeight, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
+      } else if (ev.key === 'rig') {
+        triggerHudPulse(elements.hudRigState, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
+        triggerHudPulse(elements.statusCard, isUp ? 'hud-card-up' : 'hud-card-down');
+      } else if (ev.key === 'battery') {
+        triggerHudPulse(elements.hudBatteryPct, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
+        triggerHudPulse(elements.hudBatteryBar, isUp ? 'hud-bar-up' : 'hud-bar-down');
+        triggerHudPulse(elements.statusCard, isUp ? 'hud-card-up' : 'hud-card-down');
+      } else if (ev.key === 'stamina') {
+        triggerHudPulse(elements.hudStaminaBar, isUp ? 'hud-bar-up' : 'hud-bar-down');
+        triggerHudPulse(elements.hudNoiseState, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
+      } else if (ev.key === 'beamMode') {
+        triggerHudPulse(elements.btnBeamMode, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
+      } else if (ev.key.startsWith('consumable:')) {
+        const itemKey = ev.key.slice('consumable:'.length);
+        const slotEl = document.querySelector(`.q-slot[data-use="${itemKey}"]`);
+        const countEl = slotEl?.querySelector('span:last-child');
+        triggerHudPulse(countEl || slotEl, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
+        if (slotEl) triggerHudPulse(slotEl, isUp ? 'hud-card-up' : 'hud-card-down');
+      }
+    }
+  }
+
+  function updateHUD(runState, { touchState, touchEnabled, renderer }) {
+    if (!runState) return;
+    const p = runState.player;
+    const cfg = runState.sectorConfig;
+    const secTag = cfg.isDaily ? 'DAILY' : `S${String(cfg.sector).padStart(2, '0')}`;
+    elements.hudSectorChip.textContent = `${secTag} • ${cfg.biome.name.split(' ')[0]}`;
+    elements.hudBag.textContent = `$${p.bagValue}`;
+    elements.hudQuota.textContent = `$${cfg.quota}`;
+    const quotaPct = Math.min(100, Math.round((p.bagValue / Math.max(1, cfg.quota)) * 100));
+    elements.hudQuotaBar.style.width = `${quotaPct}%`;
+    elements.quotaPill.classList.toggle('quota-met', p.bagValue >= cfg.quota);
+
+    // Optional Randomized Facility Objective HUD card
+    if (elements.hudObjectiveCard) {
+      const obj = !runState.map?.isTutorial ? runState.facilityObjective : null;
+      const formatted = formatObjectiveHudText(obj);
+      if (obj && formatted) {
+        elements.hudObjectiveCard.classList.remove('hidden');
+        elements.hudObjectiveCard.classList.toggle('is-complete', Boolean(obj.completed));
+        elements.hudObjectiveCard.style.borderColor = obj.completed
+          ? 'rgba(74, 222, 128, 0.72)'
+          : `${formatted.accent}77`;
+        if (elements.hudObjCode) {
+          elements.hudObjCode.textContent = obj.code || 'OBJ';
+          elements.hudObjCode.style.color = formatted.accent;
+        }
+        if (elements.hudObjStatus) {
+          elements.hudObjStatus.textContent = obj.completed
+            ? 'DONE ✓'
+            : `${obj.completedCount || 0}/${obj.targetCount || 1}`;
+        }
+        if (elements.hudObjName) elements.hudObjName.textContent = obj.shortName || obj.name;
+        if (elements.hudObjSub) elements.hudObjSub.textContent = formatted.sub;
+      } else {
+        elements.hudObjectiveCard.classList.add('hidden');
+      }
+    }
+
+    const qRect = elements.quotaPill.getBoundingClientRect();
+    let leftStackBottom = qRect.bottom;
+    if (
+      elements.hudObjectiveCard &&
+      !elements.hudObjectiveCard.classList.contains('hidden')
+    ) {
+      const objRect = elements.hudObjectiveCard.getBoundingClientRect();
+      if (objRect.bottom > leftStackBottom) leftStackBottom = objRect.bottom;
+    }
+    if (leftStackBottom > 0) renderer.hudSafeTop = Math.ceil(leftStackBottom + 10);
+
+    const wLabel = p.carryWeight >= 0.36 ? 'HEAVY' : p.carryWeight >= 0.14 ? 'MEDIUM' : 'LIGHT';
+    elements.hudWeight.textContent = `${wLabel} LOAD`;
+    elements.hudWeight.classList.toggle('heavy', p.carryWeight >= 0.25);
+    elements.hudDecoys.textContent = String(p.decoys);
+
+    const batPct = Math.round(p.battery);
+    elements.hudBatteryPct.textContent = p.flashlightOn ? `${batPct}%` : `${batPct}% OFF`;
+    elements.hudBatteryBar.style.width = `${batPct}%`;
+    elements.hudBatteryBar.classList.toggle('low', batPct <= 22);
+
+    const bm = p.beamMode || 'normal';
+    elements.btnBeamMode.textContent = bm === 'high' ? 'HIGH' : bm === 'stealth' ? 'STLT' : 'STD';
+    elements.btnBeamMode.classList.toggle('high', bm === 'high');
+    elements.btnBeamMode.classList.toggle('stealth', bm === 'stealth');
+
+    const stamPct = Math.round((p.stamina / p.maxStamina) * 100);
+    elements.hudStaminaBar.style.width = `${stamPct}%`;
+    elements.hudStaminaBar.classList.toggle('low', Boolean(p.sneakExhausted) || stamPct <= 22);
+    elements.hudNoiseState.textContent =
+      p.adrenalineTimer > 0 ? 'ADREN' : p.sneakExhausted ? 'WINDED' : p.noiseLevel;
+
+    const hp = p.hp ?? 2;
+    const maxHp = p.maxHp ?? 2;
+    if (elements.hudRigState) {
+      elements.hudRigState.textContent = hp > 1 ? `RIG ${hp}/${maxHp}` : 'RIG CRIT';
+      elements.hudRigState.classList.toggle('crit', hp <= 1);
+    }
+    document.body.classList.toggle('rig-crit', hp <= 1);
+
+    const nm = p.noiseMeter || 0;
+    elements.noiseEqBars.forEach((bar, idx) => {
+      const threshold = (idx + 1) * 0.18;
+      const h = nm > threshold ? 4 + Math.min(6, Math.round((nm - threshold + 0.25) * 9)) : 2.5;
+      bar.style.height = `${h}px`;
+      bar.style.backgroundColor = nm > 0.65 ? '#ef4444' : nm > 0.3 ? '#f59e0b' : '#38bdf8';
+    });
+
+    elements.qFlare.textContent = String(p.inventory.flare || 0);
+    elements.qEmp.textContent = String(p.inventory.emp || 0);
+    elements.qCell.textContent = String(p.inventory.cell || 0);
+    elements.qAdren.textContent = String(p.inventory.adrenaline || 0);
+    elements.qSensor.textContent = String(p.inventory.sensor || 0);
+    elements.qSmoke.textContent = String(p.inventory.smoke || 0);
+    document.querySelectorAll('.q-slot[data-use]').forEach((el) => {
+      const k = el.getAttribute('data-use');
+      el.classList.toggle('empty', (p.inventory[k] || 0) <= 0);
+    });
+
+    const hudDiff = computeHudStatChanges(hudPrevState, p, cfg);
+    hudPrevState = hudDiff.nextState;
+    if (hudDiff.events.length > 0) {
+      applyHudPulseEvents(hudDiff.events);
+    }
+
+    elements.touchBoltVal.textContent = String(p.decoys);
+    elements.touchLightVal.textContent = p.flashlightOn ? 'ON' : 'OFF';
+    elements.btnTouchLight.classList.toggle('active', p.flashlightOn);
+    if (elements.btnTouchCrouch) {
+      const tired = Boolean(p.sneakExhausted);
+      elements.btnTouchCrouch.classList.toggle('active', Boolean(p.crouching));
+      elements.btnTouchCrouch.classList.toggle('exhausted', tired);
+      if (elements.touchCrouchVal) {
+        elements.touchCrouchVal.textContent = tired ? 'TIRED' : p.crouching ? 'ON' : 'OFF';
+      }
+    }
+    if (elements.btnTouchSprint) {
+      elements.btnTouchSprint.classList.toggle('active', touchState.sprintHold);
+    }
+    elements.joyMove.classList.toggle('mode-sneak', Boolean(p.crouching));
+    elements.joyMove.classList.toggle('mode-run', touchState.sprintHold);
+    if (elements.joyAimCone) {
+      const aimDeg = (p.aimAngle * 180) / Math.PI + 90;
+      elements.joyAimCone.style.transform = `rotate(${aimDeg.toFixed(1)}deg)`;
+      elements.joyAimCone.style.opacity = p.flashlightOn ? '0.82' : '0.18';
+    }
+    elements.joyMoveMode.textContent = touchState.sprintHold
+      ? 'RUN'
+      : p.crouching
+        ? 'SNEAK'
+        : 'WALK';
+    elements.touchSonarVal.textContent =
+      p.sonarCooldown > 0.05 ? `${Math.ceil(p.sonarCooldown)}s` : 'RDY';
+    elements.touchUseLabel.textContent = getShortContextLabel(runState.prompt);
+    const promptKind = runState.prompt?.kind;
+    const isBlockedPrompt =
+      promptKind === 'quota_locked' ||
+      promptKind === 'locked_door' ||
+      promptKind === 'boss_locked';
+    elements.btnTouchUse.classList.toggle('active', Boolean(runState.prompt) && !isBlockedPrompt);
+    elements.btnTouchUse.classList.toggle('blocked', isBlockedPrompt);
+
+    if (runState.tutorialObj && runState.map.isTutorial) {
+      const obj = runState.tutorialObj;
+      elements.coachBar.classList.remove('hidden');
+      elements.coachTitle.textContent = obj.title;
+      elements.coachSub.textContent = obj.sub;
+      if (elements.coachDots.dataset.step !== String(obj.step)) {
+        elements.coachDots.replaceChildren();
+        for (let i = 1; i <= obj.total; i++) {
+          const cls = i < obj.step ? 'done' : i === obj.step ? 'active' : '';
+          elements.coachDots.appendChild(createEl('span', `coach-dot${cls ? ` ${cls}` : ''}`));
+        }
+        elements.coachDots.dataset.step = String(obj.step);
+      }
+      clearCoachHighlights();
+      const mapCtrl = {
+        move: elements.joyMove,
+        use: elements.btnTouchUse,
+        crouch: elements.btnTouchCrouch,
+        bolt: elements.btnTouchDecoy,
+        pack: elements.btnPackToggle,
+      };
+      const targetEl = mapCtrl[obj.control];
+      if (targetEl && touchEnabled && !runState.paused) {
+        targetEl.classList.add('coach-highlight');
+      }
+    } else {
+      elements.coachBar.classList.add('hidden');
+      clearCoachHighlights();
+    }
+
+    if (runState.extraction.active) {
+      const fx = computeExtractBannerFxState(
+        runState.extraction,
+        runState.sectorConfig?.extractDuration || 10
+      );
+      const customVis = getCustomizationVisuals(runState.customization || getSave()?.customization);
+      const extractAccent = customVis?.extractFx?.ringColor || '#4ade80';
+      const extractSparkColor = customVis?.extractFx?.particleColor || '#86efac';
+
+      elements.extractBanner.classList.remove('hidden');
+      elements.extractBanner.dataset.stage = fx.stage;
+      elements.extractBanner.classList.toggle('is-arrived', fx.isArrived);
+      elements.extractBanner.classList.toggle('stage-final-hold', fx.stage === 'FINAL_HOLD');
+      elements.extractBanner.style.setProperty('--chroma-x', `${fx.chromaOffsetPx}px`);
+      elements.extractBanner.style.setProperty('--chroma-speed', `${fx.pulsePeriodSec}s`);
+      elements.extractBanner.style.setProperty('--chroma-alpha', String(fx.chromaAlpha));
+      elements.extractBanner.style.setProperty('--extract-accent', extractAccent);
+
+      const tStr = runState.extraction.timer.toFixed(1);
+      const bannerLabel = fx.isArrived
+        ? 'ELEVATOR OPEN — STEP INSIDE LIFT BAY!'
+        : fx.stage === 'FINAL_HOLD'
+          ? `FINAL HOLD: ${tStr}s — BRACE FOR CONTACT!`
+          : fx.stage === 'APPROACHING'
+            ? `LIFT APPROACHING: ${tStr}s — HOLD BAY!`
+            : `LIFT INBOUND: ${tStr}s — HOLD BAY!`;
+      elements.extractText.textContent = bannerLabel;
+      elements.extractText.dataset.text = bannerLabel;
+
+      if (fx.stage === 'FINAL_HOLD' && prevExtractStage !== 'FINAL_HOLD') {
+        spawnExtractSparks(8, '#fb7185', '#fef08a');
+      }
+
+      if (fx.isArrived && prevExtractStage !== 'OPEN') {
+        elements.extractBanner.classList.remove('arrival-burst');
+        void elements.extractBanner.offsetWidth;
+        elements.extractBanner.classList.add('arrival-burst');
+        spawnExtractSparks(34, extractAccent, extractSparkColor);
+        arrivalSparkLoopTimer = 0.82;
+      } else if (fx.isArrived && arrivalSparkLoopTimer <= 0) {
+        spawnExtractSparks(12, extractAccent, extractSparkColor);
+        arrivalSparkLoopTimer = 0.85;
+      }
+
+      prevExtractStage = fx.stage;
+    } else {
+      if (prevExtractStage !== 'IDLE') {
+        clearExtractSparks();
+      }
+      elements.extractBanner.classList.add('hidden');
+    }
+
+    const bs = runState.bossStatus;
+    if (elements.bossBanner && bs && bs.present && !runState.extraction.active) {
+      elements.bossBanner.classList.remove('hidden');
+      elements.bossBanner.classList.toggle('stunned', Boolean(bs.stunned));
+      elements.bossStatusText.textContent = bs.stunned
+        ? `STUNNED ${bs.stunTimer.toFixed(1)}s`
+        : bs.lockdownActive
+          ? `LOCKDOWN · ARM PYLON (${bs.pylonsDischarged || 0}/${bs.requiredPylons || 1})`
+          : bs.phase >= 2
+            ? `P2 OVERDRIVE · ${bs.chasing ? 'PURSUING!' : 'HUNTING'}`
+            : bs.chasing
+              ? 'PURSUING!'
+              : bs.dist < 260
+                ? 'NEARBY'
+                : 'PATROLLING';
+    } else if (elements.bossBanner) {
+      elements.bossBanner.classList.add('hidden');
+    }
+
+    elements.hidingBanner.classList.toggle('hidden', !p.hidingLocker);
+  }
+
+  return {
+    clearRadio,
+    resetHudState,
+    showRadioCallout,
+    showToast,
+    tickTimers,
+    updateHUD,
+  };
+}

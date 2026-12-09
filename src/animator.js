@@ -1,5 +1,9 @@
 export function getPlayerFrame(player, time) {
-  const angle = Number.isFinite(player.visualAngle) ? player.visualAngle : player.aimAngle || 0;
+  const angle = Number.isFinite(player.renderVisualAngle)
+    ? player.renderVisualAngle
+    : Number.isFinite(player.visualAngle)
+      ? player.visualAngle
+      : player.renderAngle ?? player.aimAngle ?? 0;
   const cosA = Math.cos(angle);
   const sinA = Math.sin(angle);
   const speed = Math.hypot(player.vx || 0, player.vy || 0);
@@ -70,7 +74,11 @@ export function drawSheetCell(
 }
 
 export function getMonsterFrame(monster, time) {
-  const ang = Number.isFinite(monster.visualAngle) ? monster.visualAngle : monster.angle || 0;
+  const ang = Number.isFinite(monster.renderVisualAngle)
+    ? monster.renderVisualAngle
+    : Number.isFinite(monster.visualAngle)
+      ? monster.visualAngle
+      : monster.renderAngle ?? monster.angle ?? 0;
   const cosA = Math.cos(ang);
   const flipX = cosA < -0.12;
   const speed = Math.hypot(monster.vx || 0, monster.vy || 0);

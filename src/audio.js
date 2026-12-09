@@ -28,12 +28,43 @@ class SoundEngine {
     this.musicStep = 0;
     this.musicTimer = 0.25;
     this.studioBuffers = {};
+    this.studioPromises = new Map();
     this.studioLoading = false;
+    this.runAudioLoaded = false;
+    this.lobbyMusicActive = false;
     this.musicLoops = null;
     this.voSource = null;
     this.footstepCounter = 0;
     this.monsterStepCounter = 0;
     this.distortionCurves = new Map();
+    this.gestureUnlocked = false;
+    this._pendingRunAudioPack = false;
+    this.audioDiagnostics = {
+      failed: [],
+      loadedKeys: [],
+    };
+  }
+
+  _hasUserActivation(fromGesture = false) {
+    if (fromGesture || this.gestureUnlocked) return true;
+    const ua = typeof navigator !== 'undefined' ? navigator.userActivation : null;
+    if (ua && typeof ua.hasBeenActive === 'boolean') return ua.hasBeenActive;
+    return false;
+  }
+
+  _onContextRunning() {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    if (this.ambientRunning && !this.ambientNodes) {
+      this.setAmbient(true);
+    }
+    if (this.lobbyMusicActive) {
+      this.ensureMusicTrack('music_lobby');
+    }
+    if (this._pendingRunAudioPack) {
+      this._pendingRunAudioPack = false;
+      this.ensureRunAudioPack();
+    }
+    this._ensureStudioMusicLoops();
   }
 
   _getDistortionCurve(drive = 2.8) {
@@ -44,53 +75,111 @@ class SoundEngine {
     return this.distortionCurves.get(key);
   }
 
+  static STUDIO_FILES = {
+    vo_deploy: './assets/audio/vo_deploy.ogg',
+    vo_lift: './assets/audio/vo_lift.ogg',
+    vo_shield: './assets/audio/vo_shield.ogg',
+    vo_vault: './assets/audio/vo_vault.ogg',
+    vo_boss: './assets/audio/vo_boss.ogg',
+    vo_extract: './assets/audio/vo_extract.ogg',
+    music_lobby: './assets/audio/music_lobby.ogg',
+    music_stealth: './assets/audio/music_stealth.ogg',
+    music_chase: './assets/audio/music_chase.ogg',
+    sfx_jumpscare: './assets/audio/sfx_jumpscare.ogg',
+    sfx_extract_fanfare: './assets/audio/sfx_extract_fanfare.ogg',
+  };
+
+  async ensureAudioBuffer(key) {
+    if (!this.ctx) return null;
+    if (this.studioBuffers[key]) return this.studioBuffers[key];
+    if (this.studioPromises.has(key)) return this.studioPromises.get(key);
+    const url = SoundEngine.STUDIO_FILES[key];
+    if (!url) return null;
+
+    const p = (async () => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) {
+          this.audioDiagnostics.failed.push({ key, url, status: res.status });
+          return null;
+        }
+        const arr = await res.arrayBuffer();
+        const buf = await this.ctx.decodeAudioData(arr);
+        this.studioBuffers[key] = buf;
+        if (!this.audioDiagnostics.loadedKeys.includes(key)) {
+          this.audioDiagnostics.loadedKeys.push(key);
+        }
+        if (key === 'music_lobby' || key === 'music_stealth' || key === 'music_chase') {
+          this._attachMusicLoop(key);
+        }
+        return buf;
+      } catch (err) {
+        this.audioDiagnostics.failed.push({ key, url, reason: String(err?.message || 'decode_error') });
+        return null;
+      } finally {
+        this.studioPromises.delete(key);
+      }
+    })();
+
+    this.studioPromises.set(key, p);
+    return p;
+  }
+
+  async ensureMusicTrack(key) {
+    return this.ensureAudioBuffer(key);
+  }
+
+  async ensureRunAudioPack() {
+    if (!this.ctx) {
+      this._pendingRunAudioPack = true;
+      return;
+    }
+    if (this.runAudioLoaded) return;
+    this.runAudioLoaded = true;
+    const runKeys = [
+      'music_stealth',
+      'music_chase',
+      'sfx_jumpscare',
+      'sfx_extract_fanfare',
+      'vo_deploy',
+      'vo_lift',
+      'vo_shield',
+      'vo_vault',
+      'vo_boss',
+      'vo_extract',
+    ];
+    await Promise.all(runKeys.map((k) => this.ensureAudioBuffer(k)));
+  }
+
   async loadStudioPack() {
     if (!this.ctx || this.studioLoading) return;
     this.studioLoading = true;
-    const files = {
-      vo_deploy: './assets/audio/vo_deploy.wav',
-      vo_lift: './assets/audio/vo_lift.wav',
-      vo_shield: './assets/audio/vo_shield.wav',
-      vo_vault: './assets/audio/vo_vault.wav',
-      vo_boss: './assets/audio/vo_boss.wav',
-      vo_extract: './assets/audio/vo_extract.wav',
-      music_lobby: './assets/audio/music_lobby.wav',
-      music_stealth: './assets/audio/music_stealth.wav',
-      music_chase: './assets/audio/music_chase.wav',
-      sfx_jumpscare: './assets/audio/sfx_jumpscare.wav',
-      sfx_extract_fanfare: './assets/audio/sfx_extract_fanfare.wav',
-    };
-    await Promise.all(
-      Object.entries(files).map(async ([k, url]) => {
-        try {
-          const res = await fetch(url);
-          if (!res.ok) return;
-          const arr = await res.arrayBuffer();
-          this.studioBuffers[k] = await this.ctx.decodeAudioData(arr);
-        } catch {
-          // Graceful procedural fallback if offline/blocked
-        }
-      })
-    );
-    this._ensureStudioMusicLoops();
+    await Promise.all([
+      this.ensureAudioBuffer('music_lobby'),
+      this.ensureRunAudioPack(),
+    ]);
+  }
+
+  _attachMusicLoop(key) {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.musicBus) return;
+    const buf = this.studioBuffers[key];
+    if (!buf) return;
+    if (!this.musicLoops) this.musicLoops = {};
+    if (this.musicLoops[key]) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const g = this.ctx.createGain();
+    g.gain.value = key === 'music_lobby' && this.lobbyMusicActive && !this.muted ? 0.42 : 0;
+    src.connect(g);
+    g.connect(this.musicBus);
+    src.start();
+    this.musicLoops[key] = { src, gain: g };
   }
 
   _ensureStudioMusicLoops() {
-    if (!this.ctx || !this.musicBus || this.musicLoops) return;
-    if (!this.studioBuffers.music_stealth && !this.studioBuffers.music_lobby) return;
-    this.musicLoops = {};
     for (const key of ['music_lobby', 'music_stealth', 'music_chase']) {
-      const buf = this.studioBuffers[key];
-      if (!buf) continue;
-      const src = this.ctx.createBufferSource();
-      src.buffer = buf;
-      src.loop = true;
-      const g = this.ctx.createGain();
-      g.gain.value = 0;
-      src.connect(g);
-      g.connect(this.musicBus);
-      src.start();
-      this.musicLoops[key] = { src, gain: g };
+      this._attachMusicLoop(key);
     }
   }
 
@@ -98,6 +187,7 @@ class SoundEngine {
     if (!this._canPlay()) return;
     const buf = this.studioBuffers[key];
     if (!buf) {
+      this.ensureAudioBuffer(key);
       this.playRadioChirp();
       return;
     }
@@ -117,7 +207,12 @@ class SoundEngine {
   }
 
   setLobbyMusic(active) {
-    if (!this.ctx || !this.musicLoops) return;
+    this.lobbyMusicActive = Boolean(active);
+    if (!this.ctx) return;
+    if (active && !this.studioBuffers.music_lobby) {
+      this.ensureMusicTrack('music_lobby');
+    }
+    if (!this.musicLoops) return;
     const now = this.ctx.currentTime;
     const lobby = this.musicLoops.music_lobby;
     if (lobby) {
@@ -129,7 +224,11 @@ class SoundEngine {
     }
   }
 
-  unlock() {
+  unlock(opts = {}) {
+    const fromGesture = opts === true || Boolean(opts && opts.fromGesture);
+    if (fromGesture) this.gestureUnlocked = true;
+    if (!this._hasUserActivation(fromGesture)) return;
+
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
     if (!this.ctx) {
@@ -154,10 +253,15 @@ class SoundEngine {
       this.musicBus.connect(this.masterComp);
 
       this._createReverbBus();
-      this.loadStudioPack();
+      this.ensureMusicTrack('music_lobby');
     }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+      this.ctx
+        .resume()
+        .then(() => this._onContextRunning())
+        .catch(() => {});
+    } else if (this.ctx.state === 'running') {
+      this._onContextRunning();
     }
   }
 
@@ -168,8 +272,11 @@ class SoundEngine {
   }
 
   resume() {
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+    if (this.ctx && this.ctx.state === 'suspended' && this._hasUserActivation(false)) {
+      this.ctx
+        .resume()
+        .then(() => this._onContextRunning())
+        .catch(() => {});
     }
   }
 
@@ -298,7 +405,7 @@ class SoundEngine {
   }
 
   updateTension(closeness = 0) {
-    if (!this.ctx || !this.ambientRunning) return;
+    if (!this.ctx || this.ctx.state !== 'running' || !this.ambientRunning) return;
     if (!this.tensionOsc) {
       const osc = this.ctx.createOscillator();
       const sub = this.ctx.createOscillator();
@@ -343,7 +450,7 @@ class SoundEngine {
 
   setAmbient(active) {
     this.ambientRunning = active;
-    if (!this.ctx) return;
+    if (!this.ctx || this.ctx.state !== 'running') return;
     if (active && !this.ambientNodes) {
       const osc1 = this.ctx.createOscillator();
       const osc2 = this.ctx.createOscillator();

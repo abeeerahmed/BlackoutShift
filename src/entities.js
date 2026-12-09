@@ -6,9 +6,13 @@ import {
   getActiveSegments,
   getLootRarity,
   invalidateSegments,
+  rebuildWallSegments,
   resolveCircleWorldCollision,
 } from './map.js';
 import { hasLineOfSight, normalizeAngle, pointInCone } from './raycast.js';
+import { classifySoundWave } from './soundWaves.js';
+import { advanceFacilityObjective } from './facilityObjectives.js';
+import { maybeMutateMonsterVariant, RARE_RELIC_CATALOG } from './secretsEncounters.js';
 
 function lerpAngle(a, b, t) {
   let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -412,12 +416,47 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
     });
   }
 
+  // Roll at most one unusual/rare anomaly variant on non-tutorial sectors
+  let mutatedAny = false;
+  for (let i = 0; i < monsters.length; i++) {
+    if (maybeMutateMonsterVariant(monsters[i], sectorNum, rng, mutatedAny)) {
+      mutatedAny = true;
+      break;
+    }
+  }
+
+  const hasBossPylons = Boolean(sectorConfig.isBossSector && (map.bossPylons?.length || 0) > 0);
+
   return {
     phase: 'PLAYING', // PLAYING, DYING, EXTRACTED, DEAD
     paused: false,
     rng,
     suitId: stats.suitId || 'scavenger',
-    bossStatus: { present: (sectorConfig.wardens || 0) > 0, stunned: false, chasing: false, dist: 9999, stunTimer: 0 },
+    customization: stats.customization || null,
+    bossStatus: {
+      present: (sectorConfig.wardens || 0) > 0,
+      stunned: false,
+      chasing: false,
+      dist: 9999,
+      stunTimer: 0,
+      phase: 1,
+      lockdownActive: hasBossPylons,
+      pylonsDischarged: 0,
+      requiredPylons: 1,
+    },
+    bossLockdown: {
+      active: hasBossPylons,
+      pylonsDischarged: 0,
+      requiredPylons: 1,
+      phase: 1,
+    },
+    facilityObjective: map.facilityObjective ? { ...map.facilityObjective } : null,
+    powerRestored: false,
+    encounteredRareVariants: [],
+    collectedRelics: [],
+    collectedDocuments: [],
+    secretsBreached: 0,
+    pylonsDischargedCount: 0,
     chaseIntensity: 0,
     wardenAnnounced: false,
     sectorConfig,
@@ -560,16 +599,31 @@ function enterSearchState(m, state, originX, originY) {
   m.pathTimer = 0;
 }
 
-export function emitRipple(state, x, y, maxRadius, color, source, notifyMonsters = false) {
-  if (state.ripples.length >= 42) state.ripples.shift();
+export function emitRipple(state, x, y, maxRadius, color, source, notifyMonsters = false, options = {}) {
+  const wave = classifySoundWave({
+    maxRadius,
+    source,
+    subKind: options.subKind,
+    color,
+  });
+  if (state.ripples.length >= 48) state.ripples.shift();
   state.ripples.push({
     x,
     y,
     radius: 6,
     maxRadius,
-    color,
+    color: wave.color,
     alpha: 0.9,
     source,
+    subKind: options.subKind || '',
+    waveform: wave.waveform,
+    ringCount: wave.ringCount,
+    lineWidth: wave.lineWidth,
+    baseAlpha: wave.baseAlpha,
+    speedMult: wave.speedMult,
+    dash: wave.dash,
+    wobbleLobes: wave.wobbleLobes,
+    wobbleAmp: wave.wobbleAmp,
   });
 
   if (!notifyMonsters) return;
@@ -757,6 +811,7 @@ export function throwDecoyBolt(state) {
     vy: Math.sin(p.aimAngle) * speed,
     life: 0.55,
   });
+  emitRipple(state, p.x, p.y, 68, '#38bdf8', 'player', false, { subKind: 'decoy_thrown' });
   state.events.push({ type: 'click', on: true });
   state.events.push({ type: 'decoy_thrown' });
 }
@@ -803,7 +858,9 @@ export function dropHeaviestLoot(state) {
   }
   syncBagTotals(p);
 
-  emitRipple(state, p.x, p.y, 175 * state.stats.noiseScale, '#f59e0b', 'player', true);
+  emitRipple(state, p.x, p.y, 175 * state.stats.noiseScale, '#f59e0b', 'player', true, {
+    subKind: 'loot_drop',
+  });
   spawnParticles(state, p.x, p.y, dropped.color, 6);
   state.events.push({ type: 'loot_drop', rarity: getLootRarity(dropped) });
   state.events.push({
@@ -907,6 +964,7 @@ export function useConsumable(state, id) {
     p.inventory.smoke -= 1;
     state.smokes.push({ x: p.x, y: p.y, radius: 115, life: 9.0, maxLife: 9.0 });
     spawnParticles(state, p.x, p.y, '#cbd5e1', 14);
+    emitRipple(state, p.x, p.y, 115, '#94a3b8', 'player', false, { subKind: 'smoke_hiss' });
     state.events.push({ type: 'smoke_hiss' });
     state.events.push({ type: 'consume_item', id: 'smoke' });
     state.events.push({ type: 'toast', text: 'SMOKE DEPLOYED: Blocks Watcher sight & Husk aggro!' });
@@ -925,7 +983,7 @@ export function findNearestInteractable(state) {
   let bestLoot = null;
   let bestLootDist = 50;
   for (const item of state.map.loot) {
-    if (item.collected) continue;
+    if (item.collected || item.inSecretRoom) continue;
     const d = Math.hypot(item.x - p.x, item.y - p.y);
     if (d < bestLootDist) {
       bestLootDist = d;
@@ -963,6 +1021,55 @@ export function findNearestInteractable(state) {
     }
   }
 
+  // Hidden Lore Documents
+  if (state.map.documents) {
+    for (const doc of state.map.documents) {
+      if (!doc.collected && Math.hypot(doc.x - p.x, doc.y - p.y) < 48) {
+        return { kind: 'document', target: doc, label: `[E] Recover Intel (${doc.code})` };
+      }
+    }
+  }
+
+  // Facility Objective Nodes
+  if (state.map.objectiveNodes && state.facilityObjective && !state.facilityObjective.completed) {
+    for (const node of state.map.objectiveNodes) {
+      if (!node.completed && Math.hypot(node.x - p.x, node.y - p.y) < 52) {
+        return {
+          kind: 'objective_node',
+          target: node,
+          verb: state.facilityObjective.promptVerb || 'SYNC',
+          label: state.facilityObjective.promptLabel || '[E] Complete Objective',
+        };
+      }
+    }
+  }
+
+  // Boss Containment Pylons
+  if (state.map.bossPylons) {
+    for (const pylon of state.map.bossPylons) {
+      if (!pylon.armed && !pylon.discharged && Math.hypot(pylon.x - p.x, pylon.y - p.y) < 52) {
+        return {
+          kind: 'boss_pylon',
+          target: pylon,
+          label: '[E] Arm Containment Pylon (Stuns Warden)',
+        };
+      }
+    }
+  }
+
+  // Cracked Secret Bulkhead Walls (measured to solid wall center, TILE=48)
+  if (state.map.secretWalls) {
+    for (const sw of state.map.secretWalls) {
+      if (!sw.breached && Math.hypot(sw.x - p.x, sw.y - p.y) < 62) {
+        return {
+          kind: 'secret_wall',
+          target: sw,
+          label: '[E] Breach Cracked Bulkhead',
+        };
+      }
+    }
+  }
+
   // Disarm Armed Floor Shock Traps while Crouched
   if (state.map.traps && p.crouching) {
     for (const tr of state.map.traps) {
@@ -994,6 +1101,13 @@ export function findNearestInteractable(state) {
     Math.abs(p.x - lift.x) <= lift.halfSize && Math.abs(p.y - lift.y) <= lift.halfSize;
   if ((distLift < 56 || inBay) && !state.extraction.active) {
     if (p.bagValue >= state.sectorConfig.quota) {
+      if (state.bossLockdown?.active) {
+        return {
+          kind: 'boss_locked',
+          target: lift,
+          label: 'WARDEN LOCKDOWN: Overload 1 Containment Pylon to Unlock Lift',
+        };
+      }
       return {
         kind: 'call_lift',
         target: lift,
@@ -1079,6 +1193,13 @@ function completeLootPickup(state, item) {
 
   p.bagItems.push(item);
   syncBagTotals(p);
+  if (item.isRareRelic && item.relicId) {
+    if (!state.collectedRelics) state.collectedRelics = [];
+    if (!state.collectedRelics.includes(item.relicId)) {
+      state.collectedRelics.push(item.relicId);
+    }
+    state.events.push({ type: 'rare_relic_pickup', relicId: item.relicId, name: item.name });
+  }
   const particleCounts = { common: 10, uncommon: 12, rare: 15, epic: 18, legendary: 24 };
   spawnParticles(state, item.x, item.y, item.color, particleCounts[rarity] || 12);
   addFloater(state, item.x, item.y, `+$${item.value} ${item.name.toUpperCase()}`, item.color);
@@ -1128,7 +1249,7 @@ function completeTerminalHack(state, tm) {
   state.player.hackCount += 1;
   state.cctvRevealTimer = 10.0;
   for (const m of state.monsters) m.pingTimer = 10.0;
-  emitRipple(state, tm.x, tm.y, 260, '#38bdf8', 'breaker', true);
+  emitRipple(state, tm.x, tm.y, 260, '#38bdf8', 'breaker', true, { subKind: 'cctv' });
   spawnParticles(state, tm.x, tm.y, '#38bdf8', 12);
   addFloater(state, tm.x, tm.y, 'CCTV LINKED (10s)', '#38bdf8');
   state.events.push({ type: 'cctv_hack' });
@@ -1155,6 +1276,192 @@ function completeTrapDisarm(state, tr) {
   }
 }
 
+function completeObjectiveNode(state, node) {
+  if (!node || node.completed || !state.facilityObjective) return;
+  node.completed = true;
+  const obj = state.facilityObjective;
+  const res = advanceFacilityObjective(obj);
+  emitRipple(state, node.x, node.y, 195, obj.accent || '#38bdf8', 'breaker', true, {
+    subKind: 'cctv',
+  });
+  spawnParticles(state, node.x, node.y, obj.accent || '#38bdf8', 16);
+  addFloater(
+    state,
+    node.x,
+    node.y,
+    res.completedNow
+      ? `OBJECTIVE COMPLETE!`
+      : `${obj.shortName} ${res.completedCount}/${res.targetCount}`,
+    res.completedNow ? '#4ade80' : obj.accent || '#38bdf8'
+  );
+  state.events.push({
+    type: 'objective_progress',
+    objective: obj,
+    node,
+    completedNow: res.completedNow,
+  });
+
+  if (res.completedNow) {
+    if (obj.id === 'restore_power') {
+      state.powerRestored = true;
+      state.events.push({
+        type: 'radio',
+        callout: 'HQ: AUXILIARY POWER ONLINE — EMERGENCY LIGHTING RESTORED!',
+      });
+    } else if (obj.id === 'disable_security') {
+      if (state.map.traps) {
+        for (const tr of state.map.traps) tr.armed = false;
+      }
+      state.cctvRevealTimer = Math.max(state.cctvRevealTimer || 0, 12);
+      for (const m of state.monsters) m.pingTimer = Math.max(m.pingTimer || 0, 10);
+      state.events.push({
+        type: 'radio',
+        callout: 'HQ: SECURITY GRID SEVERED — ALL SHOCK TRAPS DISARMED!',
+      });
+    } else if (obj.id === 'special_prototype') {
+      if (!state.collectedRelics) state.collectedRelics = [];
+      if (!state.collectedRelics.includes('aegis_prototype')) {
+        state.collectedRelics.push('aegis_prototype');
+      }
+      const proto = RARE_RELIC_CATALOG.find((r) => r.id === 'aegis_prototype');
+      const bonusVal = proto ? Math.round(proto.value * 0.5) : 120;
+      const p = state.player;
+      p.scrapValue = (p.scrapValue || 0) + bonusVal;
+      syncBagTotals(p);
+      state.events.push({
+        type: 'radio',
+        callout: 'HQ: AEGIS PROTOTYPE SECURED — EXTRACT TO LOG IT IN SAFE ROOM!',
+      });
+    } else {
+      state.cctvRevealTimer = Math.max(state.cctvRevealTimer || 0, 6);
+      state.events.push({
+        type: 'radio',
+        callout: 'HQ: RESEARCH DATA UPLINKED — BONUS PAYOUT CONFIRMED!',
+      });
+    }
+    state.events.push({ type: 'objective_complete', objective: obj });
+    state.events.push({
+      type: 'toast',
+      text: `OBJECTIVE COMPLETE: +$${obj.rewardCash} & +${obj.rewardCores}◆ on extraction!`,
+    });
+  } else {
+    state.events.push({
+      type: 'toast',
+      text: `${obj.shortName}: ${res.completedCount}/${res.targetCount} complete.`,
+    });
+  }
+}
+
+function completeSecretWall(state, sw) {
+  if (!sw || sw.breached) return;
+  sw.breached = true;
+  state.map.grid[sw.ty][sw.tx] = 0;
+  rebuildWallSegments(state.map);
+
+  if (Array.isArray(state.map.walkableTiles)) {
+    state.map.walkableTiles.push({ tx: sw.tx, ty: sw.ty, d: 10 });
+    for (const tile of sw.alcoveTiles || []) {
+      state.map.walkableTiles.push({ tx: tile.tx, ty: tile.ty, d: tile.d || 11 });
+    }
+  }
+  const alcoveKeySet = new Set(
+    (sw.alcoveTiles || []).map((t) => `${t.tx},${t.ty}`)
+  );
+  for (const item of state.map.loot || []) {
+    if (item.inSecretRoom && alcoveKeySet.has(`${item.tx},${item.ty}`)) {
+      item.inSecretRoom = false;
+    }
+  }
+
+  state.secretsBreached = (state.secretsBreached || 0) + 1;
+  emitRipple(state, sw.x, sw.y, 215, '#fbbf24', 'door', true, { subKind: 'door_slam' });
+  spawnParticles(state, sw.x, sw.y, '#fbbf24', 20);
+  addFloater(state, sw.x, sw.y, 'SECRET CHAMBER BREACHED!', '#fbbf24');
+  state.shake = Math.max(state.shake, 7);
+  state.events.push({ type: 'secret_breached', wall: sw });
+  state.events.push({
+    type: 'radio',
+    callout: 'HQ: HIDDEN BULKHEAD OPENED — RARE RELIC SIGNAL INSIDE!',
+  });
+  state.events.push({
+    type: 'toast',
+    text: 'SECRET ROOM DISCOVERED! Grab the Rare Relic inside!',
+  });
+}
+
+function dischargeBossPylon(state, pylon, warden) {
+  if (!pylon || pylon.discharged) return;
+  pylon.armed = false;
+  pylon.discharged = true;
+  state.pylonsDischargedCount = (state.pylonsDischargedCount || 0) + 1;
+
+  if (warden) {
+    warden.stunTimer = 6.5;
+    warden.frozen = true;
+    warden.state = 'PATROL';
+    if (!warden.overdrive) {
+      warden.overdrive = true;
+      warden.chaseSpeed = Math.round(warden.chaseSpeed * 1.08);
+      warden.patrolSpeed = Math.round(warden.patrolSpeed * 1.08);
+      warden.roarCooldown = 4.0;
+    }
+    spawnParticles(state, warden.x, warden.y, '#38bdf8', 24);
+  }
+
+  if (state.bossLockdown) {
+    state.bossLockdown.pylonsDischarged += 1;
+    state.bossLockdown.phase = 2;
+    const justUnlocked =
+      state.bossLockdown.active &&
+      state.bossLockdown.pylonsDischarged >= state.bossLockdown.requiredPylons;
+    if (justUnlocked) {
+      state.bossLockdown.active = false;
+    }
+    state.empRings.push({ x: pylon.x, y: pylon.y, radius: 14, maxRadius: 215, alpha: 1 });
+    spawnParticles(state, pylon.x, pylon.y, '#38bdf8', 22);
+    addFloater(state, pylon.x, pylon.y - 10, 'WARDEN OVERLOADED! (6.5s)', '#38bdf8');
+    state.shake = Math.max(state.shake, 13);
+    state.events.push({ type: 'emp' });
+    state.events.push({ type: 'boss_pylon_hit', pylon, lockdownBroken: justUnlocked });
+    if (justUnlocked) {
+      state.events.push({
+        type: 'radio',
+        callout: 'HQ: CONTAINMENT LOCK BROKEN — LIFT UNLOCKED! WARDEN ENTERING OVERDRIVE!',
+      });
+      state.events.push({
+        type: 'toast',
+        text: 'WARDEN STUNNED 6.5s! Extraction Lift unlocked — beware Phase 2 Overdrive!',
+      });
+    } else {
+      state.events.push({
+        type: 'toast',
+        text: 'CONTAINMENT PYLON DISCHARGED — Warden stunned 6.5s!',
+      });
+    }
+  }
+}
+
+function completeBossPylon(state, pylon) {
+  if (!pylon || pylon.armed || pylon.discharged) return;
+  pylon.armed = true;
+  emitRipple(state, pylon.x, pylon.y, 290, '#38bdf8', 'breaker', true, { subKind: 'cctv' });
+  spawnParticles(state, pylon.x, pylon.y, '#38bdf8', 14);
+  addFloater(state, pylon.x, pylon.y, 'PYLON ARMED — LURE WARDEN!', '#38bdf8');
+  state.events.push({ type: 'boss_pylon_armed', pylon });
+  state.events.push({
+    type: 'toast',
+    text: 'CONTAINMENT PYLON ARMED! Lure THE WARDEN into the cyan arc field!',
+  });
+
+  // Immediate discharge if Warden is already inside arc range
+  const nearWarden = state.monsters.find(
+    (m) => m.type === 'warden' && m.stunTimer <= 0 && Math.hypot(m.x - pylon.x, m.y - pylon.y) <= (pylon.radius || 138) + 20
+  );
+  if (nearWarden) {
+    dischargeBossPylon(state, pylon, nearWarden);
+  }
+}
+
 export function performInteract(state) {
   const p = state.player;
   if (p.channel) {
@@ -1167,7 +1474,9 @@ export function performInteract(state) {
   if (action.kind === 'exit_locker') {
     p.hidingLocker = null;
     state.events.push({ type: 'locker', enter: false });
-    emitRipple(state, p.x, p.y, 90 * state.stats.noiseScale, '#e2e8f0', 'player', true);
+    emitRipple(state, p.x, p.y, 90 * state.stats.noiseScale, '#e2e8f0', 'player', true, {
+      subKind: 'locker_exit',
+    });
     return;
   }
 
@@ -1196,6 +1505,7 @@ export function performInteract(state) {
         m.cachedStep = null;
       }
     }
+    emitRipple(state, p.x, p.y, 52, '#94a3b8', 'player', false, { subKind: 'locker_enter' });
     state.events.push({ type: 'locker', enter: true });
     return;
   }
@@ -1233,7 +1543,8 @@ export function performInteract(state) {
       rippleRad * state.stats.noiseScale,
       slam ? '#fbbf24' : '#cbd5e1',
       'door',
-      !p.crouching
+      !p.crouching,
+      { subKind: slam ? 'door_slam' : p.crouching ? 'crouch' : 'door' }
     );
     state.events.push({ type: 'door', open: d.open, slam, pan: 0, distFactor: 1 });
     return;
@@ -1247,6 +1558,51 @@ export function performInteract(state) {
   if (action.kind === 'breaker') {
     p.channel = { kind: 'breaker', target: action.target, progress: 0, duration: 0.75 };
     state.events.push({ type: 'click', on: true });
+    return;
+  }
+
+  if (action.kind === 'objective_node') {
+    const dur = state.facilityObjective?.channelDuration || 0.9;
+    p.channel = { kind: 'objective_node', target: action.target, progress: 0, duration: dur };
+    state.events.push({ type: 'click', on: true });
+    return;
+  }
+
+  if (action.kind === 'secret_wall') {
+    p.channel = { kind: 'secret_wall', target: action.target, progress: 0, duration: 0.75 };
+    state.events.push({ type: 'click', on: true });
+    return;
+  }
+
+  if (action.kind === 'boss_pylon') {
+    p.channel = { kind: 'boss_pylon', target: action.target, progress: 0, duration: 0.65 };
+    state.events.push({ type: 'click', on: true });
+    return;
+  }
+
+  if (action.kind === 'document') {
+    const doc = action.target;
+    doc.collected = true;
+    const prevBag = p.bagValue;
+    p.scrapValue = (p.scrapValue || 0) + (doc.cashBonus || 55);
+    syncBagTotals(p);
+    if (!state.collectedDocuments) state.collectedDocuments = [];
+    if (!state.collectedDocuments.includes(doc.id)) {
+      state.collectedDocuments.push(doc.id);
+    }
+    spawnParticles(state, doc.x, doc.y, '#38bdf8', 12);
+    addFloater(state, doc.x, doc.y, `INTEL ${doc.code} (+$${doc.cashBonus})`, '#38bdf8');
+    state.events.push({ type: 'document_found', doc });
+    state.events.push({
+      type: 'toast',
+      text: `INTEL RECOVERED: ${doc.code} — "${doc.title}" (Stored in Safe Room)`,
+    });
+    if (p.bagValue >= state.sectorConfig.quota && prevBag < state.sectorConfig.quota) {
+      state.events.push({
+        type: 'toast',
+        text: 'QUOTA MET! Return to the Lift Bay or keep looting for extra cash.',
+      });
+    }
     return;
   }
 
@@ -1313,7 +1669,7 @@ export function performInteract(state) {
     return;
   }
 
-  if (action.kind === 'quota_locked') {
+  if (action.kind === 'quota_locked' || action.kind === 'boss_locked') {
     state.events.push({ type: 'toast', text: action.label });
   }
 }
@@ -1519,7 +1875,7 @@ export function stepSimulation(state, input, dt) {
             : state.map.rooms[state.map.rooms.length - 1];
           ex = (pickRoom.cx + 0.5) * TILE;
           ey = (pickRoom.cy + 0.5) * TILE;
-          emitRipple(state, ex, ey, 340, '#94a3b8', 'env_event', true);
+          emitRipple(state, ex, ey, 340, '#94a3b8', 'env_event', true, { subKind: 'machinery' });
         }
         state.envEvent = {
           kind: chosen.kind,
@@ -1551,6 +1907,10 @@ export function stepSimulation(state, input, dt) {
   if (state.map.ceilingLights) {
     const blackout = state.sectorConfig.contract?.id === 'blackout';
     for (const cl of state.map.ceilingLights) {
+      if (state.powerRestored) {
+        cl.lit = 0.72 + 0.08 * Math.sin(state.time * 4 + cl.phase);
+        continue;
+      }
       if (blackout && activeEnvKind !== 'emergency_lights') {
         cl.lit = 0;
         continue;
@@ -1626,7 +1986,9 @@ export function stepSimulation(state, input, dt) {
         p.crouching = false;
         p.sneakExhausted = true;
         p.sneakCooldown = 1.6;
-        emitRipple(state, p.x, p.y, 118 * stats.noiseScale, '#f59e0b', 'player', true);
+        emitRipple(state, p.x, p.y, 118 * stats.noiseScale, '#f59e0b', 'player', true, {
+          subKind: 'exhausted',
+        });
         addFloater(state, p.x, p.y, 'WINDED!', '#f59e0b');
         state.events.push({ type: 'sneak_exhausted' });
       }
@@ -1678,7 +2040,16 @@ export function stepSimulation(state, input, dt) {
             if (!p.crouching && h.cooldown <= 0) {
               h.cooldown = 1.1;
               const hRad = (inActiveSteam ? 110 : 265) * stats.noiseScale;
-              emitRipple(state, p.x, p.y, hRad, h.type === 'electric' ? '#34d399' : '#fbbf24', 'hazard', true);
+              emitRipple(
+                state,
+                p.x,
+                p.y,
+                hRad,
+                h.type === 'electric' ? '#34d399' : h.type === 'water' ? '#38bdf8' : '#fbbf24',
+                'hazard',
+                true,
+                { subKind: h.type }
+              );
               p.noiseMeter = Math.min(1, p.noiseMeter + 0.85);
               if (h.type === 'electric' && !stats.shockImmune) {
                 p.battery = Math.max(0, p.battery - 7);
@@ -1707,7 +2078,7 @@ export function stepSimulation(state, input, dt) {
           if (tr.armed && Math.hypot(p.x - tr.x, p.y - tr.y) <= 18) {
             tr.armed = false;
             p.slowTimer = 1.8;
-            emitRipple(state, tr.x, tr.y, 290, '#38bdf8', 'hazard', true);
+            emitRipple(state, tr.x, tr.y, 290, '#38bdf8', 'hazard', true, { subKind: 'trap_snap' });
             spawnParticles(state, tr.x, tr.y, '#38bdf8', 14);
             addFloater(state, tr.x, tr.y, 'SHOCK TRAP!', '#ef4444');
             state.shake = Math.max(state.shake, 7);
@@ -1742,7 +2113,8 @@ export function stepSimulation(state, input, dt) {
           rippleRadius,
           color,
           'player',
-          !p.crouching || p.carryWeight > 0.35
+          !p.crouching || p.carryWeight > 0.35,
+          { subKind: p.sprinting ? 'sprint' : p.crouching ? 'crouch' : 'walk' }
         );
         if (p.wetTimer > 0) {
           if (state.footprints.length >= 36) state.footprints.shift();
@@ -1797,11 +2169,12 @@ export function stepSimulation(state, input, dt) {
 
   markExplored(state, activeSegs);
 
-  // Update Active Channeling (Heavy Loot / Breaker)
+  // Update Active Channeling (Heavy Loot / Breaker / Objectives / Secret Walls / Pylons)
   if (p.channel) {
     const ch = p.channel;
     const dist = Math.hypot(ch.target.x - p.x, ch.target.y - p.y);
-    if (p.sprinting || p.hidingLocker || dist > 48) {
+    const maxChDist = ch.kind === 'secret_wall' ? 66 : 56;
+    if (p.sprinting || p.hidingLocker || dist > maxChDist) {
       p.channel = null;
     } else {
       const chMult = ch.kind === 'loot' ? 1 : state.stats.channelSpeedMult || 1;
@@ -1812,6 +2185,9 @@ export function stepSimulation(state, input, dt) {
         else if (ch.kind === 'breaker') completeBreaker(state, ch.target);
         else if (ch.kind === 'terminal') completeTerminalHack(state, ch.target);
         else if (ch.kind === 'trap') completeTrapDisarm(state, ch.target);
+        else if (ch.kind === 'objective_node') completeObjectiveNode(state, ch.target);
+        else if (ch.kind === 'secret_wall') completeSecretWall(state, ch.target);
+        else if (ch.kind === 'boss_pylon') completeBossPylon(state, ch.target);
       }
     }
   }
@@ -1827,7 +2203,7 @@ export function stepSimulation(state, input, dt) {
     b.y = res.y;
     b.life -= dt;
     if (hitWall || b.life <= 0) {
-      emitRipple(state, b.x, b.y, 350, '#38bdf8', 'decoy', true);
+      emitRipple(state, b.x, b.y, 350, '#38bdf8', 'decoy', true, { subKind: 'decoy_impact' });
       spawnParticles(state, b.x, b.y, '#38bdf8', 10);
       const sp = computeSpatial(p.x, p.y, b.x, b.y);
       state.events.push({ type: 'decoy_impact', ...sp });
@@ -1865,6 +2241,8 @@ export function stepSimulation(state, input, dt) {
       state.extraction.stage = 'OPEN';
       if (!state.extraction.openAnnounced) {
         state.extraction.openAnnounced = true;
+        spawnParticles(state, state.map.lift.x, state.map.lift.y, '#4ade80', 18);
+        spawnParticles(state, state.map.lift.x, state.map.lift.y, '#fef08a', 12);
         state.events.push({ type: 'door', open: true, slam: false, pan: 0, distFactor: 1 });
         state.events.push({
           type: 'radio',
@@ -1933,6 +2311,7 @@ export function stepSimulation(state, input, dt) {
           s.cooldown = 3.2;
           for (const tm of triggered) tm.pingTimer = Math.max(tm.pingTimer, 6.0);
           state.threatPings.push({ x: s.x, y: s.y, color: '#38bdf8', life: 2.0, maxLife: 2.0 });
+          emitRipple(state, s.x, s.y, 145, '#38bdf8', 'decoy', false, { subKind: 'cctv' });
           const sp = computeSpatial(p.x, p.y, s.x, s.y, 620, activeSegs);
           state.events.push({ type: 'sensor_ping', ...sp });
         }
@@ -1962,20 +2341,58 @@ export function stepSimulation(state, input, dt) {
     if (distToPlayer < minDist) minDist = distToPlayer;
     if (m.type === 'watcher' && distToPlayer < watcherNear) watcherNear = distToPlayer;
 
-    // Bestiary Seen tracking when illuminated
-    if (
-      state.seenTypes &&
-      !state.seenTypes.includes(m.type) &&
+    // Bestiary Seen & Rare Variant Encounter tracking when illuminated
+    const monsterLit =
       beamActive &&
-      pointInCone(m.x, m.y, p.x, p.y, p.aimAngle, effectiveHalfAngle, effectiveRange, activeSegs)
-    ) {
+      pointInCone(m.x, m.y, p.x, p.y, p.aimAngle, effectiveHalfAngle, effectiveRange, activeSegs);
+    if (state.seenTypes && !state.seenTypes.includes(m.type) && monsterLit) {
       state.seenTypes.push(m.type);
+    }
+    if (
+      m.isRareVariant &&
+      !m.rareAnnounced &&
+      (monsterLit || (distToPlayer < 165 && hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs)))
+    ) {
+      m.rareAnnounced = true;
+      if (!state.encounteredRareVariants) state.encounteredRareVariants = [];
+      if (!state.encounteredRareVariants.some((e) => e.variantId === m.variantId)) {
+        state.encounteredRareVariants.push({
+          variantId: m.variantId,
+          name: m.variantName,
+          bounty: m.variantBounty || 140,
+        });
+      }
+      addFloater(state, m.x, m.y - 22, `RARE: ${m.variantName}`, m.variantTint || '#fbbf24');
+      state.events.push({ type: 'rare_encounter', monster: m });
+      state.events.push({
+        type: 'radio',
+        callout: `HQ: ANOMALY DETECTED — ${m.variantName}! SURVIVE FOR +$${m.variantBounty || 140} BOUNTY!`,
+      });
+    }
+
+    // Ashen Husk battery drain aura when close
+    if (m.batteryDrainAura && !m.frozen && distToPlayer < 115 && p.flashlightOn && !p.hidingLocker) {
+      p.battery = Math.max(0, p.battery - m.batteryDrainAura * dt);
     }
 
     // Smoke cloud sight break
     const inSmoke =
       state.smokes &&
       state.smokes.some((sm) => lineIntersectsCircle(p.x, p.y, m.x, m.y, sm.x, sm.y, sm.radius));
+
+    // Armed Boss Containment Pylons stun THE WARDEN for 6.5s and unlock extraction lift
+    if (m.type === 'warden' && state.map.bossPylons) {
+      for (const pylon of state.map.bossPylons) {
+        if (pylon.armed && !pylon.discharged && Math.hypot(m.x - pylon.x, m.y - pylon.y) <= (pylon.radius || 138)) {
+          dischargeBossPylon(state, pylon, m);
+          break;
+        }
+      }
+      if (m.stunTimer > 0) {
+        m.frozen = true;
+        continue;
+      }
+    }
 
     // Monsters triggering armed Floor Shock Traps get stunned 5.5s!
     if (state.map.traps) {
@@ -1985,6 +2402,7 @@ export function stepSimulation(state, input, dt) {
           m.stunTimer = 5.5;
           m.state = 'PATROL';
           spawnParticles(state, tr.x, tr.y, '#38bdf8', 14);
+          emitRipple(state, tr.x, tr.y, 290, '#38bdf8', 'hazard', false, { subKind: 'trap_snap' });
           addFloater(state, tr.x, tr.y, 'MONSTER SHOCKED!', '#38bdf8');
           const sp = computeSpatial(p.x, p.y, tr.x, tr.y, 620, activeSegs);
           state.events.push({ type: 'trap_snap', ...sp });
@@ -2019,6 +2437,7 @@ export function stepSimulation(state, input, dt) {
       if (inBeam || inFlare) {
         if (!m.frozen) {
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 620, activeSegs);
+          emitRipple(state, m.x, m.y, 120, '#e2e8f0', 'monster', false, { subKind: 'monster_growl' });
           state.events.push({ type: 'husk_scrape', ...sp });
         }
         m.frozen = true;
@@ -2028,6 +2447,7 @@ export function stepSimulation(state, input, dt) {
       if (m.frozen) {
         m.frozen = false;
         const sp = computeSpatial(p.x, p.y, m.x, m.y, 620, activeSegs);
+        emitRipple(state, m.x, m.y, 135, '#e2e8f0', 'monster', false, { subKind: 'monster_growl' });
         state.events.push({ type: 'husk_scrape', ...sp });
       }
       if (m.wakeTimer > 0) {
@@ -2052,6 +2472,7 @@ export function stepSimulation(state, input, dt) {
           pointInCone(m.x, m.y, p.x, p.y, p.aimAngle, effectiveHalfAngle, 210, activeSegs);
         if (illuminated && Math.random() < dt * 1.4) {
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 620, activeSegs);
+          emitRipple(state, m.x, m.y, 130, '#f59e0b', 'monster', false, { subKind: 'lurker_growl' });
           state.events.push({ type: 'lurker_growl', ...sp });
         }
         const ambushDist = p.sprinting ? 132 : p.crouching ? 56 : 86;
@@ -2062,9 +2483,14 @@ export function stepSimulation(state, input, dt) {
           m.targetX = p.x;
           m.targetY = p.y;
           m.stateTimer = 4.2;
+          if (m.extraSlow && distToPlayer < 120) {
+            p.slowTimer = Math.max(p.slowTimer, m.extraSlow);
+            addFloater(state, p.x, p.y, 'VENOM SLOW!', '#4ade80');
+          }
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 620, activeSegs);
+          emitRipple(state, m.x, m.y, 185, m.variantRipple || '#fb923c', 'monster', false, { subKind: 'lurker_growl' });
           state.events.push({ type: 'lurker_growl', ...sp });
-          state.threatPings.push({ x: m.x, y: m.y, color: '#fb923c', life: 1.8, maxLife: 1.8 });
+          state.threatPings.push({ x: m.x, y: m.y, color: m.variantTint || '#fb923c', life: 1.8, maxLife: 1.8 });
         } else {
           continue;
         }
@@ -2101,6 +2527,7 @@ export function stepSimulation(state, input, dt) {
       if (canSee) {
         if (m.state !== 'CHASE') {
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 620, activeSegs);
+          emitRipple(state, m.x, m.y, 205, '#c084fc', 'monster', false, { subKind: 'monster_alert' });
           state.events.push({ type: 'monster_alert', monster: m, ...sp });
           state.threatPings.push({ x: m.x, y: m.y, color: '#c084fc', life: 1.5, maxLife: 1.5 });
         }
@@ -2117,6 +2544,7 @@ export function stepSimulation(state, input, dt) {
       if (canSpot) {
         if (m.state !== 'CHASE') {
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 720, activeSegs);
+          emitRipple(state, m.x, m.y, 290, '#f43f5e', 'monster', false, { subKind: 'warden_roar' });
           state.events.push({ type: 'warden_roar', ...sp });
           state.threatPings.push({ x: m.x, y: m.y, color: '#f43f5e', life: 2.0, maxLife: 2.0 });
           if (!state.wardenAnnounced) {
@@ -2131,12 +2559,12 @@ export function stepSimulation(state, input, dt) {
       }
       m.roarCooldown = Math.max(0, (m.roarCooldown ?? 6) - dt);
       if (m.state === 'CHASE' && distToPlayer < 260 && m.roarCooldown <= 0) {
-        m.roarCooldown = 8.5;
+        m.roarCooldown = m.overdrive ? 6.2 : 8.5;
         const sp = computeSpatial(p.x, p.y, m.x, m.y, 720, activeSegs);
-        emitRipple(state, m.x, m.y, 310, '#f43f5e', 'monster', false);
-        state.shake = Math.max(state.shake, 9 * sp.distFactor);
+        emitRipple(state, m.x, m.y, m.overdrive ? 360 : 310, '#f43f5e', 'monster', false, { subKind: 'warden_roar' });
+        state.shake = Math.max(state.shake, (m.overdrive ? 11 : 9) * sp.distFactor);
         state.watcherFlicker = Math.max(state.watcherFlicker, 0.72 * sp.distFactor);
-        addFloater(state, m.x, m.y - 24, 'APEX ROAR!', '#f43f5e');
+        addFloater(state, m.x, m.y - 24, m.overdrive ? 'OVERDRIVE ROAR!' : 'APEX ROAR!', '#f43f5e');
         state.events.push({ type: 'warden_roar', ...sp });
       }
     } else if (m.type === 'stalker') {
@@ -2144,6 +2572,7 @@ export function stepSimulation(state, input, dt) {
         if (m.state !== 'CHASE') {
           state.stalkerAlerts += 1;
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 620, activeSegs);
+          emitRipple(state, m.x, m.y, 215, '#ef4444', 'monster', false, { subKind: 'monster_alert' });
           state.events.push({ type: 'monster_alert', monster: m, ...sp });
           state.threatPings.push({ x: m.x, y: m.y, color: '#ef4444', life: 1.5, maxLife: 1.5 });
         }
@@ -2268,7 +2697,9 @@ export function stepSimulation(state, input, dt) {
         m.bashTimer = m.type === 'warden' ? 0.65 : 0.9;
         bashingDoor.hp -= m.type === 'warden' ? 2 : 1;
         spawnParticles(state, bashingDoor.x, bashingDoor.y, '#f59e0b', 8);
-        emitRipple(state, bashingDoor.x, bashingDoor.y, 260, '#ef4444', 'monster', false);
+        emitRipple(state, bashingDoor.x, bashingDoor.y, 260, '#ef4444', 'monster', false, {
+          subKind: 'door_bash',
+        });
         state.threatPings.push({
           x: bashingDoor.x,
           y: bashingDoor.y,
@@ -2395,7 +2826,8 @@ export function stepSimulation(state, input, dt) {
         m.stepTimer = 0;
         const rRad = m.state === 'CHASE' ? 130 : 88;
         const rCol =
-          m.type === 'warden'
+          m.variantRipple ||
+          (m.type === 'warden'
             ? '#f43f5e'
             : m.type === 'stalker'
               ? '#ef4444'
@@ -2403,7 +2835,7 @@ export function stepSimulation(state, input, dt) {
                 ? '#e2e8f0'
                 : m.type === 'lurker'
                   ? '#f59e0b'
-                  : '#a855f7';
+                  : '#a855f7');
         emitRipple(state, m.x, m.y, rRad, rCol, 'monster', false);
         if (distToPlayer < 520) {
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 520, activeSegs);
@@ -2425,6 +2857,26 @@ export function stepSimulation(state, input, dt) {
         m.growlTimer = m.state === 'CHASE' ? 3.4 + Math.random() * 2.4 : 6.2 + Math.random() * 4.6;
         if (distToPlayer < 480) {
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 480, activeSegs);
+          const gCol =
+            m.type === 'warden'
+              ? '#f43f5e'
+              : m.type === 'watcher'
+                ? '#c084fc'
+                : m.type === 'lurker'
+                  ? '#f59e0b'
+                  : m.type === 'husk'
+                    ? '#e2e8f0'
+                    : '#ef4444';
+          emitRipple(
+            state,
+            m.x,
+            m.y,
+            m.state === 'CHASE' ? 185 : 130,
+            gCol,
+            'monster',
+            false,
+            { subKind: m.type === 'warden' ? 'warden_roar' : 'monster_growl' }
+          );
           state.events.push({
             type: 'monster_growl',
             monsterType: m.type,
@@ -2490,7 +2942,17 @@ export function stepSimulation(state, input, dt) {
 
   state.closestMonsterDist = minDist;
   let anyChase = false;
-  let bossInfo = { present: false, stunned: false, chasing: false, dist: 9999, stunTimer: 0 };
+  let bossInfo = {
+    present: false,
+    stunned: false,
+    chasing: false,
+    dist: 9999,
+    stunTimer: 0,
+    phase: state.bossLockdown?.phase || 1,
+    lockdownActive: Boolean(state.bossLockdown?.active),
+    pylonsDischarged: state.bossLockdown?.pylonsDischarged || 0,
+    requiredPylons: state.bossLockdown?.requiredPylons || 1,
+  };
   for (const m of state.monsters) {
     if (m.state === 'CHASE' && m.stunTimer <= 0) anyChase = true;
     if (m.type === 'warden') {
@@ -2500,6 +2962,10 @@ export function stepSimulation(state, input, dt) {
         chasing: m.state === 'CHASE' && m.stunTimer <= 0,
         dist: Math.hypot(m.x - p.x, m.y - p.y),
         stunTimer: Math.max(0, m.stunTimer),
+        phase: m.overdrive ? 2 : state.bossLockdown?.phase || 1,
+        lockdownActive: Boolean(state.bossLockdown?.active),
+        pylonsDischarged: state.bossLockdown?.pylonsDischarged || 0,
+        requiredPylons: state.bossLockdown?.requiredPylons || 1,
       };
     }
   }
@@ -2536,7 +3002,7 @@ export function stepSimulation(state, input, dt) {
   // Update Ripples, Sonar Waves & Particles
   for (let i = state.ripples.length - 1; i >= 0; i--) {
     const r = state.ripples[i];
-    const growth = Math.max(150, r.maxRadius * 1.45);
+    const growth = Math.max(150, r.maxRadius * (r.speedMult || 1.45));
     r.radius += growth * dt;
     r.alpha = Math.max(0, 1 - r.radius / r.maxRadius);
     if (r.radius >= r.maxRadius) state.ripples.splice(i, 1);
@@ -2597,6 +3063,7 @@ export function serializeRunState(state) {
       explored: Array.from(state.map.explored),
       segments: undefined,
       cachedSegments: undefined,
+      _bfsScratch: undefined,
     },
     player: {
       x: state.player.x,
@@ -2632,7 +3099,24 @@ export function serializeRunState(state) {
       angle: m.angle,
       state: 'PATROL',
       disguised: m.type === 'lurker',
+      overdrive: Boolean(m.overdrive),
+      isRareVariant: Boolean(m.isRareVariant),
+      variantId: m.variantId || null,
+      variantName: m.variantName || null,
+      variantTint: m.variantTint || null,
+      variantAura: m.variantAura || null,
+      variantRipple: m.variantRipple || null,
+      variantBounty: m.variantBounty || 0,
+      rareAnnounced: Boolean(m.rareAnnounced),
     })),
+    facilityObjective: state.facilityObjective ? { ...state.facilityObjective } : null,
+    powerRestored: Boolean(state.powerRestored),
+    bossLockdown: state.bossLockdown ? { ...state.bossLockdown } : null,
+    encounteredRareVariants: state.encounteredRareVariants || [],
+    collectedRelics: state.collectedRelics || [],
+    collectedDocuments: state.collectedDocuments || [],
+    secretsBreached: state.secretsBreached || 0,
+    pylonsDischargedCount: state.pylonsDischargedCount || 0,
     closeCalls: state.closeCalls,
     stalkerAlerts: state.stalkerAlerts,
     seenTypes: state.seenTypes || [],
@@ -2645,6 +3129,7 @@ export function hydrateRunState(snap, stats, sectorConfig, inventory = {}, rng =
     explored: Uint8Array.from(snap.map.explored || []),
     segmentsDirty: true,
     cachedSegments: null,
+    _bfsScratch: null,
   };
   // Rebuild wall merged segments from grid
   const gw = map.gridW || GRID_W;
@@ -2709,8 +3194,36 @@ export function hydrateRunState(snap, stats, sectorConfig, inventory = {}, rng =
       st.monsters[idx].angle = numOr(sm.angle, st.monsters[idx].angle);
       st.monsters[idx].visualAngle = st.monsters[idx].angle;
       st.monsters[idx].disguised = Boolean(sm.disguised);
+      if (sm.overdrive) st.monsters[idx].overdrive = true;
+      if (sm.isRareVariant && sm.variantId) {
+        st.monsters[idx].isRareVariant = true;
+        st.monsters[idx].variantId = sm.variantId;
+        st.monsters[idx].variantName = sm.variantName || '';
+        st.monsters[idx].variantTint = sm.variantTint || '#fbbf24';
+        st.monsters[idx].variantAura = sm.variantAura || 'rgba(251,191,36,0.5)';
+        st.monsters[idx].variantRipple = sm.variantRipple || '#fbbf24';
+        st.monsters[idx].variantBounty = numOr(sm.variantBounty, 140);
+        st.monsters[idx].rareAnnounced = Boolean(sm.rareAnnounced);
+      }
     });
   }
+  if (snap.facilityObjective && typeof snap.facilityObjective === 'object') {
+    st.facilityObjective = { ...snap.facilityObjective };
+  }
+  st.powerRestored = Boolean(snap.powerRestored);
+  if (snap.bossLockdown && typeof snap.bossLockdown === 'object') {
+    st.bossLockdown = {
+      active: Boolean(snap.bossLockdown.active),
+      pylonsDischarged: Math.max(0, Math.floor(numOr(snap.bossLockdown.pylonsDischarged, 0))),
+      requiredPylons: Math.max(1, Math.floor(numOr(snap.bossLockdown.requiredPylons, 1))),
+      phase: Math.max(1, Math.floor(numOr(snap.bossLockdown.phase, 1))),
+    };
+  }
+  st.encounteredRareVariants = Array.isArray(snap.encounteredRareVariants) ? snap.encounteredRareVariants : [];
+  st.collectedRelics = Array.isArray(snap.collectedRelics) ? snap.collectedRelics : [];
+  st.collectedDocuments = Array.isArray(snap.collectedDocuments) ? snap.collectedDocuments : [];
+  st.secretsBreached = Math.max(0, Math.floor(numOr(snap.secretsBreached, 0)));
+  st.pylonsDischargedCount = Math.max(0, Math.floor(numOr(snap.pylonsDischargedCount, 0)));
   st.closeCalls = Math.max(0, Math.floor(numOr(snap.closeCalls, 0)));
   st.stalkerAlerts = Math.max(0, Math.floor(numOr(snap.stalkerAlerts, 0)));
   const validMonsters = new Set(['stalker', 'watcher', 'husk', 'lurker', 'warden']);

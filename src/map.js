@@ -1,5 +1,7 @@
 import { randInt } from './rng.js';
 import { getBiomeForSector } from './upgrades.js';
+import { pickFacilityObjective } from './facilityObjectives.js';
+import { pickHiddenDocuments, pickRareRelic } from './secretsEncounters.js';
 
 export const GRID_W = 28;
 export const GRID_H = 22;
@@ -221,6 +223,14 @@ function makeDoor(id, tx, ty, horizontal, locked = false) {
 
 export function invalidateSegments(map) {
   map.segmentsDirty = true;
+}
+
+export function rebuildWallSegments(map) {
+  const gw = map.gridW || GRID_W;
+  const gh = map.gridH || GRID_H;
+  map.segments = buildMergedSegments(map.grid, gw, gh);
+  map.revision = (map.revision || 0) + 1;
+  invalidateSegments(map);
 }
 
 export function getActiveSegments(map) {
@@ -455,6 +465,7 @@ export function validateGeneratedMap(map, sectorConfig) {
   // Loot accessibility & quota fairness
   let reachableStdLootValue = 0;
   for (const item of map.loot || []) {
+    if (item.inSecretRoom) continue;
     const itx = item.tx ?? Math.floor(item.x / TILE);
     const ity = item.ty ?? Math.floor(item.y / TILE);
     if (isWall(map, itx, ity) || fullDist[ity * gw + itx] === -1) {
@@ -497,6 +508,13 @@ export function validateGeneratedMap(map, sectorConfig) {
       errors.push(`Monster spawn ${i} at (${tx},${ty}) is too close to player start`);
     }
   }
+  const expectedWardens = sectorConfig?.wardens || 0;
+  const bossSpawnCount = spawns.filter((s) => s.isBossSpawn).length;
+  if (expectedWardens > 0 && bossSpawnCount < expectedWardens) {
+    errors.push(
+      `Insufficient boss spawns for Wardens: got ${bossSpawnCount}, need ${expectedWardens}`
+    );
+  }
   if (spawns.length < expectedMonsters) {
     errors.push(
       `Insufficient monster spawns: got ${spawns.length}, need ${expectedMonsters} (including Wardens)`
@@ -511,7 +529,263 @@ export function validateGeneratedMap(map, sectorConfig) {
       quota,
       uniqueMonsterSpawns: seenSpawnKeys.size,
       expectedMonsters,
+      bossSpawnCount,
     },
+  };
+}
+
+function attachFacilityFeatures({
+  grid,
+  gw,
+  gh,
+  walkableTiles,
+  stdDist,
+  doors,
+  occupied,
+  loot,
+  batteries,
+  liftRoom,
+  sectorConfig,
+  rng,
+}) {
+  const sectorNum = sectorConfig?.sector || 0;
+  const doorKeys = new Set((doors || []).map((d) => d.ty * gw + d.tx));
+  const isInsideLiftRoom = (tx, ty) =>
+    tx >= liftRoom.x &&
+    tx < liftRoom.x + liftRoom.w &&
+    ty >= liftRoom.y &&
+    ty < liftRoom.y + liftRoom.h;
+
+  const eligibleTiles = walkableTiles.filter((t) => {
+    const k = t.ty * gw + t.tx;
+    return (
+      stdDist[k] !== -1 &&
+      !doorKeys.has(k) &&
+      !occupied.has(k) &&
+      !isInsideLiftRoom(t.tx, t.ty)
+    );
+  });
+
+  // 1. Randomized Facility Objective + Interactive Nodes
+  const facilityObjective = sectorNum > 0 ? pickFacilityObjective(sectorNum, rng) : null;
+  const objectiveNodes = [];
+  if (facilityObjective) {
+    const farPool = shuffleInPlace(
+      eligibleTiles.filter((t) => t.d >= 8),
+      rng
+    );
+    const midPool = shuffleInPlace(
+      eligibleTiles.filter((t) => t.d >= 4 && t.d < 8),
+      rng
+    );
+    const pools = [farPool, midPool];
+    for (const pool of pools) {
+      for (const t of pool) {
+        if (objectiveNodes.length >= facilityObjective.targetCount) break;
+        const k = t.ty * gw + t.tx;
+        if (occupied.has(k)) continue;
+        if (objectiveNodes.some((n) => Math.hypot(n.tx - t.tx, n.ty - t.ty) < 5)) continue;
+        occupied.add(k);
+        objectiveNodes.push({
+          id: objectiveNodes.length + 1,
+          tx: t.tx,
+          ty: t.ty,
+          x: (t.tx + 0.5) * TILE,
+          y: (t.ty + 0.5) * TILE,
+          kind: facilityObjective.nodeKind,
+          accent: facilityObjective.accent,
+          completed: false,
+        });
+      }
+      if (objectiveNodes.length >= facilityObjective.targetCount) break;
+    }
+    if (objectiveNodes.length < facilityObjective.targetCount) {
+      facilityObjective.targetCount = Math.max(1, objectiveNodes.length);
+    }
+  }
+
+  // 2. Hidden Lore Documents (1 on S01, 2 on S02+)
+  const documents = [];
+  if (sectorNum > 0) {
+    const docCount = sectorNum >= 2 ? 2 : 1;
+    const chosenDocs = pickHiddenDocuments(docCount, rng, sectorConfig?.collectedDocuments || {});
+    const docPool = shuffleInPlace(
+      eligibleTiles.filter((t) => t.d >= 5 && !occupied.has(t.ty * gw + t.tx)),
+      rng
+    );
+    for (let i = 0; i < chosenDocs.length; i++) {
+      const doc = chosenDocs[i];
+      const pick = docPool.find((t) => {
+        const k = t.ty * gw + t.tx;
+        if (occupied.has(k)) return false;
+        return !documents.some((d) => Math.hypot(d.tx - t.tx, d.ty - t.ty) < 5);
+      });
+      if (!pick) break;
+      occupied.add(pick.ty * gw + pick.tx);
+      documents.push({
+        id: doc.id,
+        code: doc.code,
+        title: doc.title,
+        cashBonus: doc.cashBonus,
+        excerpt: doc.excerpt,
+        tx: pick.tx,
+        ty: pick.ty,
+        x: (pick.tx + 0.5) * TILE,
+        y: (pick.ty + 0.5) * TILE,
+        collected: false,
+      });
+    }
+  }
+
+  // 3. Boss Containment Overload Pylons (on Boss Sectors S04, S08, etc.)
+  const bossPylons = [];
+  if (sectorConfig?.isBossSector) {
+    const countOpen = (tx, ty) => {
+      let n = 0;
+      if (ty > 1 && grid[ty - 1][tx] === 0) n++;
+      if (ty < gh - 2 && grid[ty + 1][tx] === 0) n++;
+      if (tx > 1 && grid[ty][tx - 1] === 0) n++;
+      if (tx < gw - 2 && grid[ty][tx + 1] === 0) n++;
+      return n;
+    };
+    const pylonPool = shuffleInPlace(
+      eligibleTiles.filter((t) => t.d >= 5 && !occupied.has(t.ty * gw + t.tx)),
+      rng
+    ).sort((a, b) => countOpen(b.tx, b.ty) - countOpen(a.tx, a.ty));
+
+    for (const minDist of [6, 4, 2]) {
+      for (const t of pylonPool) {
+        if (bossPylons.length >= 3) break;
+        const k = t.ty * gw + t.tx;
+        if (occupied.has(k)) continue;
+        if (bossPylons.some((p) => Math.hypot(p.tx - t.tx, p.ty - t.ty) < minDist)) continue;
+        occupied.add(k);
+        bossPylons.push({
+          id: bossPylons.length + 1,
+          tx: t.tx,
+          ty: t.ty,
+          x: (t.tx + 0.5) * TILE,
+          y: (t.ty + 0.5) * TILE,
+          armed: false,
+          discharged: false,
+          radius: 138,
+        });
+      }
+      if (bossPylons.length >= 3) break;
+    }
+  }
+
+  // 4. Secret Room Alcove behind a breacheable Cracked Panel Wall
+  const secretWalls = [];
+  if (sectorNum > 0) {
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    const isSurroundedExcept = (cx, cy, ex, ey) => {
+      if (cx < 1 || cy < 1 || cx >= gw - 1 || cy >= gh - 1) return false;
+      if (grid[cy][cx] !== 1) return false;
+      for (const [dx, dy] of dirs) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx === ex && ny === ey) continue;
+        if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) return false;
+        if (grid[ny][nx] !== 1) return false;
+      }
+      return true;
+    };
+
+    const secretCandidates = [];
+    for (let wy = 2; wy < gh - 2; wy++) {
+      for (let wx = 2; wx < gw - 2; wx++) {
+        if (grid[wy][wx] !== 1) continue;
+        for (const [dx, dy] of dirs) {
+          const entryTx = wx - dx;
+          const entryTy = wy - dy;
+          const alcoveTx = wx + dx;
+          const alcoveTy = wy + dy;
+          if (entryTx <= 0 || entryTy <= 0 || entryTx >= gw - 1 || entryTy >= gh - 1) continue;
+          if (grid[entryTy][entryTx] !== 0) continue;
+          const entryKey = entryTy * gw + entryTx;
+          if (stdDist[entryKey] < 5 || doorKeys.has(entryKey) || isInsideLiftRoom(entryTx, entryTy)) continue;
+          if (!isSurroundedExcept(alcoveTx, alcoveTy, wx, wy)) continue;
+          // Ensure wall itself doesn't touch another open corridor laterally
+          const perpX = -dy;
+          const perpY = dx;
+          if (grid[wy + perpY][wx + perpX] !== 1 || grid[wy - perpY][wx - perpX] !== 1) continue;
+          secretCandidates.push({ wx, wy, dx, dy, entryTx, entryTy, alcoveTx, alcoveTy });
+        }
+      }
+    }
+
+    if (secretCandidates.length > 0) {
+      shuffleInPlace(secretCandidates, rng);
+      const picked = secretCandidates[0];
+      const alcoveTiles = [{ tx: picked.alcoveTx, ty: picked.alcoveTy, d: stdDist[picked.entryTy * gw + picked.entryTx] + 2 }];
+      grid[picked.alcoveTy][picked.alcoveTx] = 0;
+
+      // Try extending to a 2-tile alcove if solid wall continues cleanly
+      const extTx = picked.alcoveTx + picked.dx;
+      const extTy = picked.alcoveTy + picked.dy;
+      if (isSurroundedExcept(extTx, extTy, picked.alcoveTx, picked.alcoveTy)) {
+        grid[extTy][extTx] = 0;
+        alcoveTiles.push({ tx: extTx, ty: extTy, d: alcoveTiles[0].d + 1 });
+      }
+
+      const relic = pickRareRelic(sectorNum, rng);
+      const relicTile = alcoveTiles[0];
+      loot.push({
+        id: loot.length + 1,
+        x: (relicTile.tx + 0.5) * TILE,
+        y: (relicTile.ty + 0.5) * TILE,
+        tx: relicTile.tx,
+        ty: relicTile.ty,
+        collected: false,
+        inSecretRoom: true,
+        isRareRelic: true,
+        relicId: relic.id,
+        name: relic.name,
+        rarity: 'legendary',
+        value: relic.value,
+        weight: relic.weight,
+        color: relic.color,
+        radius: 13,
+      });
+
+      if (alcoveTiles.length > 1) {
+        const batTile = alcoveTiles[1];
+        batteries.push({
+          id: batteries.length + 1,
+          x: (batTile.tx + 0.5) * TILE,
+          y: (batTile.ty + 0.5) * TILE,
+          collected: false,
+        });
+      }
+
+      secretWalls.push({
+        id: 1,
+        tx: picked.wx,
+        ty: picked.wy,
+        x: (picked.wx + 0.5) * TILE,
+        y: (picked.wy + 0.5) * TILE,
+        entryTx: picked.entryTx,
+        entryTy: picked.entryTy,
+        horizontal: picked.dy !== 0,
+        alcoveTiles,
+        breached: false,
+        relicId: relic.id,
+      });
+    }
+  }
+
+  return {
+    facilityObjective,
+    objectiveNodes,
+    documents,
+    bossPylons,
+    secretWalls,
   };
 }
 
@@ -1126,6 +1400,23 @@ function buildMapOnce(sectorConfig, rng = Math.random) {
     });
   }
 
+  const features = attachFacilityFeatures({
+    grid,
+    gw,
+    gh,
+    walkableTiles,
+    stdDist,
+    doors,
+    occupied,
+    loot,
+    batteries,
+    liftRoom,
+    sectorConfig,
+    rng,
+  });
+
+  const finalSegments = buildMergedSegments(grid, gw, gh);
+
   return {
     gridW: gw,
     gridH: gh,
@@ -1133,9 +1424,10 @@ function buildMapOnce(sectorConfig, rng = Math.random) {
     height: gh * TILE,
     biome,
     isTutorial: false,
+    revision: 0,
     grid,
     rooms,
-    segments,
+    segments: finalSegments,
     segmentsDirty: true,
     cachedSegments: null,
     doors,
@@ -1154,6 +1446,11 @@ function buildMapOnce(sectorConfig, rng = Math.random) {
     lockers,
     monsterSpawns,
     decals,
+    facilityObjective: features.facilityObjective,
+    objectiveNodes: features.objectiveNodes,
+    documents: features.documents,
+    bossPylons: features.bossPylons,
+    secretWalls: features.secretWalls,
     playerStart: {
       x: (liftRoom.cx + 0.5) * TILE,
       y: (liftRoom.cy + 0.5) * TILE,
@@ -1162,17 +1459,469 @@ function buildMapOnce(sectorConfig, rng = Math.random) {
   };
 }
 
+export function buildGuaranteedFallbackMap(sectorConfig = {}, rng = Math.random, failureReasons = []) {
+  const gw = GRID_W;
+  const gh = GRID_H;
+  const grid = Array.from({ length: gh }, () => Array(gw).fill(1));
+  const biome = sectorConfig.biome || getBiomeForSector(sectorConfig.sector || 1);
+
+  const liftRoom = {
+    id: 0,
+    name: 'LIFT BAY',
+    archetype: 'lift',
+    x: 2,
+    y: 2,
+    w: 5,
+    h: 5,
+    cx: 4,
+    cy: 4,
+    consoleTx: 3,
+    consoleTy: 3,
+  };
+
+  const rooms = [
+    liftRoom,
+    { id: 1, name: 'GENERATOR HALL', archetype: 'turbine', x: 9, y: 2, w: 6, h: 4, cx: 12, cy: 4 },
+    { id: 2, name: 'BIO LAB', archetype: 'biolab', x: 17, y: 2, w: 6, h: 5, cx: 20, cy: 4 },
+    { id: 3, name: 'SECURITY POST', archetype: 'security', x: 2, y: 10, w: 5, h: 5, cx: 4, cy: 12 },
+    { id: 4, name: 'CONTAINMENT HALL', archetype: 'hazard', x: 9, y: 9, w: 6, h: 5, cx: 12, cy: 11 },
+    { id: 5, name: 'SUB-DEPOT', archetype: 'storage', x: 17, y: 10, w: 5, h: 5, cx: 19, cy: 12 },
+    { id: 6, name: 'MAINTENANCE BAY', archetype: 'maintenance', x: 2, y: 16, w: 7, h: 4, cx: 5, cy: 18 },
+    { id: 7, name: 'REACTOR WING', archetype: 'turbine', x: 11, y: 16, w: 7, h: 4, cx: 14, cy: 18 },
+    { id: 8, name: 'SEALED VAULT', archetype: 'vault', x: 21, y: 16, w: 5, h: 4, cx: 23, cy: 18 },
+  ];
+
+  for (const r of rooms) {
+    carveRect(grid, r.x, r.y, r.w, r.h, gw, gh);
+  }
+
+  // Spine corridors connecting all non-vault rooms cleanly
+  carveRect(grid, 7, 3, 2, 2, gw, gh);    // Lift -> Generator Hall
+  carveRect(grid, 15, 3, 2, 2, gw, gh);   // Generator Hall -> Bio Lab
+  carveRect(grid, 4, 7, 1, 3, gw, gh);    // Lift -> Security Post (1-tile door choke)
+  carveRect(grid, 12, 6, 1, 3, gw, gh);   // Generator Hall -> Containment Hall (1-tile choke)
+  carveRect(grid, 19, 7, 1, 3, gw, gh);   // Bio Lab -> Sub-Depot (1-tile choke)
+  carveRect(grid, 7, 12, 2, 1, gw, gh);   // Security Post -> Containment Hall
+  carveRect(grid, 15, 12, 2, 1, gw, gh);  // Containment Hall -> Sub-Depot
+  carveRect(grid, 4, 15, 1, 1, gw, gh);   // Security Post -> Maintenance Bay (1-tile choke)
+  carveRect(grid, 9, 18, 2, 1, gw, gh);   // Maintenance Bay -> Reactor Wing
+  carveRect(grid, 12, 14, 1, 2, gw, gh);  // Containment Hall -> Reactor Wing
+  // Single 1-tile choke into Sealed Vault at (20, 18)
+  carveRect(grid, 18, 18, 3, 1, gw, gh);  // Reactor Wing -> Vault choke (18,19,20)
+
+  const vaultDoor = makeDoor(1, 20, 18, false, true);
+  const doors = [
+    vaultDoor,
+    makeDoor(2, 4, 8, false, false),
+    makeDoor(3, 12, 7, false, false),
+    makeDoor(4, 19, 8, false, false),
+    makeDoor(5, 8, 12, true, false),
+    makeDoor(6, 16, 12, true, false),
+  ];
+
+  const blockedSet = new Set([vaultDoor.ty * gw + vaultDoor.tx]);
+  const stdDist = computeDistances(grid, liftRoom.cx, liftRoom.cy, gw, gh, blockedSet);
+  const walkableTiles = [];
+  for (let ty = 1; ty < gh - 1; ty++) {
+    for (let tx = 1; tx < gw - 1; tx++) {
+      if (grid[ty][tx] === 0) {
+        const d = stdDist[ty * gw + tx];
+        walkableTiles.push({ tx, ty, d: d >= 0 ? d : 99 });
+      }
+    }
+  }
+
+  const occupied = new Set([
+    liftRoom.cy * gw + liftRoom.cx,
+    liftRoom.consoleTy * gw + liftRoom.consoleTx,
+    ...doors.map((d) => d.ty * gw + d.tx),
+  ]);
+
+  const breaker = {
+    tx: 10,
+    ty: 10,
+    x: 10.5 * TILE,
+    y: 10.5 * TILE,
+    activated: false,
+  };
+  occupied.add(breaker.ty * gw + breaker.tx);
+
+  const keycards = [
+    {
+      id: 1,
+      tx: 21,
+      ty: 3,
+      x: 21.5 * TILE,
+      y: 3.5 * TILE,
+      collected: false,
+    },
+  ];
+  occupied.add(21 + 3 * gw);
+
+  const loot = [];
+  const isRelic = (sectorConfig.sector || 1) >= 3;
+  loot.push({
+    id: 1,
+    x: 24.5 * TILE,
+    y: 18.5 * TILE,
+    tx: 24,
+    ty: 18,
+    collected: false,
+    name: isRelic ? 'Relic Core' : 'Prototype Core',
+    rarity: isRelic ? 'legendary' : 'epic',
+    value: isRelic ? 310 : 210,
+    weight: isRelic ? 0.30 : 0.28,
+    color: isRelic ? '#eab308' : '#f43f5e',
+    radius: 14,
+  });
+  occupied.add(18 * gw + 24);
+
+  const quota = sectorConfig?.quota || 240;
+  const targetStdLoot = Math.max(Math.ceil(quota * 1.45), sectorConfig?.lootTargetTotal || 0, 320);
+  const stdLootPool = walkableTiles
+    .filter((t) => stdDist[t.ty * gw + t.tx] >= 5 && !occupied.has(t.ty * gw + t.tx))
+    .sort((a, b) => b.d - a.d);
+
+  let stdLootValue = 0;
+  for (let i = 0; i < stdLootPool.length && (stdLootValue < targetStdLoot || loot.length < 8); i++) {
+    const t = stdLootPool[i];
+    const k = t.ty * gw + t.tx;
+    if (occupied.has(k)) continue;
+    occupied.add(k);
+    const tier = LOOT_TIERS[(i + 1) % LOOT_TIERS.length];
+    stdLootValue += tier.value;
+    loot.push({
+      id: loot.length + 1,
+      x: (t.tx + 0.5) * TILE,
+      y: (t.ty + 0.5) * TILE,
+      tx: t.tx,
+      ty: t.ty,
+      collected: false,
+      ...tier,
+    });
+  }
+
+  const totalMonsters = getTotalMonsterCount(sectorConfig);
+  const wardensCount = sectorConfig?.wardens || 0;
+  let monsterSpawns = selectUniqueMonsterSpawns({
+    grid,
+    walkableTiles,
+    stdDist,
+    doors,
+    liftRoom,
+    occupied,
+    totalMonsters,
+    wardensCount,
+    gw,
+    gh,
+    rng,
+  });
+
+  // Safety guarantee if an extreme config requests more monsters than standard spacing allows
+  if (monsterSpawns.length < totalMonsters) {
+    const seen = new Set(monsterSpawns.map((s) => s.ty * gw + s.tx));
+    const doorSet = new Set(doors.map((d) => d.ty * gw + d.tx));
+    const fallbackTiles = walkableTiles
+      .filter(
+        (t) =>
+          stdDist[t.ty * gw + t.tx] !== -1 &&
+          !doorSet.has(t.ty * gw + t.tx) &&
+          !seen.has(t.ty * gw + t.tx) &&
+          Math.hypot(t.tx - liftRoom.cx, t.ty - liftRoom.cy) >= 4.5
+      )
+      .sort((a, b) => b.d - a.d);
+    let bossLeft = Math.max(0, wardensCount - monsterSpawns.filter((s) => s.isBossSpawn).length);
+    for (const t of fallbackTiles) {
+      if (monsterSpawns.length >= totalMonsters) break;
+      const k = t.ty * gw + t.tx;
+      seen.add(k);
+      occupied.add(k);
+      monsterSpawns.push({
+        x: (t.tx + 0.5) * TILE,
+        y: (t.ty + 0.5) * TILE,
+        tx: t.tx,
+        ty: t.ty,
+        isBossSpawn: bossLeft > 0,
+      });
+      if (bossLeft > 0) bossLeft--;
+    }
+  }
+
+  const batteries = [];
+  for (const [btx, bty] of [[10, 3], [17, 13], [6, 17]]) {
+    const k = bty * gw + btx;
+    if (!occupied.has(k)) {
+      occupied.add(k);
+      batteries.push({ id: batteries.length + 1, x: (btx + 0.5) * TILE, y: (bty + 0.5) * TILE, collected: false });
+    }
+  }
+
+  const lockers = [];
+  for (const [ltx, lty, facing] of [
+    [3, 10, Math.PI / 2],
+    [13, 2, Math.PI / 2],
+    [17, 10, Math.PI / 2],
+    [2, 19, -Math.PI / 2],
+  ]) {
+    const k = lty * gw + ltx;
+    if (!occupied.has(k)) {
+      occupied.add(k);
+      lockers.push({ id: lockers.length + 1, tx: ltx, ty: lty, x: (ltx + 0.5) * TILE, y: (lty + 0.5) * TILE, facing });
+    }
+  }
+
+  const hazards = [
+    { id: 1, tx: 11, ty: 3, x: 11.5 * TILE, y: 3.5 * TILE, r: 20, type: biome.hazard, cooldown: 0 },
+    { id: 2, tx: 14, ty: 11, x: 14.5 * TILE, y: 11.5 * TILE, r: 20, type: biome.hazard, cooldown: 0 },
+    { id: 3, tx: 6, ty: 18, x: 6.5 * TILE, y: 18.5 * TILE, r: 20, type: biome.hazard, cooldown: 0 },
+  ];
+
+  const steamVents = [
+    { id: 1, tx: 9, ty: 4, x: 9.5 * TILE, y: 4.5 * TILE, r: 58, phase: 0.5, active: false },
+    { id: 2, tx: 18, ty: 12, x: 18.5 * TILE, y: 12.5 * TILE, r: 58, phase: 2.1, active: false },
+    { id: 3, tx: 12, ty: 17, x: 12.5 * TILE, y: 17.5 * TILE, r: 58, phase: 4.0, active: false },
+  ];
+
+  const terminals = [
+    { id: 1, tx: 3, ty: 13, x: 3.5 * TILE, y: 13.5 * TILE, used: false },
+  ];
+
+  const traps = [
+    { id: 1, tx: 13, ty: 13, x: 13.5 * TILE, y: 13.5 * TILE, armed: true },
+    { id: 2, tx: 18, ty: 5, x: 18.5 * TILE, y: 5.5 * TILE, armed: true },
+  ];
+
+  const ceilingLights = rooms.slice(0, 6).map((r, idx) => ({
+    id: idx + 1,
+    x: (r.cx + 0.5) * TILE,
+    y: (r.cy + 0.5) * TILE,
+    r: 95,
+    color: idx === 0 ? '#f59e0b' : biome.accent,
+    phase: idx * 2.1,
+    broken: true,
+    lit: 0,
+  }));
+
+  const props = [
+    { id: 1, x: 9.5 * TILE, y: 2.5 * TILE, kind: 'crate', angle: 0.3 },
+    { id: 2, x: 5.5 * TILE, y: 11.5 * TILE, kind: 'monitor', angle: 1.2 },
+    { id: 3, x: 20.5 * TILE, y: 5.5 * TILE, kind: 'blood', angle: 0.7 },
+    { id: 4, x: 3.5 * TILE, y: 17.5 * TILE, kind: 'crate', angle: 2.1 },
+    { id: 5, x: 15.5 * TILE, y: 17.5 * TILE, kind: 'monitor', angle: 0.4 },
+    { id: 6, x: 22.5 * TILE, y: 17.5 * TILE, kind: 'crate', angle: 1.5 },
+  ];
+
+  const decals = [];
+  for (const t of walkableTiles) {
+    if ((t.tx * 7 + t.ty * 13) % 7 === 0) {
+      decals.push({
+        x: (t.tx + 0.5) * TILE,
+        y: (t.ty + 0.5) * TILE,
+        r: 8,
+        alpha: 0.08,
+      });
+    }
+  }
+
+  const features = attachFacilityFeatures({
+    grid,
+    gw,
+    gh,
+    walkableTiles,
+    stdDist,
+    doors,
+    occupied,
+    loot,
+    batteries,
+    liftRoom,
+    sectorConfig,
+    rng,
+  });
+
+  const map = {
+    gridW: gw,
+    gridH: gh,
+    width: gw * TILE,
+    height: gh * TILE,
+    biome,
+    isTutorial: false,
+    revision: 0,
+    grid,
+    rooms,
+    segments: buildMergedSegments(grid, gw, gh),
+    segmentsDirty: true,
+    cachedSegments: null,
+    doors,
+    breaker,
+    hazards,
+    steamVents,
+    terminals,
+    traps,
+    keycards,
+    ceilingLights,
+    props,
+    walkableTiles,
+    lift: {
+      tx: liftRoom.cx,
+      ty: liftRoom.cy,
+      x: (liftRoom.cx + 0.5) * TILE,
+      y: (liftRoom.cy + 0.5) * TILE,
+      consoleX: (liftRoom.consoleTx + 0.5) * TILE,
+      consoleY: (liftRoom.consoleTy + 0.5) * TILE,
+      halfSize: TILE * 1.35,
+    },
+    loot,
+    batteries,
+    lockers,
+    monsterSpawns,
+    decals,
+    facilityObjective: features.facilityObjective,
+    objectiveNodes: features.objectiveNodes,
+    documents: features.documents,
+    bossPylons: features.bossPylons,
+    secretWalls: features.secretWalls,
+    playerStart: {
+      x: (liftRoom.cx + 0.5) * TILE,
+      y: (liftRoom.cy + 0.5) * TILE,
+    },
+    explored: new Uint8Array(gw * gh),
+  };
+
+  const validation = validateGeneratedMap(map, sectorConfig);
+  map.validation = {
+    ...validation,
+    attempts: 1,
+    failureReasons: Array.isArray(failureReasons) ? failureReasons.slice() : [],
+    fallbackUsed: true,
+  };
+  return map;
+}
+
+function repairCandidateMap(map, sectorConfig, rng) {
+  const gw = map.gridW || GRID_W;
+  const gh = map.gridH || GRID_H;
+  const startTx = Math.floor(map.playerStart.x / TILE);
+  const startTy = Math.floor(map.playerStart.y / TILE);
+  const lockedDoors = (map.doors || []).filter((d) => d.locked && !d.open && !d.broken);
+  const lockedKeys = new Set(lockedDoors.map((d) => d.ty * gw + d.tx));
+  const stdDist = computeDistances(
+    map.grid,
+    startTx,
+    startTy,
+    gw,
+    gh,
+    lockedKeys.size > 0 ? lockedKeys : null
+  );
+  const doorKeys = new Set((map.doors || []).map((d) => d.ty * gw + d.tx));
+  const usedLootKeys = new Set((map.loot || []).map((l) => l.ty * gw + l.tx));
+
+  if (lockedKeys.size > 0) {
+    const breakerOk =
+      map.breaker &&
+      !isWall(map, map.breaker.tx, map.breaker.ty) &&
+      stdDist[map.breaker.ty * gw + map.breaker.tx] !== -1;
+    const keycardOk = (map.keycards || []).some(
+      (kc) => !isWall(map, kc.tx, kc.ty) && stdDist[kc.ty * gw + kc.tx] !== -1
+    );
+    if (!breakerOk && !keycardOk) {
+      const candidate = (map.walkableTiles || []).find(
+        (t) => t.d >= 5 && stdDist[t.ty * gw + t.tx] !== -1 && !doorKeys.has(t.ty * gw + t.tx)
+      );
+      if (candidate) {
+        map.breaker = {
+          tx: candidate.tx,
+          ty: candidate.ty,
+          x: (candidate.tx + 0.5) * TILE,
+          y: (candidate.ty + 0.5) * TILE,
+          activated: false,
+        };
+      }
+    }
+  }
+
+  let reachableVal = (map.loot || []).reduce(
+    (acc, l) => acc + (stdDist[l.ty * gw + l.tx] !== -1 ? l.value || 0 : 0),
+    0
+  );
+  const quota = sectorConfig?.quota || 0;
+  if (reachableVal < quota) {
+    const safeTiles = (map.walkableTiles || []).filter(
+      (t) =>
+        t.d >= 4 &&
+        stdDist[t.ty * gw + t.tx] !== -1 &&
+        !doorKeys.has(t.ty * gw + t.tx) &&
+        !usedLootKeys.has(t.ty * gw + t.tx)
+    );
+    shuffleInPlace(safeTiles, rng);
+    for (const t of safeTiles) {
+      if (reachableVal >= quota) break;
+      const tier = LOOT_TIERS[2];
+      usedLootKeys.add(t.ty * gw + t.tx);
+      map.loot.push({
+        id: map.loot.length + 1,
+        x: (t.tx + 0.5) * TILE,
+        y: (t.ty + 0.5) * TILE,
+        tx: t.tx,
+        ty: t.ty,
+        collected: false,
+        ...tier,
+      });
+      reachableVal += tier.value;
+    }
+  }
+
+  const expectedMonsters = getTotalMonsterCount(sectorConfig);
+  const expectedWardens = sectorConfig?.wardens || 0;
+  const seenSpawn = new Set((map.monsterSpawns || []).map((ms) => ms.ty * gw + ms.tx));
+  let bossSpawns = (map.monsterSpawns || []).filter((ms) => ms.isBossSpawn).length;
+  if ((map.monsterSpawns || []).length < expectedMonsters || bossSpawns < expectedWardens) {
+    const candidates = (map.walkableTiles || [])
+      .filter(
+        (t) =>
+          stdDist[t.ty * gw + t.tx] !== -1 &&
+          !doorKeys.has(t.ty * gw + t.tx) &&
+          !seenSpawn.has(t.ty * gw + t.tx) &&
+          Math.hypot(t.tx - startTx, t.ty - startTy) >= 4.5
+      )
+      .sort((a, b) => b.d - a.d);
+    for (const t of candidates) {
+      if (map.monsterSpawns.length >= expectedMonsters) break;
+      seenSpawn.add(t.ty * gw + t.tx);
+      const isBoss = bossSpawns < expectedWardens;
+      if (isBoss) bossSpawns++;
+      map.monsterSpawns.push({
+        x: (t.tx + 0.5) * TILE,
+        y: (t.ty + 0.5) * TILE,
+        tx: t.tx,
+        ty: t.ty,
+        isBossSpawn: isBoss,
+      });
+    }
+  }
+}
+
 export function generateMap(sectorConfig, rng = Math.random) {
-  const MAX_ATTEMPTS = 8;
+  const MAX_ATTEMPTS = 12;
   let bestMap = null;
   let bestErrorCount = Infinity;
+  const failureReasons = [];
 
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const candidate = buildMapOnce(sectorConfig, rng);
     const validation = validateGeneratedMap(candidate, sectorConfig);
-    candidate.validation = validation;
     if (validation.valid) {
+      candidate.validation = {
+        ...validation,
+        attempts: attempt + 1,
+        failureReasons,
+        fallbackUsed: false,
+      };
       return candidate;
+    }
+    for (const err of validation.errors) {
+      if (!failureReasons.includes(err)) {
+        failureReasons.push(err);
+      }
     }
     if (validation.errors.length < bestErrorCount) {
       bestErrorCount = validation.errors.length;
@@ -1180,83 +1929,30 @@ export function generateMap(sectorConfig, rng = Math.random) {
     }
   }
 
-  // Deterministic repair fallback if all attempts had minor edge shortfalls
-  const map = bestMap;
-  if (map) {
-    const gw = map.gridW || GRID_W;
-    const gh = map.gridH || GRID_H;
-    const startTx = Math.floor(map.playerStart.x / TILE);
-    const startTy = Math.floor(map.playerStart.y / TILE);
-    const lockedKeys = new Set(
-      (map.doors || []).filter((d) => d.locked && !d.open && !d.broken).map((d) => d.ty * gw + d.tx)
-    );
-    const stdDist = computeDistances(
-      map.grid,
-      startTx,
-      startTy,
-      gw,
-      gh,
-      lockedKeys.size > 0 ? lockedKeys : null
-    );
-    const doorKeys = new Set((map.doors || []).map((d) => d.ty * gw + d.tx));
-    const usedLootKeys = new Set((map.loot || []).map((l) => l.ty * gw + l.tx));
-    let reachableVal = (map.loot || []).reduce(
-      (acc, l) => acc + (stdDist[l.ty * gw + l.tx] !== -1 ? l.value || 0 : 0),
-      0
-    );
-    const quota = sectorConfig?.quota || 0;
-    if (reachableVal < quota) {
-      const safeTiles = (map.walkableTiles || []).filter(
-        (t) =>
-          t.d >= 4 &&
-          stdDist[t.ty * gw + t.tx] !== -1 &&
-          !doorKeys.has(t.ty * gw + t.tx) &&
-          !usedLootKeys.has(t.ty * gw + t.tx)
-      );
-      shuffleInPlace(safeTiles, rng);
-      for (const t of safeTiles) {
-        if (reachableVal >= quota) break;
-        const tier = LOOT_TIERS[1];
-        usedLootKeys.add(t.ty * gw + t.tx);
-        map.loot.push({
-          id: map.loot.length + 1,
-          x: (t.tx + 0.5) * TILE,
-          y: (t.ty + 0.5) * TILE,
-          tx: t.tx,
-          ty: t.ty,
-          collected: false,
-          ...tier,
-        });
-        reachableVal += tier.value;
+  // Deterministic repair pass on closest candidate
+  if (bestMap) {
+    repairCandidateMap(bestMap, sectorConfig, rng);
+    const repairedValidation = validateGeneratedMap(bestMap, sectorConfig);
+    if (repairedValidation.valid) {
+      bestMap.validation = {
+        ...repairedValidation,
+        attempts: MAX_ATTEMPTS,
+        failureReasons,
+        fallbackUsed: false,
+      };
+      return bestMap;
+    }
+    for (const err of repairedValidation.errors) {
+      if (!failureReasons.includes(err)) {
+        failureReasons.push(err);
       }
     }
-
-    const expectedMonsters = getTotalMonsterCount(sectorConfig);
-    const seenSpawn = new Set((map.monsterSpawns || []).map((ms) => ms.ty * gw + ms.tx));
-    if (map.monsterSpawns.length < expectedMonsters) {
-      const candidates = (map.walkableTiles || [])
-        .filter(
-          (t) =>
-            stdDist[t.ty * gw + t.tx] !== -1 &&
-            !doorKeys.has(t.ty * gw + t.tx) &&
-            !seenSpawn.has(t.ty * gw + t.tx) &&
-            Math.hypot(t.tx - startTx, t.ty - startTy) >= 4.5
-        )
-        .sort((a, b) => b.d - a.d);
-      for (const t of candidates) {
-        if (map.monsterSpawns.length >= expectedMonsters) break;
-        seenSpawn.add(t.ty * gw + t.tx);
-        map.monsterSpawns.push({
-          x: (t.tx + 0.5) * TILE,
-          y: (t.ty + 0.5) * TILE,
-          tx: t.tx,
-          ty: t.ty,
-        });
-      }
-    }
-    map.validation = validateGeneratedMap(map, sectorConfig);
   }
-  return map;
+
+  // Guaranteed deterministic fallback layout if all procedural attempts + repairs still fail
+  const fallbackMap = buildGuaranteedFallbackMap(sectorConfig, rng, failureReasons);
+  fallbackMap.validation.attempts = MAX_ATTEMPTS;
+  return fallbackMap;
 }
 
 export function generateTutorialMap(sectorConfig) {
@@ -1331,6 +2027,7 @@ export function generateTutorialMap(sectorConfig) {
     height: gh * TILE,
     biome,
     isTutorial: true,
+    revision: 0,
     grid,
     rooms: [
       { id: 0, name: 'TRAINING LIFT', x: 1, y: 2, w: 5, h: 8, cx: 3, cy: 5 },
@@ -1364,6 +2061,11 @@ export function generateTutorialMap(sectorConfig) {
     lockers,
     monsterSpawns,
     decals: [],
+    facilityObjective: null,
+    objectiveNodes: [],
+    documents: [],
+    bossPylons: [],
+    secretWalls: [],
     playerStart: { x: 3.5 * TILE, y: 5.5 * TILE },
     explored: new Uint8Array(gw * gh),
   };
@@ -1462,7 +2164,13 @@ export function bfsNextStep(map, sx, sy, gx, gy, allowLockedDoors = false) {
 
   const total = gw * gh;
   let scratch = map._bfsScratch;
-  if (!scratch || scratch.total !== total) {
+  if (
+    !scratch ||
+    scratch.total !== total ||
+    !(scratch.parent instanceof Int32Array) ||
+    !(scratch.visited instanceof Uint8Array) ||
+    !(scratch.queue instanceof Int32Array)
+  ) {
     scratch = {
       total,
       parent: new Int32Array(total),

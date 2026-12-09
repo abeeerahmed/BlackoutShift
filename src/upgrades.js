@@ -7,6 +7,16 @@ import {
   DEFAULT_DISCOVERED_OBJECTS,
   deriveMigratedDiscoveredObjects,
 } from './worldObjectsGuide.js';
+import {
+  DEFAULT_CUSTOMIZATION,
+  sanitizeCustomization,
+} from './customization.js';
+import {
+  VALID_DOCUMENT_IDS,
+  VALID_RELIC_IDS,
+  VALID_VARIANT_IDS,
+} from './secretsEncounters.js';
+import { normalizeTouchControlsPref } from './controlMode.js';
 
 const SAVE_KEY = 'blackout_shift_save_v2';
 const LEGACY_SAVE_KEY = 'blackout_shift_save_v1';
@@ -281,7 +291,7 @@ export const STORY_CHAPTER_DEFS = [
     reqSector: 1,
     code: 'CHAPTER 01',
     title: 'DECK 01 — THE SILENT ALARM',
-    bg: './assets/bg_bunker.png',
+    bg: './assets/bg_bunker.webp',
     text: 'At 03:14, Site-09 power failed across all six subterranean decks. Vex and Dr. Kira recovered the first salvage batch from the Deconstructed Bunker — and discovered the blind acoustic Stalkers were never natural.',
   },
   {
@@ -289,7 +299,7 @@ export const STORY_CHAPTER_DEFS = [
     reqSector: 2,
     code: 'CHAPTER 02',
     title: 'DECK 02 — STATUES IN THE BEAM',
-    bg: './assets/jumpscare_husk.png',
+    bg: './assets/jumpscare_husk.webp',
     text: 'Deeper inside Lower Containment, emergency floodlights revealed pale porcelain test-shells frozen mid-stride. The moment a flashlight leaves their cracked faces, they sprint faster than any human.',
   },
   {
@@ -297,7 +307,7 @@ export const STORY_CHAPTER_DEFS = [
     reqSector: 3,
     code: 'CHAPTER 03',
     title: 'DECK 03 — QUARANTINE BREACH',
-    bg: './assets/bg_hospital.png',
+    bg: './assets/bg_hospital.webp',
     text: 'The Abandoned Medical Wing logs confirm Project Blackout was an acoustic-predator containment trial. Shattered isolation pods line the halls, and camouflaged Lurkers now nest beside fallen keycards.',
   },
   {
@@ -305,7 +315,7 @@ export const STORY_CHAPTER_DEFS = [
     reqSector: 4,
     code: 'CHAPTER 04',
     title: 'DECK 04 — THE APEX WARDEN',
-    bg: './assets/jumpscare_warden.png',
+    bg: './assets/jumpscare_warden.webp',
     text: 'In the Flooded Subway Line, the facility’s own armored security juggernaut — THE WARDEN — broke its tether. Surviving its crimson roar shockwaves proves Operators can outsmart even the Apex enforcer.',
   },
   {
@@ -313,7 +323,7 @@ export const STORY_CHAPTER_DEFS = [
     reqSector: 5,
     code: 'CHAPTER 05',
     title: 'DECK 05 — FLOODED TUNNELS',
-    bg: './assets/bg_subway.png',
+    bg: './assets/bg_subway.webp',
     text: 'Maintenance blackboxes recovered from the derailed metro line reveal an override conduit leading straight to the Deep Bio-Reactor. The company sealed the lift shafts to bury the evidence forever.',
   },
   {
@@ -321,7 +331,7 @@ export const STORY_CHAPTER_DEFS = [
     reqSector: 6,
     code: 'CHAPTER 06',
     title: 'DECK 06 — CORE MELTDOWN',
-    bg: './assets/bg_reactor.png',
+    bg: './assets/bg_reactor.webp',
     text: 'With the Deep Bio-Reactor Relic extracted, Vex, Kira, and the surviving specialist squad now hold proof of Site-09’s cover-up. Every descent deeper into the blackout is now on your terms.',
   },
 ];
@@ -446,7 +456,14 @@ const DEFAULT_SAVE = {
     terminalsHacked: 0,
     vaultsOpened: 0,
     closeCalls: 0,
+    objectivesCompleted: 0,
+    secretsFound: 0,
+    bossPylonsUsed: 0,
   },
+  recoveredRelics: {},
+  recoveredDocuments: {},
+  rareEncounters: {},
+  customization: structuredClone(DEFAULT_CUSTOMIZATION),
   discoveredObjects: { ...DEFAULT_DISCOVERED_OBJECTS },
   settings: {
     renderMode: '3d',
@@ -455,6 +472,7 @@ const DEFAULT_SAVE = {
     ambVol: 0.7,
     musicVol: 0.55,
     radioComms: true,
+    touchControls: 'auto',
     leftHanded: false,
     haptics: true,
     showFps: false,
@@ -507,7 +525,7 @@ function safeBoolMap(obj, allowedKeys = null) {
 }
 
 const VALID_SUIT_IDS = new Set(SUIT_DEFS.map((s) => s.id));
-const VALID_GRAPHICS = new Set(['high', 'med', 'low']);
+const VALID_GRAPHICS = new Set(['ultra', 'high', 'med', 'low']);
 const VALID_STORY_IDS = STORY_CHAPTER_DEFS.map((c) => c.id);
 const VALID_ACH_IDS = ACHIEVEMENT_DEFS.map((a) => a.id);
 
@@ -588,6 +606,25 @@ export function sanitizeSave(parsed, dateKey = undefined) {
   const streak = safeNonNegInt(parsed.streak, 0, 99999);
   const bestStreak = Math.max(streak, safeNonNegInt(parsed.bestStreak, 0, 99999));
 
+  const recoveredRelics = {};
+  if (parsed.recoveredRelics && typeof parsed.recoveredRelics === 'object' && !Array.isArray(parsed.recoveredRelics)) {
+    for (const rid of VALID_RELIC_IDS) {
+      const cnt = safeNonNegInt(parsed.recoveredRelics[rid], 0, 9999);
+      if (cnt > 0) recoveredRelics[rid] = cnt;
+    }
+  }
+
+  const rareEncounters = {};
+  for (const vid of VALID_VARIANT_IDS) {
+    const rawEntry = parsed.rareEncounters?.[vid];
+    if (rawEntry && typeof rawEntry === 'object') {
+      rareEncounters[vid] = {
+        seen: safeNonNegInt(rawEntry.seen, 0, 99999),
+        survived: safeNonNegInt(rawEntry.survived, 0, 99999),
+      };
+    }
+  }
+
   return {
     bankedCash:
       parsed.bankedCash !== undefined
@@ -615,7 +652,14 @@ export function sanitizeSave(parsed, dateKey = undefined) {
       terminalsHacked: safeNonNegInt(parsed.stats?.terminalsHacked, 0, 999999),
       vaultsOpened: safeNonNegInt(parsed.stats?.vaultsOpened, 0, 999999),
       closeCalls: safeNonNegInt(parsed.stats?.closeCalls, 0, 999999),
+      objectivesCompleted: safeNonNegInt(parsed.stats?.objectivesCompleted, 0, 999999),
+      secretsFound: safeNonNegInt(parsed.stats?.secretsFound, 0, 999999),
+      bossPylonsUsed: safeNonNegInt(parsed.stats?.bossPylonsUsed, 0, 999999),
     },
+    recoveredRelics,
+    recoveredDocuments: safeBoolMap(parsed.recoveredDocuments, VALID_DOCUMENT_IDS),
+    rareEncounters,
+    customization: sanitizeCustomization(parsed.customization),
     discoveredObjects: deriveMigratedDiscoveredObjects(parsed),
     settings: {
       renderMode: '3d',
@@ -624,6 +668,7 @@ export function sanitizeSave(parsed, dateKey = undefined) {
       ambVol: ps.ambVol !== undefined ? safeUnitNum(ps.ambVol, DEFAULT_SAVE.settings.ambVol) : DEFAULT_SAVE.settings.ambVol,
       musicVol: ps.musicVol !== undefined ? safeUnitNum(ps.musicVol, DEFAULT_SAVE.settings.musicVol) : DEFAULT_SAVE.settings.musicVol,
       radioComms: ps.radioComms !== false,
+      touchControls: normalizeTouchControlsPref(ps.touchControls),
       leftHanded: Boolean(ps.leftHanded),
       haptics: ps.haptics !== false,
       showFps: Boolean(ps.showFps),
@@ -812,6 +857,11 @@ export function calculateExtractionRewards({
   hp = 2,
   maxHp = 2,
   prevStreak = 0,
+  objectiveCompleted = false,
+  objectiveRewardCash = 0,
+  objectiveRewardCores = 0,
+  rareEncounterBounty = 0,
+  bossLockdownBroken = false,
 }) {
   const safeBag = Math.max(0, Math.floor(Number(baseBag) || 0));
   const cfg = sectorConfig || { sector: 1, quota: 180, isBossSector: false, contract: SHIFT_CONTRACTS.standard };
@@ -829,12 +879,24 @@ export function calculateExtractionRewards({
   const newStreak = prevSector > 0 ? Math.max(0, Math.floor(prevStreak || 0)) + 1 : Math.max(0, Math.floor(prevStreak || 0));
   const streakBonus = prevSector > 0 ? Math.min(120, newStreak * 15) : 0;
   const closeCallBonus = Math.max(0, Math.floor(closeCalls || 0)) * 12;
-  const bossBounty = cfg.isBossSector ? BOSS_WARDEN_BOUNTY : 0;
-  const totalCash = safeBag + surplusBonus + contractBonus + streakBonus + closeCallBonus + bossBounty;
+  const bossBounty = cfg.isBossSector
+    ? BOSS_WARDEN_BOUNTY + (bossLockdownBroken ? 100 : 0)
+    : 0;
+  const objectiveBonus = objectiveCompleted ? Math.max(0, Math.floor(Number(objectiveRewardCash) || 0)) : 0;
+  const rareBonus = Math.max(0, Math.floor(Number(rareEncounterBounty) || 0));
+  const totalCash =
+    safeBag +
+    surplusBonus +
+    contractBonus +
+    streakBonus +
+    closeCallBonus +
+    bossBounty +
+    objectiveBonus +
+    rareBonus;
 
   let earnedStars = 1;
   if (prevSector > 0) {
-    if (stalkerAlerts === 0 || surplus >= 85) earnedStars += 1;
+    if (stalkerAlerts === 0 || surplus >= 85 || objectiveCompleted) earnedStars += 1;
     if (usedVault || hp >= maxHp) earnedStars += 1;
   }
 
@@ -842,13 +904,19 @@ export function calculateExtractionRewards({
     prevSector > 0
       ? (prevSector >= 2 || earnedStars >= 2 ? 1 : 0) +
         (usedVault ? 1 : 0) +
-        (cfg.isBossSector ? 1 : 0)
+        (cfg.isBossSector ? (bossLockdownBroken ? 2 : 1) : 0) +
+        (objectiveCompleted ? Math.max(0, Math.floor(Number(objectiveRewardCores) || 0)) : 0)
       : 0;
 
   const xpGain =
     prevSector === 0
       ? 25
-      : 35 + prevSector * 12 + earnedStars * 10 + (bossBounty > 0 ? 45 : 0);
+      : 35 +
+        prevSector * 12 +
+        earnedStars * 10 +
+        (bossBounty > 0 ? 45 : 0) +
+        (objectiveCompleted ? 25 : 0) +
+        (rareBonus > 0 ? 20 : 0);
 
   return {
     baseBag: safeBag,
@@ -860,6 +928,8 @@ export function calculateExtractionRewards({
     streakBonus,
     closeCallBonus,
     bossBounty,
+    objectiveBonus,
+    rareBonus,
     totalCash,
     earnedStars,
     coresEarned,
@@ -916,6 +986,7 @@ export function getPlayerStats(save) {
     startingDecoys: 2 + u.decoys + (isSpecops ? 2 : 0),
     sonarRange: 420 + u.sonar * 90 + (isEngineer ? 60 : 0) + lvBonus * 25,
     sonarCooldown: Math.max(11, 28 - u.sonar * 5 - lvBonus),
+    customization: sanitizeCustomization(save.customization),
   };
 }
 

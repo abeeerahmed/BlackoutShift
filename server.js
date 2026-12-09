@@ -2,6 +2,10 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzip } from 'node:zlib';
+import { promisify } from 'node:util';
+
+const gzipAsync = promisify(gzip);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -14,15 +18,21 @@ const MIME_TYPES = {
   '.js': 'application/javascript; charset=utf-8',
   '.mjs': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.woff2': 'font/woff2',
   '.wav': 'audio/wav',
   '.ogg': 'audio/ogg',
   '.mp3': 'audio/mpeg',
   '.ico': 'image/x-icon',
   '.apk': 'application/vnd.android.package-archive',
 };
+
+const COMPRESSIBLE_EXTS = new Set(['.html', '.css', '.js', '.mjs', '.json', '.webmanifest', '.svg']);
 
 const PUBLIC_ROOT_FILES = new Set([
   '/index.html',
@@ -44,6 +54,13 @@ function isAllowedPublicPath(relPath) {
   if (segments.some((seg) => seg === '..' || seg.startsWith('.'))) return false;
   if (PUBLIC_ROOT_FILES.has(relPath)) return true;
   return PUBLIC_DIR_PREFIXES.some((prefix) => relPath.startsWith(prefix));
+}
+
+function getCacheControl(relPath) {
+  if (relPath.startsWith('/assets/')) {
+    return 'public, max-age=86400';
+  }
+  return 'no-cache';
 }
 
 const server = http.createServer(async (req, res) => {
@@ -98,23 +115,58 @@ const server = http.createServer(async (req, res) => {
 
     const ext = path.extname(realFile).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+    const etag = `W/"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`;
+    const cacheControl = getCacheControl(relPath);
+
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, {
+        ...SECURITY_HEADERS,
+        ETag: etag,
+        'Cache-Control': cacheControl,
+      });
+      res.end();
+      return;
+    }
+
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    const canGzip =
+      COMPRESSIBLE_EXTS.has(ext) &&
+      stat.size >= 1024 &&
+      /\bgzip\b/i.test(acceptEncoding);
+
     const headers = {
       ...SECURITY_HEADERS,
       'Content-Type': contentType,
-      'Content-Length': stat.size,
-      'Cache-Control': 'no-cache',
+      ETag: etag,
+      'Cache-Control': cacheControl,
     };
+    if (COMPRESSIBLE_EXTS.has(ext)) {
+      headers.Vary = 'Accept-Encoding';
+    }
     if (ext === '.apk') {
       headers['Content-Disposition'] = 'attachment; filename="BLACKOUT-SHIFT.apk"';
     }
+
     if (req.method === 'HEAD') {
+      if (!canGzip) headers['Content-Length'] = stat.size;
       res.writeHead(200, headers);
       res.end();
       return;
     }
-    const data = await fs.readFile(realFile);
+
+    const raw = await fs.readFile(realFile);
+    if (canGzip) {
+      const zipped = await gzipAsync(raw);
+      headers['Content-Encoding'] = 'gzip';
+      headers['Content-Length'] = zipped.length;
+      res.writeHead(200, headers);
+      res.end(zipped);
+      return;
+    }
+
+    headers['Content-Length'] = raw.length;
     res.writeHead(200, headers);
-    res.end(data);
+    res.end(raw);
   } catch {
     res.writeHead(500, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Internal Server Error');

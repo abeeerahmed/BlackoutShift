@@ -8,6 +8,7 @@ import {
   isWall,
   generateMap,
   generateTutorialMap,
+  buildGuaranteedFallbackMap,
   validateGeneratedMap,
   getTotalMonsterCount,
   resolveCircleWorldCollision,
@@ -163,3 +164,73 @@ test('resolveCircleWorldCollision blocks walls and closed doors while allowing o
   assert.equal(Math.round(openDoorRes.x), Math.round(door.x));
   assert.equal(Math.round(openDoorRes.y), Math.round(door.y));
 });
+
+test('buildGuaranteedFallbackMap satisfies validateGeneratedMap across normal, boss, and extreme sector configs', () => {
+  const configs = [
+    getSectorConfig(1, false, createRng('fb-s1')),
+    getSectorConfig(4, false, createRng('fb-s4')),
+    getSectorConfig(8, true, createRng('fb-s8-daily')),
+    {
+      ...getSectorConfig(6, false, createRng('fb-extreme')),
+      stalkers: 4,
+      watchers: 3,
+      husks: 3,
+      lurkers: 3,
+      wardens: 2,
+      quota: 1200,
+      lootTargetTotal: 1500,
+    },
+  ];
+
+  for (const cfg of configs) {
+    const map = buildGuaranteedFallbackMap(cfg, createRng('fb-seed'), ['simulated-failure']);
+    const check = validateGeneratedMap(map, cfg);
+    assert.equal(check.valid, true, `Fallback failed validation: ${check.errors.join('; ')}`);
+    assert.equal(map.validation.valid, true);
+    assert.equal(map.validation.fallbackUsed, true);
+    assert.deepEqual(map.validation.failureReasons, ['simulated-failure']);
+    assert.equal(map.monsterSpawns.length, getTotalMonsterCount(cfg));
+    const save = sanitizeSave({});
+    const run = createRunState(map, cfg, getPlayerStats(save), save.inventory, createRng('fb-run'));
+    assert.equal(run.monsters.length, getTotalMonsterCount(cfg));
+  }
+});
+
+test('1000+ seed procedural map stress test produces 100% valid, connected, spawn-safe maps across all sectors and modifiers', () => {
+  const TOTAL_RUNS = 1040;
+  let fallbackCount = 0;
+
+  for (let i = 0; i < TOTAL_RUNS; i++) {
+    const sector = (i % 8) + 1;
+    const isDaily = i % 5 === 0;
+    const rng = createRng(`stress-seed-${i}-sector-${sector}`);
+    const cfg = getSectorConfig(sector, isDaily, rng);
+
+    // Inject periodic unusual edge configs (blackout, extra wardens, high quota)
+    if (i % 41 === 0) {
+      cfg.wardens = Math.max(1, cfg.wardens || 0);
+      cfg.stalkers += 2;
+      cfg.quota = Math.round(cfg.quota * 1.25);
+      cfg.lootTargetTotal = Math.round(cfg.lootTargetTotal * 1.3);
+    }
+
+    const map = generateMap(cfg, rng);
+    assert.ok(map && map.validation, `Missing validation metadata on run ${i}`);
+    assert.equal(
+      map.validation.valid,
+      true,
+      `Seed stress failure at index ${i} (S${sector}): ${map.validation.errors.join('; ')}`
+    );
+
+    const recheck = validateGeneratedMap(map, cfg);
+    assert.equal(recheck.valid, true, `Recheck failed at index ${i}: ${recheck.errors.join('; ')}`);
+    assert.equal(map.monsterSpawns.length, getTotalMonsterCount(cfg));
+
+    if (map.validation.fallbackUsed) {
+      fallbackCount++;
+    }
+  }
+
+  assert.ok(fallbackCount < TOTAL_RUNS, 'Normal procedural generator should succeed on nearly all seeds');
+});
+

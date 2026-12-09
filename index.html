@@ -30,6 +30,14 @@
           <span class="bolt-chip">BOLTS: <strong id="hudDecoys">2</strong></span>
         </div>
       </div>
+      <div id="hudObjectiveCard" class="hud-obj-card hidden">
+        <div class="hud-obj-top">
+          <span id="hudObjCode" class="hud-obj-code">OBJ-DATA</span>
+          <span id="hudObjStatus" class="hud-obj-status">0/2</span>
+        </div>
+        <div id="hudObjName" class="hud-obj-name">RESEARCH DATA</div>
+        <div id="hudObjSub" class="hud-obj-sub">Bonus +$175</div>
+      </div>
     </div>
 
     <div class="hud-center">
@@ -43,9 +51,10 @@
         </div>
         <button id="btnSkipTutorial" class="coach-skip" type="button">SKIP</button>
       </div>
-      <div id="extractBanner" class="extract-banner hidden">
+      <div id="extractBanner" class="extract-banner hidden" data-stage="IDLE">
+        <div id="extractSparks" class="extract-sparks" aria-hidden="true"></div>
         <span class="pulse-dot"></span>
-        <span id="extractText">ELEVATOR ARRIVING: 12.0s</span>
+        <span id="extractText" class="extract-text" data-text="ELEVATOR ARRIVING: 12.0s">ELEVATOR ARRIVING: 12.0s</span>
       </div>
       <div id="bossBanner" class="boss-banner hidden">
         <span class="pulse-dot"></span>
@@ -192,6 +201,7 @@
           </div>
 
           <div class="lobby-sub-row">
+            <button id="btnOpenSafeRoom" class="sub-pill-btn sub-pill-cyan" type="button">SAFE ROOM</button>
             <button id="btnDailyRun" class="sub-pill-btn" type="button">DAILY SHIFT</button>
             <button id="btnTutorialRun" class="sub-pill-btn sub-pill-accent" type="button">TUTORIAL</button>
           </div>
@@ -265,6 +275,7 @@
 
       <div class="panel-actions">
         <button id="btnNextSector" class="btn-primary" type="button">DESCEND TO NEXT SECTOR</button>
+        <button id="btnShopSafeRoom" class="btn-secondary" type="button">SAFE ROOM</button>
         <button id="btnShareExtract" class="btn-accent hidden" type="button">SHARE REPORT CARD</button>
         <button id="btnBackTitle" class="btn-secondary" type="button">LOBBY</button>
       </div>
@@ -497,7 +508,7 @@
           <h3 class="section-lbl">MONSTERS &amp; COUNTERS</h3>
           <div class="codex-grid">
             <div class="codex-card">
-              <img class="codex-thumb" src="./assets/jumpscare_stalker.png" alt="The Stalker" />
+              <img class="codex-thumb" src="./assets/jumpscare_stalker.webp" alt="The Stalker" />
               <div class="codex-body">
                 <div class="codex-title">STALKER (BLIND)</div>
                 <div class="codex-meta">RED RIPPLES • HUNTS NOISE</div>
@@ -505,7 +516,7 @@
               </div>
             </div>
             <div class="codex-card">
-              <img class="codex-thumb" src="./assets/jumpscare_watcher.png" alt="The Watcher" />
+              <img class="codex-thumb" src="./assets/jumpscare_watcher.webp" alt="The Watcher" />
               <div class="codex-body">
                 <div class="codex-title">WATCHER (SIGHT)</div>
                 <div class="codex-meta">VIOLET GAZE • FLICKERS BEAM</div>
@@ -513,7 +524,7 @@
               </div>
             </div>
             <div class="codex-card">
-              <img class="codex-thumb" src="./assets/jumpscare_husk.png" alt="The Husk" />
+              <img class="codex-thumb" src="./assets/jumpscare_husk.webp" alt="The Husk" />
               <div class="codex-body">
                 <div class="codex-title">HUSK (S02+)</div>
                 <div class="codex-meta">WHITE RIPPLES • FREEZES IN LIGHT</div>
@@ -521,7 +532,7 @@
               </div>
             </div>
             <div class="codex-card">
-              <img class="codex-thumb" src="./assets/jumpscare_lurker.png" alt="The Lurker" />
+              <img class="codex-thumb" src="./assets/jumpscare_lurker.webp" alt="The Lurker" />
               <div class="codex-body">
                 <div class="codex-title">LURKER (S03+)</div>
                 <div class="codex-meta">AMBER RIPPLES • FLOOR AMBUSH</div>
@@ -529,7 +540,7 @@
               </div>
             </div>
             <div class="codex-card">
-              <img class="codex-thumb" src="./assets/jumpscare_warden.png" alt="The Warden Boss" />
+              <img class="codex-thumb" src="./assets/jumpscare_warden.webp" alt="The Warden Boss" />
               <div class="codex-body">
                 <div class="codex-title">THE WARDEN (BOSS S04)</div>
                 <div class="codex-meta">CRIMSON ROAR • BREACHES DOORS</div>
@@ -606,6 +617,10 @@
           <button id="setRadioComms" class="hud-btn" type="button">ON</button>
         </div>
         <div class="setting-row">
+          <div><strong>Touch Controls</strong><small>Auto-hides on desktop mouse &amp; keyboard (AUTO / ON / OFF)</small></div>
+          <button id="setTouchControls" class="hud-btn" type="button">AUTO</button>
+        </div>
+        <div class="setting-row">
           <div><strong>Left-Handed Touch</strong><small>Mirrors mobile thumb arc &amp; pack drawer</small></div>
           <button id="setLeftHanded" class="hud-btn" type="button">OFF</button>
         </div>
@@ -656,6 +671,68 @@
           <div id="storyDots" class="coach-dots" aria-hidden="true"></div>
           <button id="btnStoryNext" class="btn-primary" type="button">NEXT UNLOCKED ▶</button>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Persistent Safe Room Hub Overlay (Relics, Intel, Specimens & Live Rig Customization) -->
+  <section id="safeRoomOverlay" class="overlay hidden" aria-label="Operator Safe Room">
+    <div class="panel panel-wide saferoom-panel">
+      <div class="saferoom-header-shell">
+        <div class="tag-row">
+          <span class="hazard-tag">PERSISTENT SAFE ROOM HUB</span>
+          <div class="currency-strip">
+            <span class="bank-tag">CREDITS: <strong id="safeRoomBank">$0</strong></span>
+            <span class="bank-tag core-tag">CORES: <strong id="safeRoomCores" class="core-val">0◆</strong></span>
+          </div>
+        </div>
+        <h2>OPERATOR SAFE ROOM</h2>
+        <p id="safeRoomSubtitle" class="subtitle">Inspect recovered relics, decrypted dossiers, anomaly logs, and operator gear skins.</p>
+
+        <div class="tab-row" role="tablist" aria-label="Safe Room Wings">
+          <button id="tabSafeVault" class="tab-btn active" type="button" role="tab" aria-selected="true">RELIC VAULT</button>
+          <button id="tabSafeIntel" class="tab-btn" type="button" role="tab" aria-selected="false">INTEL DESK</button>
+          <button id="tabSafeSpecimens" class="tab-btn" type="button" role="tab" aria-selected="false">SPECIMEN WALL</button>
+          <button id="tabSafeCustomize" class="tab-btn" type="button" role="tab" aria-selected="false">CUSTOMIZE</button>
+        </div>
+      </div>
+
+      <div id="safeRoomScrollBody" class="saferoom-scroll-body">
+        <div id="safeVaultPane" class="saferoom-pane">
+          <div id="safeVaultGrid" class="saferoom-grid"></div>
+        </div>
+
+        <div id="safeIntelPane" class="saferoom-pane hidden">
+          <div id="safeIntelGrid" class="saferoom-grid"></div>
+          <h3 class="section-lbl" style="margin-top:12px;">SECTOR STORY CLEARANCES</h3>
+          <div id="safeStoryStrip" class="saferoom-story-strip"></div>
+        </div>
+
+        <div id="safeSpecimensPane" class="saferoom-pane hidden">
+          <div class="saferoom-boss-note">
+            <strong>WARDEN CONTAINMENT PROTOCOL (S04 / S08+)</strong>
+            <span>When THE WARDEN locks the extraction lift, charge a glowing Floor Containment Pylon and lure the boss into its arc field to break lockdown, stun it for 6.5s, and earn +$350 &amp; +2◆ Cores.</span>
+          </div>
+          <h3 class="section-lbl">RARE ANOMALY VARIANTS</h3>
+          <div id="safeAnomaliesGrid" class="saferoom-grid"></div>
+          <h3 class="section-lbl" style="margin-top:12px;">STANDARD SITE-09 SPECIMENS</h3>
+          <div id="safeBestiaryGrid" class="codex-grid"></div>
+        </div>
+
+        <div id="safeCustomizePane" class="saferoom-pane hidden">
+          <div class="saferoom-customize-layout">
+            <div class="saferoom-preview-stage">
+              <canvas id="safeRoomPreviewCanvas" width="320" height="236" data-testid="saferoom-preview-canvas"></canvas>
+              <div id="safePreviewSummary" class="saferoom-preview-summary">VEX · Standard Issue · Amber Optics · Warm Tungsten</div>
+            </div>
+            <div id="safeCustomizeControls" class="saferoom-customize-controls"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-actions saferoom-footer">
+        <button id="btnSafeRoomArmory" class="btn-secondary" type="button">OPEN ARMORY</button>
+        <button id="btnCloseSafeRoom" class="btn-primary" type="button">CLOSE SAFE ROOM</button>
       </div>
     </div>
   </section>

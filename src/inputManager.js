@@ -1,0 +1,440 @@
+export function createInputManager({
+  touchEnabled = true,
+  isTouchEnabled = null,
+  onInputDeviceChange = null,
+  joyMove,
+  joyMoveKnob,
+  joyAim,
+  joyAimKnob,
+  touchPadLayer,
+  btnPackToggle,
+  quickBar,
+  btnTouchUse,
+  btnTouchLight,
+  btnTouchDecoy,
+  btnTouchSonar,
+  btnTouchCrouch,
+  btnTouchSprint,
+  btnQuickDrop,
+  btnBeamMode,
+  getRunState,
+  getRenderer,
+  getSave,
+  actions,
+}) {
+  const getTouchActive = () =>
+    typeof isTouchEnabled === 'function' ? Boolean(isTouchEnabled()) : Boolean(touchEnabled);
+  let lastTouchEventTs = 0;
+  const keys = new Set();
+  const mouse = {
+    x: window.innerWidth * 0.65,
+    y: window.innerHeight * 0.5,
+    active: false,
+  };
+  const touchState = {
+    moveId: null,
+    moveOriginX: 0,
+    moveOriginY: 0,
+    moveStartTime: 0,
+    moveDx: 0,
+    moveDy: 0,
+    crouchToggle: false,
+    sprintHold: false,
+    aimId: null,
+    aimOriginX: 0,
+    aimOriginY: 0,
+    aimStartTime: 0,
+    aimAngle: null,
+    lastManualAim: null,
+    aimHoldTimer: 0,
+  };
+
+  let packOpen = false;
+  const maxJoyR = 48;
+
+  function resetTouchForNewRun() {
+    touchState.aimHoldTimer = 0;
+    touchState.lastManualAim = null;
+    touchState.crouchToggle = false;
+    touchState.sprintHold = false;
+  }
+
+  function closePackDrawer() {
+    packOpen = false;
+    if (quickBar) quickBar.classList.add('hidden');
+    if (btnPackToggle) btnPackToggle.textContent = 'PACK ▲';
+  }
+
+  function clearKeys() {
+    keys.clear();
+  }
+
+  function showJoy(el, x, y) {
+    if (!el) return;
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    el.classList.remove('hidden');
+  }
+
+  function tryTapInteract(clientX, clientY) {
+    const runState = getRunState();
+    const renderer = getRenderer();
+    if (!runState || !runState.prompt || !runState.prompt.target) return false;
+    const pt = renderer.screenToWorld(clientX, clientY);
+    const t = runState.prompt.target;
+    const tx =
+      runState.prompt.kind === 'call_lift' || runState.prompt.kind === 'quota_locked'
+        ? t.consoleX
+        : t.x;
+    const ty =
+      runState.prompt.kind === 'call_lift' || runState.prompt.kind === 'quota_locked'
+        ? t.consoleY
+        : t.y;
+    if (Math.hypot(pt.x - tx, pt.y - ty) <= 44) {
+      actions.performInteract(runState);
+      return true;
+    }
+    return false;
+  }
+
+  function computeSimulationInput(runState, dt) {
+    let mx = 0;
+    let my = 0;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) my -= 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) my += 1;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
+
+    if (Math.abs(touchState.moveDx) > 0.08 || Math.abs(touchState.moveDy) > 0.08) {
+      mx = touchState.moveDx;
+      my = touchState.moveDy;
+    }
+
+    if (touchState.aimHoldTimer > 0) {
+      touchState.aimHoldTimer = Math.max(0, touchState.aimHoldTimer - dt);
+    }
+
+    let aimAngle = runState.player.aimAngle;
+    const moveMag = Math.hypot(mx, my);
+    const smoothAim = (target, rate = 14) => {
+      const diff = ((target - runState.player.aimAngle + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      return runState.player.aimAngle + diff * Math.min(1, rate * dt);
+    };
+
+    if (getTouchActive()) {
+      if (moveMag > 0.12) {
+        touchState.aimHoldTimer = 0;
+        touchState.lastManualAim = null;
+        aimAngle = smoothAim(Math.atan2(my, mx), 14);
+      } else if (touchState.aimAngle !== null) {
+        aimAngle = smoothAim(touchState.aimAngle, 16);
+      } else if (touchState.aimHoldTimer > 0 && touchState.lastManualAim !== null) {
+        aimAngle = smoothAim(touchState.lastManualAim, 14);
+      }
+    } else if (mouse.active) {
+      const worldPt = getRenderer().screenToWorld(mouse.x, mouse.y);
+      aimAngle = Math.atan2(worldPt.y - runState.player.y, worldPt.x - runState.player.x);
+    } else if (moveMag > 0.15) {
+      aimAngle = smoothAim(Math.atan2(my, mx), 14);
+    }
+
+    return {
+      mx,
+      my,
+      aimAngle,
+      crouch:
+        keys.has('ControlLeft') ||
+        keys.has('ControlRight') ||
+        keys.has('KeyC') ||
+        touchState.crouchToggle,
+      sprint: keys.has('ShiftLeft') || keys.has('ShiftRight') || touchState.sprintHold,
+    };
+  }
+
+  function bindEvents() {
+    window.addEventListener('blur', () => {
+      keys.clear();
+    });
+
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e.pointerType === 'touch') {
+          lastTouchEventTs = performance.now();
+          if (typeof onInputDeviceChange === 'function') onInputDeviceChange('touch');
+        }
+      },
+      { passive: true }
+    );
+
+    window.addEventListener('mousemove', (e) => {
+      if (performance.now() - lastTouchEventTs < 650) return;
+      mouse.x = e.clientX;
+      mouse.y = e.clientY;
+      mouse.active = true;
+      if (typeof onInputDeviceChange === 'function') onInputDeviceChange('mouse');
+    });
+
+    window.addEventListener('contextmenu', (e) => {
+      const runState = getRunState();
+      if (runState && runState.phase === 'PLAYING' && !runState.paused) {
+        e.preventDefault();
+        actions.unlockAudio();
+        actions.throwDecoyBolt(runState);
+      }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      actions.unlockAudio();
+      if (typeof onInputDeviceChange === 'function') onInputDeviceChange('keyboard');
+      if (e.repeat) return;
+      keys.add(e.code);
+
+      const runState = getRunState();
+      if (!runState || runState.phase !== 'PLAYING') return;
+
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        actions.onEscape();
+        return;
+      }
+      if (runState.paused) return;
+
+      if (e.code === 'KeyF') actions.triggerFlashlight(runState);
+      else if (e.code === 'KeyV') actions.cycleBeamMode(runState);
+      else if (e.code === 'KeyE' || e.code === 'Space') {
+        e.preventDefault();
+        actions.performInteract(runState);
+      } else if (e.code === 'KeyG') actions.throwDecoyBolt(runState);
+      else if (e.code === 'KeyQ') actions.triggerSonar(runState);
+      else if (e.code === 'KeyX') actions.dropHeaviestLoot(runState);
+      else if (e.code === 'KeyM') {
+        actions.toggleMinimap();
+      } else if (e.code === 'Digit1') actions.useConsumable(runState, 'flare');
+      else if (e.code === 'Digit2') actions.useConsumable(runState, 'emp');
+      else if (e.code === 'Digit3') actions.useConsumable(runState, 'cell');
+      else if (e.code === 'Digit4') actions.useConsumable(runState, 'adrenaline');
+      else if (e.code === 'Digit5') actions.useConsumable(runState, 'sensor');
+      else if (e.code === 'Digit6') actions.useConsumable(runState, 'smoke');
+    });
+
+    window.addEventListener('keyup', (e) => {
+      keys.delete(e.code);
+    });
+
+    if (btnPackToggle) {
+      btnPackToggle.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        actions.unlockAudio();
+        packOpen = !packOpen;
+        if (quickBar) quickBar.classList.toggle('hidden', !packOpen);
+        btnPackToggle.textContent = packOpen ? 'PACK ▼' : 'PACK ▲';
+        actions.playToggle(packOpen);
+        actions.vibrate(12);
+      });
+    }
+
+    document.querySelectorAll('.q-slot[data-use]').forEach((el) => {
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        actions.unlockAudio();
+        const runState = getRunState();
+        if (runState && runState.phase === 'PLAYING' && !runState.paused) {
+          actions.useConsumable(runState, el.getAttribute('data-use'));
+        }
+      });
+    });
+
+    if (btnQuickDrop) {
+      btnQuickDrop.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        actions.unlockAudio();
+        const runState = getRunState();
+        if (runState && runState.phase === 'PLAYING' && !runState.paused) {
+          actions.dropHeaviestLoot(runState);
+        }
+      });
+    }
+
+    if (touchPadLayer) {
+      touchPadLayer.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        actions.unlockAudio();
+        try {
+          touchPadLayer.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore synthetic pointers
+        }
+        const save = getSave();
+        const isMoveZone = save.settings?.leftHanded
+          ? e.clientX >= window.innerWidth * 0.5
+          : e.clientX < window.innerWidth * 0.5;
+        if (isMoveZone && touchState.moveId === null) {
+          touchState.moveId = e.pointerId;
+          touchState.moveOriginX = e.clientX;
+          touchState.moveOriginY = e.clientY;
+          touchState.moveStartTime = performance.now();
+          if (joyMove) joyMove.classList.add('floating', 'active');
+          showJoy(joyMove, e.clientX, e.clientY);
+          if (joyMoveKnob) joyMoveKnob.style.transform = 'translate(0px, 0px)';
+        } else if (!isMoveZone && touchState.aimId === null) {
+          touchState.aimId = e.pointerId;
+          touchState.aimOriginX = e.clientX;
+          touchState.aimOriginY = e.clientY;
+          touchState.aimStartTime = performance.now();
+          showJoy(joyAim, e.clientX, e.clientY);
+          if (joyAimKnob) joyAimKnob.style.transform = 'translate(0px, 0px)';
+        }
+      });
+
+      touchPadLayer.addEventListener('pointermove', (e) => {
+        if (e.pointerId === touchState.moveId) {
+          e.preventDefault();
+          const dx = e.clientX - touchState.moveOriginX;
+          const dy = e.clientY - touchState.moveOriginY;
+          const d = Math.hypot(dx, dy);
+          const clamped = Math.min(maxJoyR, d);
+          const ang = Math.atan2(dy, dx);
+          const kx = Math.cos(ang) * clamped;
+          const ky = Math.sin(ang) * clamped;
+          if (joyMoveKnob) joyMoveKnob.style.transform = `translate(${kx}px, ${ky}px)`;
+          touchState.moveDx = kx / maxJoyR;
+          touchState.moveDy = ky / maxJoyR;
+        } else if (e.pointerId === touchState.aimId) {
+          e.preventDefault();
+          const dx = e.clientX - touchState.aimOriginX;
+          const dy = e.clientY - touchState.aimOriginY;
+          const d = Math.hypot(dx, dy);
+          const clamped = Math.min(maxJoyR, d);
+          const ang = Math.atan2(dy, dx);
+          const kx = Math.cos(ang) * clamped;
+          const ky = Math.sin(ang) * clamped;
+          if (joyAimKnob) joyAimKnob.style.transform = `translate(${kx}px, ${ky}px)`;
+          if (d > 8) {
+            touchState.aimAngle = ang;
+            touchState.lastManualAim = ang;
+            touchState.aimHoldTimer = 1.25;
+            mouse.active = false;
+          }
+        }
+      });
+
+      const releasePointerStick = (e) => {
+        if (e.pointerId === touchState.moveId) {
+          const quickTap =
+            performance.now() - touchState.moveStartTime < 220 &&
+            Math.hypot(e.clientX - touchState.moveOriginX, e.clientY - touchState.moveOriginY) < 12;
+          if (quickTap) tryTapInteract(e.clientX, e.clientY);
+          touchState.moveId = null;
+          touchState.moveDx = 0;
+          touchState.moveDy = 0;
+          if (joyMoveKnob) joyMoveKnob.style.transform = 'translate(0px, 0px)';
+          if (joyMove) {
+            joyMove.classList.remove('floating', 'active');
+            joyMove.style.left = '';
+            joyMove.style.top = '';
+          }
+        } else if (e.pointerId === touchState.aimId) {
+          const quickTap =
+            performance.now() - touchState.aimStartTime < 220 &&
+            Math.hypot(e.clientX - touchState.aimOriginX, e.clientY - touchState.aimOriginY) < 12;
+          if (quickTap) tryTapInteract(e.clientX, e.clientY);
+          touchState.aimId = null;
+          touchState.aimAngle = null;
+          if (joyAim) joyAim.classList.add('hidden');
+        }
+      };
+      touchPadLayer.addEventListener('pointerup', releasePointerStick);
+      touchPadLayer.addEventListener('pointercancel', releasePointerStick);
+    }
+
+    if (btnTouchUse) {
+      btnTouchUse.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        actions.unlockAudio();
+        const runState = getRunState();
+        if (runState && !runState.paused) actions.performInteract(runState);
+      });
+    }
+    if (btnTouchLight) {
+      btnTouchLight.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        actions.unlockAudio();
+        const runState = getRunState();
+        if (runState && !runState.paused) actions.triggerFlashlight(runState);
+      });
+    }
+    if (btnTouchDecoy) {
+      btnTouchDecoy.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        actions.unlockAudio();
+        const runState = getRunState();
+        if (runState && !runState.paused) actions.throwDecoyBolt(runState);
+      });
+    }
+    if (btnTouchSonar) {
+      btnTouchSonar.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        actions.unlockAudio();
+        const runState = getRunState();
+        if (runState && !runState.paused) actions.triggerSonar(runState);
+      });
+    }
+    if (btnTouchCrouch) {
+      btnTouchCrouch.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        actions.unlockAudio();
+        const runState = getRunState();
+        if (!runState || runState.paused) return;
+        if (!touchState.crouchToggle && runState.player.sneakExhausted) {
+          actions.showToast('Winded! Wait for stamina to recover before sneaking.', 1.6);
+          actions.vibrate(20);
+          return;
+        }
+        touchState.crouchToggle = !touchState.crouchToggle;
+        if (touchState.crouchToggle) touchState.sprintHold = false;
+        actions.playToggle(touchState.crouchToggle);
+        actions.vibrate(14);
+      });
+    }
+    if (btnTouchSprint) {
+      const stopSprint = (e) => {
+        e.preventDefault();
+        touchState.sprintHold = false;
+      };
+      btnTouchSprint.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        actions.unlockAudio();
+        const runState = getRunState();
+        if (!runState || runState.paused) return;
+        touchState.sprintHold = true;
+        touchState.crouchToggle = false;
+        actions.playUiTap(true);
+        actions.vibrate(14);
+      });
+      btnTouchSprint.addEventListener('pointerup', stopSprint);
+      btnTouchSprint.addEventListener('pointercancel', stopSprint);
+      btnTouchSprint.addEventListener('pointerleave', stopSprint);
+    }
+    if (btnBeamMode) {
+      btnBeamMode.addEventListener('click', (e) => {
+        e.preventDefault();
+        actions.unlockAudio();
+        const runState = getRunState();
+        if (runState && runState.phase === 'PLAYING' && !runState.paused) {
+          actions.cycleBeamMode(runState);
+        }
+      });
+    }
+  }
+
+  return {
+    keys,
+    mouse,
+    touchState,
+    bindEvents,
+    clearKeys,
+    closePackDrawer,
+    computeSimulationInput,
+    resetTouchForNewRun,
+  };
+}

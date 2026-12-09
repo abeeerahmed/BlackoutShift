@@ -1,12 +1,18 @@
-import { loadGameAssets } from './assets.js';
+import { ensureAssetsForSector, loadGameAssets, loadOperatorSuitAsset } from './assets.js';
 import { audio } from './audio.js';
+import {
+  cycleTouchControlsPref,
+  formatTouchControlsLabel,
+  getLobbyControlsHint,
+  normalizeTouchControlsPref,
+  resolveTouchControlsActive,
+} from './controlMode.js';
 import {
   createRunState,
   cycleBeamMode,
   dropHeaviestLoot,
   hydrateRunState,
   performInteract,
-  quickFlipAim,
   serializeRunState,
   stepSimulation,
   throwDecoyBolt,
@@ -14,59 +20,46 @@ import {
   triggerSonar,
   useConsumable,
 } from './entities.js';
-import { computeHudStatChanges } from './hudFeedback.js';
+import {
+  FIXED_DT,
+  applyRenderInterpolation,
+  captureSimulationSnapshot,
+  createFixedTimestepLoop,
+  resetRenderInterpolation,
+} from './gameLoop.js';
+import { createHudManager } from './hudManager.js';
+import { createInputManager } from './inputManager.js';
 import { generateMap, generateTutorialMap } from './map.js';
+import { createMetaModalsManager } from './metaModalsManager.js';
+import { createMissionsManager } from './missionsManager.js';
+import { createPerformanceMonitor } from './performanceMonitor.js';
 import { GameRenderer } from './renderer.js';
 import { createRng, getDailyDateKey, getDailySeed } from './rng.js';
-import {
-  DAILY_SWEEP_BONUS,
-  applyQuestDelta,
-  claimDailyQuest,
-  claimDailySweepBonus,
-  formatTimeUntilNextUtcDay,
-  getActiveDailyQuests,
-  getClaimableDailyCount,
-  isDailySweepReady,
-  rerollDailyQuest,
-  syncDailyMissionState,
-} from './dailyQuests.js';
+import { createSafeRoomManager } from './safeRoomManager.js';
+import { RARE_VARIANT_LIST } from './secretsEncounters.js';
+import { createShopManager } from './shopManager.js';
+import { DAILY_SWEEP_BONUS, getActiveDailyQuests } from './dailyQuests.js';
 import {
   ACHIEVEMENT_DEFS,
-  BUNDLE_DEFS,
-  CONSUMABLE_DEFS,
-  SECTOR_MAP_DEFS,
   SHIFT_CONTRACTS,
   STORY_CHAPTER_DEFS,
   SUIT_DEFS,
-  UPGRADE_DEFS,
   clearMidRun,
   calculateExtractionRewards,
   getCareerRank,
   getOperatorLevelInfo,
   getPlayerStats,
   getSectorConfig,
-  getUpgradeCost,
-  getUpgradePreview,
   loadMidRun,
   loadSave,
   resetSave,
   saveMidRun,
-  tryPurchaseBundle,
-  tryPurchaseConsumable,
-  tryPurchaseSuit,
-  tryPurchaseUpgrade,
-  trySellConsumable,
   writeSave,
 } from './upgrades.js';
-import {
-  VALID_WORLD_OBJECT_IDS,
-  getDiscoveredCount,
-  resolveWorldObjectStates,
-} from './worldObjectsGuide.js';
+import { createWorldObjectsManager } from './worldObjectsManager.js';
 
 const canvas = document.getElementById('gameCanvas');
 const renderer = new GameRenderer(canvas);
-loadGameAssets();
 
 // HUD Elements
 const hud = document.getElementById('hud');
@@ -75,6 +68,11 @@ const hudBag = document.getElementById('hudBag');
 const hudQuota = document.getElementById('hudQuota');
 const hudQuotaBar = document.getElementById('hudQuotaBar');
 const quotaPill = document.getElementById('quotaPill');
+const hudObjectiveCard = document.getElementById('hudObjectiveCard');
+const hudObjCode = document.getElementById('hudObjCode');
+const hudObjStatus = document.getElementById('hudObjStatus');
+const hudObjName = document.getElementById('hudObjName');
+const hudObjSub = document.getElementById('hudObjSub');
 const hudWeight = document.getElementById('hudWeight');
 const hudDecoys = document.getElementById('hudDecoys');
 const hudBatteryPct = document.getElementById('hudBatteryPct');
@@ -90,6 +88,7 @@ const coachTitle = document.getElementById('coachTitle');
 const coachSub = document.getElementById('coachSub');
 const btnSkipTutorial = document.getElementById('btnSkipTutorial');
 const extractBanner = document.getElementById('extractBanner');
+const extractSparks = document.getElementById('extractSparks');
 const extractText = document.getElementById('extractText');
 const bossBanner = document.getElementById('bossBanner');
 const bossStatusText = document.getElementById('bossStatusText');
@@ -163,10 +162,35 @@ const titleStreakPill = document.getElementById('titleStreakPill');
 const titleStats = document.getElementById('titleStats');
 const btnTitleMute = document.getElementById('btnTitleMute');
 const btnResumeRun = document.getElementById('btnResumeRun');
+const btnOpenSafeRoom = document.getElementById('btnOpenSafeRoom');
 const btnDailyRun = document.getElementById('btnDailyRun');
 const btnOpenCodex = document.getElementById('btnOpenCodex');
 const btnOpenSettings = document.getElementById('btnOpenSettings');
 const btnTutorialRun = document.getElementById('btnTutorialRun');
+const safeRoomOverlay = document.getElementById('safeRoomOverlay');
+const safeRoomBank = document.getElementById('safeRoomBank');
+const safeRoomCores = document.getElementById('safeRoomCores');
+const safeRoomSubtitle = document.getElementById('safeRoomSubtitle');
+const safeRoomScrollBody = document.getElementById('safeRoomScrollBody');
+const tabSafeVault = document.getElementById('tabSafeVault');
+const tabSafeIntel = document.getElementById('tabSafeIntel');
+const tabSafeSpecimens = document.getElementById('tabSafeSpecimens');
+const tabSafeCustomize = document.getElementById('tabSafeCustomize');
+const safeVaultPane = document.getElementById('safeVaultPane');
+const safeIntelPane = document.getElementById('safeIntelPane');
+const safeSpecimensPane = document.getElementById('safeSpecimensPane');
+const safeCustomizePane = document.getElementById('safeCustomizePane');
+const safeVaultGrid = document.getElementById('safeVaultGrid');
+const safeIntelGrid = document.getElementById('safeIntelGrid');
+const safeStoryStrip = document.getElementById('safeStoryStrip');
+const safeAnomaliesGrid = document.getElementById('safeAnomaliesGrid');
+const safeBestiaryGrid = document.getElementById('safeBestiaryGrid');
+const safeRoomPreviewCanvas = document.getElementById('safeRoomPreviewCanvas');
+const safePreviewSummary = document.getElementById('safePreviewSummary');
+const safeCustomizeControls = document.getElementById('safeCustomizeControls');
+const btnSafeRoomArmory = document.getElementById('btnSafeRoomArmory');
+const btnCloseSafeRoom = document.getElementById('btnCloseSafeRoom');
+const btnShopSafeRoom = document.getElementById('btnShopSafeRoom');
 const lobbyOpPortrait = document.getElementById('lobbyOpPortrait');
 const lobbyOpLevel = document.getElementById('lobbyOpLevel');
 const lobbyOpName = document.getElementById('lobbyOpName');
@@ -189,7 +213,6 @@ const dailySweepProgressText = document.getElementById('dailySweepProgressText')
 const dailySweepBar = document.getElementById('dailySweepBar');
 const btnClaimDailySweep = document.getElementById('btnClaimDailySweep');
 const btnCloseMissions = document.getElementById('btnCloseMissions');
-let missionsTimerId = null;
 const btnOpenSectorMap = document.getElementById('btnOpenSectorMap');
 const sectorMapOverlay = document.getElementById('sectorMapOverlay');
 const sectorStarsTotal = document.getElementById('sectorStarsTotal');
@@ -227,6 +250,7 @@ const setSfxVol = document.getElementById('setSfxVol');
 const setAmbVol = document.getElementById('setAmbVol');
 const setMusicVol = document.getElementById('setMusicVol');
 const setRadioComms = document.getElementById('setRadioComms');
+const setTouchControls = document.getElementById('setTouchControls');
 const setLeftHanded = document.getElementById('setLeftHanded');
 const setHaptics = document.getElementById('setHaptics');
 const setFps = document.getElementById('setFps');
@@ -272,51 +296,50 @@ const touchCrouchVal = document.getElementById('touchCrouchVal');
 const btnTouchSprint = document.getElementById('btnTouchSprint');
 
 let save = loadSave();
+loadGameAssets({ suitId: save.equippedSuit || 'scavenger', biomeId: 'bunker' });
 let currentSector = 1;
 let isDailyMode = false;
 let runState = null;
 let lastReport = null;
 let lastTs = performance.now();
-let toastTimer = 0;
-let radioTimer = 0;
 let autosaveTimer = 0;
-let packOpen = false;
-let touchOverride = null;
 let settingsReturnTo = 'title';
-let guideReturnTo = 'title';
-let shopMode = 'PREP';
-let shopActiveTab = 'suits';
 let resetConfirmPending = false;
 let transitionTimeout = null;
 
-// 100% Mobile-First Game: Pro Touch Controller is ALWAYS active
-let touchEnabled = true;
-document.body.classList.add('touch-mode');
+let lastInputType = null;
+let touchEnabled = false;
 
-const keys = new Set();
-const mouse = {
-  x: window.innerWidth * 0.65,
-  y: window.innerHeight * 0.5,
-  active: false,
-};
+function detectTouchCapabilities() {
+  const hasCoarsePointer =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  const hasTouchPoints =
+    typeof navigator !== 'undefined' && Number(navigator.maxTouchPoints || 0) > 0;
+  return { hasCoarsePointer, hasTouchPoints };
+}
 
-const touchState = {
-  moveId: null,
-  moveOriginX: 0,
-  moveOriginY: 0,
-  moveStartTime: 0,
-  moveDx: 0,
-  moveDy: 0,
-  crouchToggle: false,
-  sprintHold: false,
-  aimId: null,
-  aimOriginX: 0,
-  aimOriginY: 0,
-  aimStartTime: 0,
-  aimAngle: null,
-  lastManualAim: null,
-  aimHoldTimer: 0,
-};
+function syncTouchModeUI() {
+  const pref = normalizeTouchControlsPref(save.settings?.touchControls);
+  const { hasCoarsePointer, hasTouchPoints } = detectTouchCapabilities();
+  const nextTouch = resolveTouchControlsActive({
+    pref,
+    hasCoarsePointer,
+    hasTouchPoints,
+    lastInputType,
+  });
+  touchEnabled = nextTouch;
+  document.body.classList.toggle('touch-mode', touchEnabled);
+  if (setTouchControls) {
+    setTouchControls.textContent = formatTouchControlsLabel(pref);
+  }
+  if (titleStats) {
+    titleStats.textContent = `Extractions: ${save.totalExtracts} • ${getLobbyControlsHint(touchEnabled)}`;
+  }
+}
+
+syncTouchModeUI();
 
 function vibrate(pattern) {
   if (save.settings && save.settings.haptics === false) return;
@@ -329,21 +352,160 @@ function vibrate(pattern) {
   }
 }
 
+function clearCoachHighlights() {
+  for (const el of [joyMove, btnTouchUse, btnTouchCrouch, btnTouchDecoy, btnPackToggle]) {
+    if (el) el.classList.remove('coach-highlight');
+  }
+}
+
+const hudManager = createHudManager({
+  elements: {
+    toastEl,
+    radioComms,
+    radioText,
+    hudBag,
+    hudQuotaBar,
+    quotaPill,
+    hudObjectiveCard,
+    hudObjCode,
+    hudObjStatus,
+    hudObjName,
+    hudObjSub,
+    hudSectorChip,
+    hudQuota,
+    hudWeight,
+    hudDecoys,
+    hudBatteryPct,
+    hudBatteryBar,
+    hudStaminaBar,
+    hudNoiseState,
+    hudRigState,
+    statusCard,
+    noiseEqBars,
+    btnBeamMode,
+    qFlare,
+    qEmp,
+    qCell,
+    qAdren,
+    qSensor,
+    qSmoke,
+    touchBoltVal,
+    touchLightVal,
+    btnTouchLight,
+    btnTouchCrouch,
+    touchCrouchVal,
+    btnTouchSprint,
+    joyMove,
+    joyAimCone,
+    joyMoveMode,
+    touchSonarVal,
+    touchUseLabel,
+    btnTouchUse,
+    coachBar,
+    coachTitle,
+    coachSub,
+    coachDots,
+    btnTouchDecoy,
+    btnPackToggle,
+    extractBanner,
+    extractSparks,
+    extractText,
+    bossBanner,
+    bossStatusText,
+    hidingBanner,
+  },
+  audio,
+  createEl: (tag, className, text) => createEl(tag, className, text),
+  getSave: () => save,
+  clearCoachHighlights,
+});
+
 function showToast(msg, duration = 2.8) {
-  toastEl.textContent = msg;
-  toastEl.classList.remove('hidden');
-  toastTimer = duration;
+  hudManager.showToast(msg, duration);
 }
 
 function showRadioCallout(text, duration = 3.6, voKey = null) {
-  if (save.settings && save.settings.radioComms === false) return;
-  if (!radioComms || !radioText) return;
-  radioText.textContent = text;
-  radioComms.classList.remove('hidden');
-  radioTimer = duration;
-  if (voKey) audio.playVoiceover(voKey);
-  else audio.playRadioChirp();
+  hudManager.showRadioCallout(text, duration, voKey);
 }
+
+const inputManager = createInputManager({
+  isTouchEnabled: () => touchEnabled,
+  onInputDeviceChange: (kind) => {
+    if (lastInputType !== kind) {
+      lastInputType = kind;
+      if (normalizeTouchControlsPref(save.settings?.touchControls) === 'auto') {
+        syncTouchModeUI();
+      }
+    }
+  },
+  joyMove,
+  joyMoveKnob,
+  joyAim,
+  joyAimKnob,
+  touchPadLayer,
+  btnPackToggle,
+  quickBar,
+  btnTouchUse,
+  btnTouchLight,
+  btnTouchDecoy,
+  btnTouchSonar,
+  btnTouchCrouch,
+  btnTouchSprint,
+  btnQuickDrop: document.getElementById('btnQuickDrop'),
+  btnBeamMode,
+  getRunState: () => runState,
+  getRenderer: () => renderer,
+  getSave: () => save,
+  actions: {
+    triggerFlashlight,
+    cycleBeamMode,
+    performInteract,
+    throwDecoyBolt,
+    triggerSonar,
+    dropHeaviestLoot,
+    useConsumable,
+    showToast,
+    vibrate,
+    unlockAudio: () => audio.unlock({ fromGesture: true }),
+    playToggle: (on) => audio.playToggle(on),
+    playUiTap: (accent) => audio.playUiTap(accent),
+    toggleMinimap: () => {
+      renderer.showMinimap = !renderer.showMinimap;
+      syncSettingsLabels();
+    },
+    onEscape: () => {
+      if (!sectorMapOverlay.classList.contains('hidden')) {
+        sectorMapOverlay.classList.add('hidden');
+        refreshTitleUI();
+        titleOverlay.classList.remove('hidden');
+        return;
+      }
+      if (!missionsOverlay.classList.contains('hidden')) {
+        missionsOverlay.classList.add('hidden');
+        refreshTitleUI();
+        titleOverlay.classList.remove('hidden');
+        return;
+      }
+      if (!guideOverlay.classList.contains('hidden')) {
+        guideOverlay.classList.add('hidden');
+        if (worldObjectsManager.getGuideReturnTo() === 'pause') pauseOverlay.classList.remove('hidden');
+        return;
+      }
+      if (safeRoomOverlay && !safeRoomOverlay.classList.contains('hidden')) {
+        safeRoomManager.closeSafeRoom();
+        return;
+      }
+      if (!settingsOverlay.classList.contains('hidden')) {
+        settingsOverlay.classList.add('hidden');
+        if (settingsReturnTo === 'pause') pauseOverlay.classList.remove('hidden');
+        return;
+      }
+      togglePause();
+    },
+  },
+});
+
+const touchState = inputManager.touchState;
 
 function applySettings() {
   const s = save.settings || {};
@@ -357,6 +519,7 @@ function applySettings() {
   setAmbVol.value = String(Math.round((s.ambVol ?? 0.7) * 100));
   if (setMusicVol) setMusicVol.value = String(Math.round((s.musicVol ?? 0.55) * 100));
   if (setRadioComms) setRadioComms.textContent = s.radioComms !== false ? 'ON' : 'OFF';
+  syncTouchModeUI();
   setLeftHanded.textContent = s.leftHanded ? 'ON' : 'OFF';
   setHaptics.textContent = s.haptics !== false ? 'ON' : 'OFF';
   setFps.textContent = s.showFps ? 'ON' : 'OFF';
@@ -374,11 +537,9 @@ function hideAllOverlays() {
   codexOverlay.classList.add('hidden');
   settingsOverlay.classList.add('hidden');
   guideOverlay.classList.add('hidden');
-}
-
-function clearCoachHighlights() {
-  for (const el of [joyMove, btnTouchUse, btnTouchCrouch, btnTouchDecoy, btnPackToggle]) {
-    if (el) el.classList.remove('coach-highlight');
+  if (safeRoomOverlay) {
+    safeRoomOverlay.classList.add('hidden');
+    if (typeof safeRoomManager !== 'undefined') safeRoomManager.stopPreview();
   }
 }
 
@@ -389,12 +550,9 @@ function setGameplayChromeVisible(visible) {
   if (!visible) {
     if (coachBar) coachBar.classList.add('hidden');
     if (bossBanner) bossBanner.classList.add('hidden');
-    if (radioComms) radioComms.classList.add('hidden');
-    radioTimer = 0;
+    hudManager.clearRadio();
     clearCoachHighlights();
-    packOpen = false;
-    quickBar.classList.add('hidden');
-    btnPackToggle.textContent = 'PACK ▲';
+    inputManager.closePackDrawer();
   }
 }
 
@@ -409,7 +567,7 @@ function togglePause(forceState = null) {
 }
 
 function syncSettingsLabels() {
-  document.body.classList.add('touch-mode');
+  syncTouchModeUI();
   btnMapToggle.textContent = `MINIMAP: ${renderer.showMinimap ? 'ON' : 'OFF'}`;
   if (btnPauseLeftHand) {
     btnPauseLeftHand.textContent = `LEFT-HAND: ${save.settings?.leftHanded ? 'ON' : 'OFF'}`;
@@ -417,65 +575,6 @@ function syncSettingsLabels() {
   const sfxTxt = audio.muted ? 'SFX: OFF' : 'SFX: ON';
   btnMute.textContent = sfxTxt;
   btnTitleMute.textContent = audio.muted ? 'MUTED' : 'SFX ON';
-}
-
-function ensureDailyMissions() {
-  const today = getDailyDateKey();
-  const prevKey = save.missions?.dateKey;
-  const prevIds = Array.isArray(save.missions?.questIds) ? save.missions.questIds.join(',') : '';
-  const synced = syncDailyMissionState(save.missions, today);
-  save.missions = synced;
-  if (prevKey !== today || prevIds !== synced.questIds.join(',')) {
-    writeSave(save);
-  }
-  return synced;
-}
-
-function advanceMissions(delta = {}) {
-  const today = getDailyDateKey();
-  const res = applyQuestDelta(save.missions, delta, today);
-  save.missions = res.missions;
-  writeSave(save);
-  if (res.newlyCompleted.length > 0) {
-    for (const q of res.newlyCompleted) {
-      const rewardTxt = q.coreReward > 0 ? `+$${q.reward} & +${q.coreReward}◆` : `+$${q.reward}`;
-      showToast(`DAILY QUEST COMPLETE: ${q.name} (${rewardTxt}) — Claim in Missions!`, 3.8);
-    }
-    audio.playPickup('keycard');
-  }
-  if (missionsOverlay && !missionsOverlay.classList.contains('hidden')) {
-    renderMissionsModal();
-  }
-}
-
-function getClaimableMissionCount() {
-  ensureDailyMissions();
-  return getClaimableDailyCount(save.missions, getDailyDateKey());
-}
-
-function stopMissionsCountdown() {
-  if (missionsTimerId !== null) {
-    clearInterval(missionsTimerId);
-    missionsTimerId = null;
-  }
-}
-
-function updateMissionsCountdown() {
-  const today = getDailyDateKey();
-  if (save.missions?.dateKey !== today) {
-    ensureDailyMissions();
-    renderMissionsModal();
-    return;
-  }
-  if (missionsCountdown) {
-    missionsCountdown.textContent = `RESETS IN ${formatTimeUntilNextUtcDay()}`;
-  }
-}
-
-function startMissionsCountdown() {
-  stopMissionsCountdown();
-  updateMissionsCountdown();
-  missionsTimerId = setInterval(updateMissionsCountdown, 1000);
 }
 
 function createEl(tag, className = '', text = null) {
@@ -490,196 +589,170 @@ function setLabeledStrong(el, label, value) {
   el.replaceChildren(document.createTextNode(`${label} `), createEl('strong', '', value));
 }
 
-function renderMissionsModal() {
-  ensureDailyMissions();
-  missionsBank.textContent = `$${save.bankedCash}`;
-  if (missionsCores) missionsCores.textContent = `${save.relicCores || 0}◆`;
-  if (missionsDateTag) missionsDateTag.textContent = `ROTATION • ${save.missions.dateKey}`;
-  if (missionsCountdown) missionsCountdown.textContent = `RESETS IN ${formatTimeUntilNextUtcDay()}`;
-  const rerollsLeft = save.missions.rerollsLeft || 0;
-  if (missionsRerollChip) {
-    missionsRerollChip.textContent =
-      rerollsLeft > 0 ? `${rerollsLeft} FREE REROLL LEFT` : 'DAILY REROLL USED';
-  }
+const missionsManager = createMissionsManager({
+  els: {
+    missionsOverlay,
+    missionsBank,
+    missionsCores,
+    missionsDateTag,
+    missionsCountdown,
+    missionsRerollChip,
+    missionsGrid,
+    dailySweepBanner,
+    dailySweepProgressText,
+    dailySweepBar,
+    btnClaimDailySweep,
+  },
+  audio,
+  createEl,
+  getSave: () => save,
+  showToast,
+});
 
-  const activeQuests = getActiveDailyQuests(save.missions);
-  let completedCount = 0;
-  missionsGrid.replaceChildren();
+const shopManager = createShopManager({
+  els: {
+    shopOverlay,
+    shopBank,
+    shopCores,
+    btnShareExtract,
+    shopHeadline,
+    shopSubhead,
+    shopSummary,
+    btnNextSector,
+    tabShopSuits,
+    tabShopUpgrades,
+    tabShopGear,
+    shopSuitsPane,
+    shopUpgradesPane,
+    shopGearPane,
+    btnQuickRestock,
+    suitGrid,
+    upgradeGrid,
+    bundleGrid,
+    consumableGrid,
+  },
+  audio,
+  createEl,
+  getSave: () => save,
+  getCurrentSector: () => currentSector,
+  getLastReport: () => lastReport,
+  hideAllOverlays,
+  setGameplayChromeVisible,
+  showToast,
+});
 
-  activeQuests.forEach((m, slotIdx) => {
-    const val = Math.min(m.goal, save.missions.progress?.[m.id] || 0);
-    const completed = val >= m.goal;
-    if (completed) completedCount += 1;
-    const claimed = Boolean(save.missions.claimed?.[m.id]);
-    const ready = completed && !claimed;
-    const pct = Math.round((val / m.goal) * 100);
-    const card = createEl('div', `mission-card${ready ? ' ready' : claimed ? ' claimed' : ''}`);
-    const coreBonus = m.coreReward || 0;
-    const rewardLabel = coreBonus > 0 ? `+$${m.reward} & +${coreBonus}◆` : `+$${m.reward}`;
+const metaModalsManager = createMetaModalsManager({
+  els: {
+    sectorStarsTotal,
+    sectorMapGrid,
+    tabBestiary,
+    tabAchievements,
+    bestiaryGrid,
+    achievementsGrid,
+    codexProgress,
+    storyProgress,
+    storyReaderPane,
+    storyArchivePane,
+    storyGrid,
+    storyChapter,
+    storyBackdrop,
+    storyTitle,
+    storyText,
+    btnStoryNext,
+    storyDots,
+  },
+  audio,
+  createEl,
+  getSave: () => save,
+  startSector: (sec, daily) => startSector(sec, daily),
+  showToast,
+});
 
-    const body = createEl('div');
-    const tierRow = createEl('div', 'quest-tier-row');
-    tierRow.append(
-      createEl('span', `quest-tier-tag tier-${m.tier}`, `${m.tier.toUpperCase()} QUEST`),
-      createEl('span', 'upgrade-lvl', rewardLabel)
-    );
-    const top = createEl('div', 'upgrade-top');
-    top.append(createEl('span', 'upgrade-title', m.name));
-    const unitPrefix = m.metric === 'bagValue' ? '$' : '';
-    const desc = createEl(
-      'p',
-      'upgrade-desc',
-      `${m.desc} (${unitPrefix}${val}/${unitPrefix}${m.goal})`
-    );
-    const track = createEl('div', 'mission-prog-track');
-    const fill = createEl('div', 'mission-prog-fill');
-    fill.style.width = `${pct}%`;
-    track.appendChild(fill);
-    body.append(tierRow, top, desc, track);
-    card.appendChild(body);
+const worldObjectsManager = createWorldObjectsManager({
+  els: {
+    guideOverlay,
+    pauseOverlay,
+    tabGuideBasics,
+    tabGuideItems,
+    tabGuideThreats,
+    guideBasicsPane,
+    guideItemsPane,
+    guideThreatsPane,
+    guideScrollBody,
+    worldObjectsGrid,
+    worldObjDrawer,
+    worldObjLogCount,
+    btnWorldCtxAll,
+    btnWorldCtxTraining,
+  },
+  audio,
+  createEl,
+  getSave: () => save,
+  getRunState: () => runState,
+  hideAllOverlays,
+});
 
-    const actions = createEl('div', 'mission-card-actions');
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'upgrade-btn';
-    if (claimed) {
-      btn.textContent = 'CLAIMED ✓';
-      btn.disabled = true;
-    } else if (ready) {
-      btn.textContent = coreBonus > 0 ? `CLAIM +$${m.reward} & +${coreBonus}◆` : `CLAIM +$${m.reward}`;
-      btn.addEventListener('click', () => {
-        audio.unlock();
-        const res = claimDailyQuest(save.missions, m.id, getDailyDateKey());
-        if (!res.ok) return;
-        save.missions = res.missions;
-        save.bankedCash += res.reward;
-        if (res.coreReward > 0) save.relicCores = (save.relicCores || 0) + res.coreReward;
-        writeSave(save);
-        audio.playExtractSuccess();
-        showToast(
-          res.coreReward > 0
-            ? `Quest Claimed: +$${res.reward} & +${res.coreReward}◆ Relic Core!`
-            : `Quest Claimed: +$${res.reward} Credits!`,
-          2.8
-        );
-        renderMissionsModal();
-      });
-    } else {
-      btn.textContent = `IN PROGRESS (${unitPrefix}${val}/${unitPrefix}${m.goal})`;
-      btn.disabled = true;
+const safeRoomManager = createSafeRoomManager({
+  els: {
+    safeRoomOverlay,
+    safeRoomBank,
+    safeRoomCores,
+    safeRoomSubtitle,
+    safeRoomScrollBody,
+    tabSafeVault,
+    tabSafeIntel,
+    tabSafeSpecimens,
+    tabSafeCustomize,
+    safeVaultPane,
+    safeIntelPane,
+    safeSpecimensPane,
+    safeCustomizePane,
+    safeVaultGrid,
+    safeIntelGrid,
+    safeStoryStrip,
+    safeAnomaliesGrid,
+    safeBestiaryGrid,
+    safeRoomPreviewCanvas,
+    safePreviewSummary,
+    safeCustomizeControls,
+  },
+  audio,
+  createEl,
+  getSave: () => save,
+  hideAllOverlays,
+  openArmory: () => renderShop('PREP', 'suits'),
+  returnToLobby: () => {
+    hideAllOverlays();
+    refreshTitleUI();
+    titleOverlay.classList.remove('hidden');
+  },
+  showToast,
+  onCustomizationChanged: (updatedSave) => {
+    if (runState) {
+      runState.customization = { ...updatedSave.customization };
     }
-    actions.appendChild(btn);
+    refreshTitleUI();
+  },
+});
 
-    if (!claimed && !ready) {
-      const rerollBtn = document.createElement('button');
-      rerollBtn.type = 'button';
-      rerollBtn.className = 'mission-reroll-btn';
-      rerollBtn.textContent = '↻ SWAP';
-      rerollBtn.title = rerollsLeft > 0 ? 'Swap for a different quest of the same tier (1/day)' : 'Daily reroll used';
-      rerollBtn.disabled = rerollsLeft <= 0;
-      rerollBtn.addEventListener('click', () => {
-        audio.unlock();
-        const res = rerollDailyQuest(save.missions, slotIdx, getDailyDateKey());
-        if (!res.ok) return;
-        save.missions = res.missions;
-        writeSave(save);
-        audio.playClick(true);
-        showToast(`Quest swapped: ${res.quest.name} (+$${res.quest.reward})`, 2.4);
-        renderMissionsModal();
-      });
-      actions.appendChild(rerollBtn);
-    }
-
-    card.appendChild(actions);
-    missionsGrid.appendChild(card);
-  });
-
-  // Update Daily Sweep Bonus Banner
-  const sweepReady = isDailySweepReady(save.missions);
-  const sweepClaimed = Boolean(save.missions.bonusClaimed);
-  if (dailySweepBanner) {
-    dailySweepBanner.classList.toggle('ready', sweepReady);
-    dailySweepBanner.classList.toggle('claimed', sweepClaimed);
-  }
-  if (dailySweepProgressText) {
-    dailySweepProgressText.textContent = `${completedCount} / ${activeQuests.length} COMPLETED`;
-  }
-  if (dailySweepBar) {
-    const pct = activeQuests.length > 0 ? Math.round((completedCount / activeQuests.length) * 100) : 0;
-    dailySweepBar.style.width = `${pct}%`;
-  }
-  if (btnClaimDailySweep) {
-    if (sweepClaimed) {
-      btnClaimDailySweep.textContent = 'SWEEP CLAIMED ✓';
-      btnClaimDailySweep.disabled = true;
-    } else if (sweepReady) {
-      btnClaimDailySweep.textContent = `CLAIM +$${DAILY_SWEEP_BONUS.reward} & +${DAILY_SWEEP_BONUS.coreReward}◆`;
-      btnClaimDailySweep.disabled = false;
-    } else {
-      btnClaimDailySweep.textContent = `COMPLETE ALL 3 (${completedCount}/3)`;
-      btnClaimDailySweep.disabled = true;
-    }
-  }
-}
-
-function renderSectorMap() {
-  const biomeColors = {
-    bunker: '#f59e0b',
-    hospital: '#38bdf8',
-    subway: '#818cf8',
-    reactor: '#34d399',
-  };
-  let totalStars = 0;
-  for (const def of SECTOR_MAP_DEFS) {
-    totalStars += Math.min(3, save.sectorStars?.[String(def.sector)] || 0);
-  }
-  sectorStarsTotal.textContent = `${totalStars} / ${SECTOR_MAP_DEFS.length * 3} ★`;
-  sectorMapGrid.replaceChildren();
-
-  for (const def of SECTOR_MAP_DEFS) {
-    const unlocked = def.sector <= Math.max(1, save.bestSector || 1);
-    const stars = Math.min(3, save.sectorStars?.[String(def.sector)] || 0);
-    const card = createEl('div', `sector-floor-card${def.boss ? ' boss' : ''}${unlocked ? '' : ' locked'}`);
-    card.style.setProperty('--sec-accent', biomeColors[def.biome] || '#f59e0b');
-
-    const body = createEl('div');
-    const thumb = createEl('img', 'sector-thumb');
-    thumb.src = `./assets/bg_${def.biome}.png`;
-    thumb.alt = def.name;
-    const top = createEl('div', 'upgrade-top');
-    const title = createEl('span', 'upgrade-title', `${def.code} • ${def.name}`);
-    if (def.boss) title.appendChild(createEl('span', 'boss-tag-pill', 'BOSS'));
-    const starsSpan = createEl('span', 'sector-stars');
-    for (let i = 1; i <= 3; i++) {
-      if (i <= stars) starsSpan.appendChild(document.createTextNode('★'));
-      else starsSpan.appendChild(createEl('span', 'star-off', '★'));
-    }
-    top.append(title, starsSpan);
-    const desc = createEl('p', 'upgrade-desc', def.threats);
-    body.append(thumb, top, desc);
-    card.appendChild(body);
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'upgrade-btn';
-    if (unlocked) {
-      btn.textContent = `DEPLOY ${def.code}`;
-      btn.addEventListener('click', () => startSector(def.sector, false));
-    } else {
-      btn.textContent = `LOCKED (CLEAR S0${def.sector - 1})`;
-      btn.disabled = true;
-    }
-    card.appendChild(btn);
-    sectorMapGrid.appendChild(card);
-  }
-}
-
-function getUnlockedStoryChapters() {
-  return STORY_CHAPTER_DEFS.filter((ch) => Boolean(save.clearedSectors?.[String(ch.reqSector)]));
-}
-
-function getUnreadStoryCount() {
-  return getUnlockedStoryChapters().filter((ch) => !save.readStory?.[ch.id]).length;
-}
+const ensureDailyMissions = () => missionsManager.ensureDailyMissions();
+const advanceMissions = (delta) => missionsManager.advanceMissions(delta);
+const getClaimableMissionCount = () => missionsManager.getClaimableMissionCount();
+const stopMissionsCountdown = () => missionsManager.stopMissionsCountdown();
+const startMissionsCountdown = () => missionsManager.startMissionsCountdown();
+const renderMissionsModal = () => missionsManager.renderMissionsModal();
+const switchShopTab = (tab) => shopManager.switchShopTab(tab);
+const renderShop = (mode, initialTab = null) => shopManager.renderShop(mode, initialTab);
+const renderSectorMap = () => metaModalsManager.renderSectorMap();
+const getUnlockedStoryChapters = () => metaModalsManager.getUnlockedStoryChapters();
+const getUnreadStoryCount = () => metaModalsManager.getUnreadStoryCount();
+const renderCodex = (activeTab = 'bestiary') => metaModalsManager.renderCodex(activeTab);
+const renderStoryArchive = () => metaModalsManager.renderStoryArchive();
+const shareReportCard = (report) => metaModalsManager.shareReportCard(report);
+const markWorldObjectDiscovered = (objectId) => worldObjectsManager.markWorldObjectDiscovered(objectId);
+const renderWorldObjectsPanel = () => worldObjectsManager.renderWorldObjectsPanel();
+const switchGuideTab = (tab) => worldObjectsManager.switchGuideTab(tab);
+const openGuideModal = (returnTo) => worldObjectsManager.openGuideModal(returnTo);
 
 function refreshTitleUI() {
   ensureDailyMissions();
@@ -747,387 +820,8 @@ function refreshTitleUI() {
   const today = getDailyDateKey();
   const dailyDone = save.dailyBest.dateKey === today && save.dailyBest.score > 0;
   btnDailyRun.textContent = dailyDone ? `DAILY ($${save.dailyBest.score})` : 'DAILY SHIFT';
-  titleStats.textContent = `Extractions: ${save.totalExtracts} • Left Stick: Walk & Auto-Aim Light • Tap SNEAK • Hold RUN • Tap USE`;
+  titleStats.textContent = `Extractions: ${save.totalExtracts} • ${getLobbyControlsHint(touchEnabled)}`;
   syncSettingsLabels();
-}
-
-const UPGRADE_ICON_MAP = {
-  lens: { sheet: 'ico-fx', idx: 0 },
-  boots: { sheet: 'ico-props', idx: 6 },
-  exo: { sheet: 'ico-items', idx: 1 },
-  decoys: { sheet: 'ico-props', idx: 11 },
-  sonar: { sheet: 'ico-props', idx: 12 },
-};
-
-const CONSUMABLE_ICON_MAP = {
-  flare: { sheet: 'ico-fx', idx: 0 },
-  emp: { sheet: 'ico-props', idx: 13 },
-  cell: { sheet: 'ico-items', idx: 4 },
-  adrenaline: { sheet: 'ico-items', idx: 1 },
-  sensor: { sheet: 'ico-props', idx: 12 },
-  smoke: { sheet: 'ico-fx', idx: 5 },
-};
-
-function switchShopTab(tab) {
-  shopActiveTab = tab;
-  tabShopSuits.classList.toggle('active', tab === 'suits');
-  tabShopUpgrades.classList.toggle('active', tab === 'upgrades');
-  tabShopGear.classList.toggle('active', tab === 'gear');
-  shopSuitsPane.classList.toggle('hidden', tab !== 'suits');
-  shopUpgradesPane.classList.toggle('hidden', tab !== 'upgrades');
-  shopGearPane.classList.toggle('hidden', tab !== 'gear');
-}
-
-function createStatBarEl(label, val) {
-  const pct = Math.min(100, Math.max(15, (val / 5) * 100));
-  const row = createEl('div', 'op-stat-row');
-  const track = createEl('div', 'op-stat-track');
-  const fill = createEl('div', 'op-stat-fill');
-  fill.style.width = `${pct}%`;
-  track.appendChild(fill);
-  row.append(createEl('span', '', label), track);
-  return row;
-}
-
-function computeRestockPlan() {
-  const targets = ['flare', 'cell', 'emp'];
-  const plan = [];
-  let budget = save.bankedCash;
-  for (const id of targets) {
-    const def = CONSUMABLE_DEFS.find((c) => c.id === id);
-    if (!def) continue;
-    const count = save.inventory[id] || 0;
-    if (count < def.maxCarry && budget >= def.cost) {
-      plan.push(def);
-      budget -= def.cost;
-    }
-  }
-  const totalCost = plan.reduce((acc, d) => acc + d.cost, 0);
-  const allFull = targets.every((id) => {
-    const def = CONSUMABLE_DEFS.find((c) => c.id === id);
-    return (save.inventory[id] || 0) >= (def ? def.maxCarry : 3);
-  });
-  return { plan, totalCost, allFull };
-}
-
-function renderShop(mode, initialTab = null) {
-  shopMode = mode;
-  if (initialTab) shopActiveTab = initialTab;
-  hideAllOverlays();
-  shopOverlay.classList.remove('hidden');
-  setGameplayChromeVisible(false);
-  audio.setAmbient(false);
-  switchShopTab(shopActiveTab);
-
-  shopBank.textContent = `$${save.bankedCash}`;
-  if (shopCores) shopCores.textContent = `${save.relicCores || 0}◆`;
-  btnShareExtract.classList.toggle('hidden', mode !== 'EXTRACTED' || !lastReport);
-
-  if (mode === 'EXTRACTED') {
-    const prevSec = lastReport ? lastReport.sector : currentSector - 1;
-    shopHeadline.textContent = lastReport?.isDaily
-      ? `DAILY SHIFT EXTRACTED (+$${lastReport.cash})`
-      : prevSec === 0
-        ? `TUTORIAL COMPLETE (+$${lastReport?.cash || 0})`
-        : `SECTOR ${String(prevSec).padStart(2, '0')} EXTRACTED (+$${lastReport?.cash || 0})`;
-    shopSubhead.textContent = 'ARMORY & OPERATORS';
-    const extras = [];
-    if (lastReport?.surplusBonus > 0) extras.push(`Surplus +$${lastReport.surplusBonus}`);
-    if (lastReport?.contractBonus > 0) {
-      extras.push(`${lastReport.contractName} +$${lastReport.contractBonus}`);
-    }
-    if (lastReport?.streakBonus > 0) extras.push(`Streak +$${lastReport.streakBonus}`);
-    if (lastReport?.closeCallBonus > 0) extras.push(`Close Calls +$${lastReport.closeCallBonus}`);
-    if (lastReport?.bossBounty > 0) extras.push(`Warden Bounty +$${lastReport.bossBounty}`);
-    if (lastReport?.coresEarned > 0) extras.push(`+${lastReport.coresEarned}◆ Cores`);
-    const bonusLine = extras.length > 0 ? ` (${extras.join(', ')})` : '';
-    shopSummary.textContent = `Base $${lastReport?.baseBag || 0}${bonusLine} • Streak: ${save.streak || 0}. Spend Credits ($) or Relic Cores (◆) below.`;
-    btnNextSector.textContent = `DESCEND TO SECTOR ${String(currentSector).padStart(2, '0')}`;
-  } else {
-    shopHeadline.textContent = 'ARMORY & STORE';
-    shopSubhead.textContent = 'OPERATORS, UPGRADES & GEAR';
-    shopSummary.textContent = 'Vex (Male) & Dr. Kira (Female) are FREE starters. Recruit specialists with Credits ($) or Relic Cores (◆).';
-    btnNextSector.textContent = `PLAY SECTOR ${String(currentSector).padStart(2, '0')}`;
-  }
-
-  // Tab 1: 6 Playable Operators (Dual-Currency Recruit: Credits OR Relic Cores)
-  suitGrid.replaceChildren();
-  for (const def of SUIT_DEFS) {
-    const owned = Boolean(save.ownedSuits?.[def.id]);
-    const equipped = save.equippedSuit === def.id;
-    const lvInfo = getOperatorLevelInfo(save.operatorXp?.[def.id] || 0);
-    const isStarter = def.cost === 0;
-    const card = createEl('div', `shop-op-card${equipped ? ' equipped' : ''}`);
-    card.style.setProperty('--op-accent', def.accent || '#f59e0b');
-
-    const opTop = createEl('div', 'shop-op-top');
-    const portrait = createEl('img', 'op-portrait-lg');
-    portrait.src = `./assets/portrait_${def.id}.png`;
-    portrait.alt = def.name;
-    const meta = createEl('div', 'shop-op-meta');
-    const cardTop = createEl('div', 'op-card-top');
-    const code = createEl('div', 'shop-op-code', `${def.codename} • ${def.gender}`);
-    if (isStarter) code.appendChild(createEl('span', 'op-starter-tag', 'FREE'));
-    cardTop.append(code, createEl('span', 'op-lv-pill', `LV.${lvInfo.level}`));
-    const xpTrack = createEl('div', 'op-xp-track');
-    const xpFill = createEl('div', 'op-xp-fill');
-    xpFill.style.width = `${lvInfo.pct}%`;
-    xpTrack.appendChild(xpFill);
-    meta.append(cardTop, createEl('div', 'shop-op-name', def.name), createEl('span', 'op-perk-pill', def.perk), xpTrack);
-    opTop.append(portrait, meta);
-
-    const bars = createEl('div', 'op-stat-bars');
-    bars.append(
-      createStatBarEl('SPD', def.stats.speed),
-      createStatBarEl('STLT', def.stats.stealth),
-      createStatBarEl('SHLD', def.stats.shield),
-      createStatBarEl('BAT', def.stats.battery)
-    );
-    card.append(opTop, bars, createEl('p', 'upgrade-desc', def.desc));
-    if (equipped) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'upgrade-btn';
-      btn.textContent = 'EQUIPPED ✓';
-      btn.disabled = true;
-      card.appendChild(btn);
-    } else if (owned) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'upgrade-btn';
-      btn.textContent = `EQUIP ${def.codename}`;
-      btn.addEventListener('click', () => {
-        audio.unlock();
-        save.equippedSuit = def.id;
-        writeSave(save);
-        audio.playPickup(false);
-        renderShop(mode);
-      });
-      card.appendChild(btn);
-    } else {
-      const row = document.createElement('div');
-      row.className = 'op-dual-actions';
-
-      const cashBtn = document.createElement('button');
-      cashBtn.type = 'button';
-      cashBtn.className = 'upgrade-btn';
-      const cashShort = Math.max(0, def.cost - save.bankedCash);
-      cashBtn.textContent = cashShort > 0 ? `NEED $${cashShort}` : `RECRUIT $${def.cost}`;
-      cashBtn.disabled = cashShort > 0;
-      cashBtn.addEventListener('click', () => {
-        audio.unlock();
-        const res = tryPurchaseSuit(save, def.id, 'cash');
-        if (!res.ok) return;
-        writeSave(save);
-        audio.playPurchase();
-        showToast(`${def.codename} (${def.name}) recruited & equipped!`, 2.6);
-        renderShop(mode);
-      });
-
-      const coreBtn = document.createElement('button');
-      coreBtn.type = 'button';
-      coreBtn.className = 'upgrade-btn btn-core';
-      const coreNeed = def.coreCost || 4;
-      const coreShort = Math.max(0, coreNeed - (save.relicCores || 0));
-      coreBtn.textContent = coreShort > 0 ? `NEED ${coreShort}◆` : `UNLOCK ${coreNeed}◆`;
-      coreBtn.disabled = coreShort > 0;
-      coreBtn.addEventListener('click', () => {
-        audio.unlock();
-        const res = tryPurchaseSuit(save, def.id, 'cores');
-        if (!res.ok) return;
-        writeSave(save);
-        audio.playPurchase();
-        showToast(`${def.codename} unlocked with ${coreNeed}◆ Relic Cores!`, 2.6);
-        renderShop(mode);
-      });
-
-      row.appendChild(cashBtn);
-      row.appendChild(coreBtn);
-      card.appendChild(row);
-    }
-    suitGrid.appendChild(card);
-  }
-
-  // Tab 2: 5 Permanent Upgrades with Live Before -> After Stat Preview & Affordability Clarity
-  upgradeGrid.replaceChildren();
-  for (const def of UPGRADE_DEFS) {
-    const lvl = save.upgrades[def.id] || 0;
-    const cost = getUpgradeCost(def, lvl);
-    const preview = getUpgradePreview(save, def);
-    const ico = UPGRADE_ICON_MAP[def.id] || { sheet: 'ico-items', idx: 0 };
-    const card = createEl('div', 'upgrade-card');
-    const body = createEl('div');
-    const headRow = createEl('div', 'upgrade-head-row');
-    const icoSpan = createEl('span', `sprite-ico sprite-ico-sm ${ico.sheet}`);
-    icoSpan.style.setProperty('--idx', String(ico.idx));
-    const headBody = createEl('div', 'upgrade-head-body');
-    const top = createEl('div', 'upgrade-top');
-    top.append(createEl('span', 'upgrade-title', def.name), createEl('span', 'upgrade-lvl', `LVL ${lvl}/${def.maxLevel}`));
-    const pips = createEl('div', 'level-pips');
-    for (let i = 0; i < def.maxLevel; i++) {
-      pips.appendChild(createEl('span', `level-pip${i < lvl ? ' filled' : ''}`));
-    }
-    headBody.append(top, pips);
-    headRow.append(icoSpan, headBody);
-    body.append(headRow, createEl('span', 'upgrade-preview-pill', preview), createEl('p', 'upgrade-desc', def.desc));
-    card.appendChild(body);
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'upgrade-btn';
-    if (cost === null) {
-      btn.textContent = 'MAXED OUT ✓';
-      btn.disabled = true;
-    } else {
-      const short = Math.max(0, cost - save.bankedCash);
-      btn.textContent = short > 0 ? `NEED $${short} MORE ($${cost})` : `UPGRADE — $${cost}`;
-      btn.disabled = short > 0;
-      btn.addEventListener('click', () => {
-        audio.unlock();
-        const res = tryPurchaseUpgrade(save, def.id);
-        if (!res.ok) return;
-        writeSave(save);
-        audio.playPurchase();
-        showToast(`${def.name} upgraded to LVL ${res.newLevel}!`, 2.2);
-        renderShop(mode);
-      });
-    }
-    card.appendChild(btn);
-    upgradeGrid.appendChild(card);
-  }
-
-  // Tab 3 Quick 1-Tap Restock Pack Header Button
-  if (btnQuickRestock) {
-    const restock = computeRestockPlan();
-    if (restock.allFull) {
-      btnQuickRestock.textContent = 'CORE GEAR FULL ✓';
-      btnQuickRestock.disabled = true;
-    } else if (restock.plan.length === 0) {
-      btnQuickRestock.textContent = 'RESTOCK (NEED $80+)';
-      btnQuickRestock.disabled = true;
-    } else {
-      btnQuickRestock.textContent = `1-TAP RESTOCK (${restock.plan.length}x) — $${restock.totalCost}`;
-      btnQuickRestock.disabled = false;
-    }
-  }
-
-  // Tab 3a: Discounted Supply Crate Bundles (Credits & Relic Cores)
-  bundleGrid.replaceChildren();
-  for (const b of BUNDLE_DEFS) {
-    const isCoreCrate = (b.coreCost || 0) > 0;
-    const card = createEl('div', 'upgrade-card bundle-card');
-    const body = createEl('div');
-    const headRow = createEl('div', 'upgrade-head-row');
-    const icoSpan = createEl('span', 'sprite-ico sprite-ico-sm ico-items');
-    icoSpan.style.setProperty('--idx', String(isCoreCrate ? 5 : 3));
-    const headBody = createEl('div', 'upgrade-head-body');
-    const top = createEl('div', 'upgrade-top');
-    top.append(createEl('span', 'upgrade-title', b.name), createEl('span', 'bundle-save-badge', b.saveText));
-    headBody.append(top, createEl('p', 'upgrade-desc', b.desc));
-    headRow.append(icoSpan, headBody);
-    body.appendChild(headRow);
-    card.appendChild(body);
-    const canFit = Object.entries(b.items).some(([id]) => {
-      const cdef = CONSUMABLE_DEFS.find((c) => c.id === id);
-      return (save.inventory[id] || 0) < (cdef ? cdef.maxCarry : 3);
-    });
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `upgrade-btn${isCoreCrate ? ' btn-core' : ''}`;
-    if (!canFit) {
-      btn.textContent = 'PACK STOCK FULL';
-      btn.disabled = true;
-    } else if (isCoreCrate) {
-      const shortC = Math.max(0, b.coreCost - (save.relicCores || 0));
-      btn.textContent = shortC > 0 ? `NEED ${shortC}◆ CORE` : `OPEN CRATE — ${b.coreCost}◆`;
-      btn.disabled = shortC > 0;
-      btn.addEventListener('click', () => {
-        audio.unlock();
-        const res = tryPurchaseBundle(save, b.id);
-        if (!res.ok) return;
-        writeSave(save);
-        audio.playPurchase();
-        showToast(`Opened ${b.name}!`, 2.2);
-        renderShop(mode);
-      });
-    } else {
-      const short = Math.max(0, b.cost - save.bankedCash);
-      btn.textContent = short > 0 ? `NEED $${short} MORE` : `BUY CRATE — $${b.cost}`;
-      btn.disabled = short > 0;
-      btn.addEventListener('click', () => {
-        audio.unlock();
-        const res = tryPurchaseBundle(save, b.id);
-        if (!res.ok) return;
-        writeSave(save);
-        audio.playPurchase();
-        showToast(`Purchased ${b.name}!`, 2.2);
-        renderShop(mode);
-      });
-    }
-    card.appendChild(btn);
-    bundleGrid.appendChild(card);
-  }
-
-  // Tab 3b: Single-Run Consumables (Buy + Sell 50% Refund)
-  consumableGrid.replaceChildren();
-  for (const def of CONSUMABLE_DEFS) {
-    const count = save.inventory[def.id] || 0;
-    const sellPrice = Math.round(def.cost * 0.5);
-    const ico = CONSUMABLE_ICON_MAP[def.id] || { sheet: 'ico-items', idx: 0 };
-    const card = createEl('div', 'upgrade-card');
-    const body = createEl('div');
-    const headRow = createEl('div', 'upgrade-head-row');
-    const icoSpan = createEl('span', `sprite-ico sprite-ico-sm ${ico.sheet}`);
-    icoSpan.style.setProperty('--idx', String(ico.idx));
-    const headBody = createEl('div', 'upgrade-head-body');
-    const top = createEl('div', 'upgrade-top');
-    top.append(createEl('span', 'upgrade-title', def.name), createEl('span', 'upgrade-lvl', `${count}/${def.maxCarry}`));
-    headBody.append(top, createEl('p', 'upgrade-desc', def.desc));
-    headRow.append(icoSpan, headBody);
-    body.appendChild(headRow);
-    card.appendChild(body);
-    const row = document.createElement('div');
-    row.className = 'consumable-actions';
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'upgrade-btn';
-    if (count >= def.maxCarry) {
-      btn.textContent = 'STOCK FULL';
-      btn.disabled = true;
-    } else {
-      const short = Math.max(0, def.cost - save.bankedCash);
-      btn.textContent = short > 0 ? `NEED $${short}` : `BUY — $${def.cost}`;
-      btn.disabled = short > 0;
-      btn.addEventListener('click', () => {
-        audio.unlock();
-        const res = tryPurchaseConsumable(save, def.id);
-        if (!res.ok) return;
-        writeSave(save);
-        audio.playPurchase();
-        renderShop(mode);
-      });
-    }
-    row.appendChild(btn);
-
-    if (count > 0) {
-      const sellBtn = document.createElement('button');
-      sellBtn.type = 'button';
-      sellBtn.className = 'upgrade-btn btn-sell';
-      sellBtn.textContent = `SELL +$${sellPrice}`;
-      sellBtn.addEventListener('click', () => {
-        audio.unlock();
-        const res = trySellConsumable(save, def.id);
-        if (!res.ok) return;
-        writeSave(save);
-        audio.playPickup(false);
-        showToast(`Sold 1x ${def.name} for +$${res.refund}`, 1.8);
-        renderShop(mode);
-      });
-      row.appendChild(sellBtn);
-    }
-
-    card.appendChild(row);
-    consumableGrid.appendChild(card);
-  }
 }
 
 function playTransition(cfg) {
@@ -1135,7 +829,7 @@ function playTransition(cfg) {
   transBiome.textContent = cfg.biome.name;
   transContract.textContent = `${cfg.contract.name} • QUOTA $${cfg.quota}`;
   const bKey = ['bunker', 'hospital', 'subway', 'reactor'].includes(cfg.biome?.id) ? cfg.biome.id : 'bunker';
-  if (transBg) transBg.style.backgroundImage = `url('./assets/bg_${bKey}.png')`;
+  if (transBg) transBg.style.backgroundImage = `url('./assets/bg_${bKey}.webp')`;
   transitionOverlay.classList.remove('hidden');
   transitionOverlay.style.animation = 'none';
   void transitionOverlay.offsetWidth;
@@ -1146,80 +840,6 @@ function playTransition(cfg) {
   }, 900);
 }
 
-function renderCodex(activeTab = 'bestiary') {
-  tabBestiary.classList.toggle('active', activeTab === 'bestiary');
-  tabAchievements.classList.toggle('active', activeTab === 'achievements');
-  bestiaryGrid.classList.toggle('hidden', activeTab !== 'bestiary');
-  achievementsGrid.classList.toggle('hidden', activeTab !== 'achievements');
-
-  const unlockedCount = ACHIEVEMENT_DEFS.filter((a) => save.achievements?.[a.id]).length;
-  codexProgress.textContent = `${unlockedCount} / ${ACHIEVEMENT_DEFS.length} BADGES`;
-
-  const monsterCatalog = [
-    {
-      id: 'stalker',
-      name: 'THE STALKER',
-      role: 'Acoustic Hunter (All Sectors)',
-      tip: 'Blind but hears running steps, glass, doors & lift sirens. Tap BOLT to lure it away from your path.',
-    },
-    {
-      id: 'watcher',
-      name: 'THE WATCHER',
-      role: 'Optic Sentinel (All Sectors)',
-      tip: 'Scans corridors with violet gaze and jams flashlights. Tap LIGHT off or drop a Smoke Canister.',
-    },
-    {
-      id: 'husk',
-      name: 'THE HUSK',
-      role: 'Photophobic Ambusher (Sector 02+)',
-      tip: 'Freezes solid inside your flashlight cone or a Flare. Never turn your back without dropping a Flare.',
-    },
-    {
-      id: 'lurker',
-      name: 'THE LURKER',
-      role: 'Camouflaged Pouncer (Sector 03+)',
-      tip: 'Curls into a dark shell mimicking salvage. Shocks nearby operators then rushes on all fours. EMP stuns it.',
-    },
-    {
-      id: 'warden',
-      name: 'THE WARDEN (BOSS)',
-      role: 'Apex Containment Juggernaut (Sector 04, 08+)',
-      tip: 'Tracks both sound & light, smashes doors in 2 hits, and unleashes crimson roar shockwaves. Stun with EMP for 5.5s & extract for +$350 Bounty!',
-    },
-  ];
-
-  bestiaryGrid.replaceChildren();
-  for (const m of monsterCatalog) {
-    const rec = save.bestiary?.[m.id] || { seen: 0, deaths: 0 };
-    const card = createEl('div', 'codex-card');
-    const thumb = createEl('img', 'codex-thumb');
-    thumb.src = `./assets/jumpscare_${m.id}.png`;
-    thumb.alt = m.name;
-    const body = createEl('div', 'codex-body');
-    body.append(
-      createEl('div', 'codex-title', m.name),
-      createEl('div', 'codex-meta', `${m.role} • SEEN ${rec.seen} • KIA ${rec.deaths}`),
-      createEl('p', 'codex-desc', m.tip)
-    );
-    card.append(thumb, body);
-    bestiaryGrid.appendChild(card);
-  }
-
-  achievementsGrid.replaceChildren();
-  for (const a of ACHIEVEMENT_DEFS) {
-    const unlocked = Boolean(save.achievements?.[a.id]);
-    const card = createEl('div', `codex-card${unlocked ? ' unlocked' : ''}`);
-    const body = createEl('div', 'codex-body');
-    body.append(
-      createEl('div', 'codex-title', a.name),
-      createEl('div', 'codex-meta', unlocked ? 'UNLOCKED' : `LOCKED • REWARD +$${a.reward}`),
-      createEl('p', 'codex-desc', a.desc)
-    );
-    card.appendChild(body);
-    achievementsGrid.appendChild(card);
-  }
-}
-
 function startSector(sectorNum, daily = false) {
   audio.unlock();
   audio.setAmbient(true);
@@ -1228,7 +848,11 @@ function startSector(sectorNum, daily = false) {
   isDailyMode = daily;
   const rng = daily ? createRng(getDailySeed()) : Math.random;
   const cfg = getSectorConfig(currentSector, daily, rng);
+  cfg.collectedDocuments = save.recoveredDocuments || {};
   const stats = getPlayerStats(save);
+  const suitId = save.equippedSuit || 'scavenger';
+  ensureAssetsForSector(cfg, suitId);
+  audio.ensureRunAudioPack();
   const map =
     currentSector === 0
       ? generateTutorialMap(cfg)
@@ -1238,15 +862,13 @@ function startSector(sectorNum, daily = false) {
       ? { ...save.inventory, flare: Math.max(1, save.inventory.flare || 0), emp: Math.max(1, save.inventory.emp || 0) }
       : save.inventory;
   runState = createRunState(map, cfg, stats, startInv, rng);
-  runState.suitId = save.equippedSuit || 'scavenger';
+  runState.suitId = suitId;
+  resetRenderInterpolation(runState);
+  simLoop.reset();
   autosaveTimer = 0;
   renderer.camInit = false;
-  touchState.aimHoldTimer = 0;
-  touchState.lastManualAim = null;
-  touchState.crouchToggle = false;
-  touchState.sprintHold = false;
-  hudPrevState = null;
-  document.body.classList.remove('rig-crit');
+  inputManager.resetTouchForNewRun();
+  hudManager.resetHudState();
 
   hideAllOverlays();
   setGameplayChromeVisible(true);
@@ -1282,16 +904,17 @@ function resumeSavedShift() {
     cfg.contract = SHIFT_CONTRACTS[snap.contractId];
   }
   const stats = getPlayerStats(save);
+  const suitId = save.equippedSuit || snap.suitId || 'scavenger';
+  ensureAssetsForSector(cfg, suitId);
+  audio.ensureRunAudioPack();
   runState = hydrateRunState(snap, stats, cfg, save.inventory, Math.random);
-  runState.suitId = save.equippedSuit || snap.suitId || 'scavenger';
+  runState.suitId = suitId;
+  resetRenderInterpolation(runState);
+  simLoop.reset();
   autosaveTimer = 0;
   renderer.camInit = false;
-  touchState.aimHoldTimer = 0;
-  touchState.lastManualAim = null;
-  touchState.crouchToggle = false;
-  touchState.sprintHold = false;
-  hudPrevState = null;
-  document.body.classList.remove('rig-crit');
+  inputManager.resetTouchForNewRun();
+  hudManager.resetHudState();
 
   hideAllOverlays();
   setGameplayChromeVisible(true);
@@ -1314,353 +937,8 @@ function showDeathScreen() {
   deathOverlay.classList.remove('hidden');
 }
 
-async function shareReportCard(report) {
-  if (!report) return;
-  const c = document.createElement('canvas');
-  c.width = 640;
-  c.height = 360;
-  const ctx = c.getContext('2d');
-
-  ctx.fillStyle = '#05070b';
-  ctx.fillRect(0, 0, 640, 360);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
-  ctx.lineWidth = 1;
-  for (let x = 0; x < 640; x += 32) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, 360);
-    ctx.stroke();
-  }
-  for (let y = 0; y < 360; y += 32) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(640, y);
-    ctx.stroke();
-  }
-  ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
-  ctx.fillRect(14, 14, 612, 16);
-  ctx.strokeStyle = report.status === 'EXTRACTED' ? '#22c55e' : '#ef4444';
-  ctx.lineWidth = 3.5;
-  ctx.strokeRect(14, 14, 612, 332);
-
-  ctx.fillStyle = '#f59e0b';
-  ctx.font = '900 28px Consolas, monospace';
-  ctx.fillText('BLACKOUT SHIFT', 34, 64);
-
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '700 13px Consolas, monospace';
-  ctx.fillText(
-    `${report.isDaily ? `DAILY SHIFT (${getDailyDateKey()})` : `SECTOR ${String(report.sector).padStart(2, '0')}`}  //  ${report.biome}`,
-    34,
-    88
-  );
-
-  ctx.fillStyle = report.status === 'EXTRACTED' ? '#4ade80' : '#f87171';
-  ctx.font = '900 36px Consolas, monospace';
-  ctx.fillText(report.status === 'EXTRACTED' ? 'STATUS: EXTRACTED' : 'STATUS: KIA IN DARK', 34, 152);
-
-  ctx.fillStyle = '#e5e7eb';
-  ctx.font = '700 20px Consolas, monospace';
-  ctx.fillText(
-    report.status === 'EXTRACTED'
-      ? `LOOT EXTRACTED: $${report.cash}`
-      : `UNEXTRACTED LOST: $${report.cash}`,
-    34,
-    210
-  );
-  ctx.fillText(`CLOSE CALLS: ${report.closeCalls}`, 34, 244);
-
-  ctx.fillStyle = '#64748b';
-  ctx.font = '700 12px Consolas, monospace';
-  ctx.fillText(`FLASHLIGHT STEALTH-HORROR EXTRACTION  •  ${getDailyDateKey()}`, 34, 320);
-
-  c.toBlob(async (blob) => {
-    if (!blob) return;
-    const file = new File([blob], 'blackout-shift-report.png', { type: 'image/png' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try {
-        await navigator.share({
-          title: 'BLACKOUT SHIFT Report',
-          text: `${report.status} in ${report.biome} ($${report.cash})!`,
-          files: [file],
-        });
-        return;
-      } catch {
-        // Fallback to download
-      }
-    }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'blackout-shift-report.png';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast('Saved Shift Report Card PNG!');
-  });
-}
-
-function getShortContextLabel(prompt) {
-  if (!prompt) return 'USE';
-  switch (prompt.kind) {
-    case 'loot':
-      return 'GRAB';
-    case 'keycard':
-      return 'CARD';
-    case 'trap':
-      return 'DISARM';
-    case 'terminal':
-      return 'HACK';
-    case 'unlock_door_keycard':
-      return 'UNLOCK';
-    case 'battery':
-      return 'CELL';
-    case 'enter_locker':
-      return 'HIDE';
-    case 'exit_locker':
-      return 'EXIT';
-    case 'door':
-      return prompt.target.open ? 'CLOSE' : 'OPEN';
-    case 'locked_door':
-      return 'LOCKED';
-    case 'breaker':
-      return 'FLIP';
-    case 'call_lift':
-      return 'LIFT';
-    case 'quota_locked':
-      return 'QUOTA';
-    default:
-      return 'USE';
-  }
-}
-
-let hudPrevState = null;
-const HUD_PULSE_CLASSES = [
-  'hud-pulse-up',
-  'hud-pulse-down',
-  'hud-card-up',
-  'hud-card-down',
-  'hud-card-milestone',
-  'hud-bar-up',
-  'hud-bar-down',
-];
-const hudPulseTimers = new WeakMap();
-
-function triggerHudPulse(el, cls) {
-  if (!el) return;
-  const prevTimer = hudPulseTimers.get(el);
-  if (prevTimer) clearTimeout(prevTimer);
-  el.classList.remove(...HUD_PULSE_CLASSES);
-  // Force clean animation restart only when a discrete stat change occurs
-  void el.offsetWidth;
-  el.classList.add(cls);
-  const cleanup = () => {
-    el.classList.remove(cls);
-    hudPulseTimers.delete(el);
-  };
-  el.addEventListener('animationend', cleanup, { once: true });
-  hudPulseTimers.set(el, setTimeout(cleanup, 900));
-}
-
-function applyHudPulseEvents(events) {
-  for (const ev of events) {
-    const isUp = ev.dir === 'up';
-    if (ev.key === 'bag') {
-      triggerHudPulse(hudBag, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
-      triggerHudPulse(hudQuotaBar, isUp ? 'hud-bar-up' : 'hud-bar-down');
-      triggerHudPulse(quotaPill, isUp ? 'hud-card-up' : 'hud-card-down');
-    } else if (ev.key === 'quota') {
-      triggerHudPulse(quotaPill, ev.dir === 'milestone' ? 'hud-card-milestone' : 'hud-card-down');
-    } else if (ev.key === 'decoys') {
-      triggerHudPulse(hudDecoys, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
-      triggerHudPulse(quotaPill, isUp ? 'hud-card-up' : 'hud-card-down');
-    } else if (ev.key === 'weight') {
-      triggerHudPulse(hudWeight, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
-    } else if (ev.key === 'rig') {
-      triggerHudPulse(hudRigState, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
-      triggerHudPulse(statusCard, isUp ? 'hud-card-up' : 'hud-card-down');
-    } else if (ev.key === 'battery') {
-      triggerHudPulse(hudBatteryPct, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
-      triggerHudPulse(hudBatteryBar, isUp ? 'hud-bar-up' : 'hud-bar-down');
-      triggerHudPulse(statusCard, isUp ? 'hud-card-up' : 'hud-card-down');
-    } else if (ev.key === 'stamina') {
-      triggerHudPulse(hudStaminaBar, isUp ? 'hud-bar-up' : 'hud-bar-down');
-      triggerHudPulse(hudNoiseState, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
-    } else if (ev.key === 'beamMode') {
-      triggerHudPulse(btnBeamMode, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
-    } else if (ev.key.startsWith('consumable:')) {
-      const itemKey = ev.key.slice('consumable:'.length);
-      const slotEl = document.querySelector(`.q-slot[data-use="${itemKey}"]`);
-      const countEl = slotEl?.querySelector('span:last-child');
-      triggerHudPulse(countEl || slotEl, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
-      if (slotEl) triggerHudPulse(slotEl, isUp ? 'hud-card-up' : 'hud-card-down');
-    }
-  }
-}
-
 function updateHUD() {
-  if (!runState) return;
-  const p = runState.player;
-  const cfg = runState.sectorConfig;
-  const qRect = quotaPill.getBoundingClientRect();
-  if (qRect.bottom > 0) renderer.hudSafeTop = Math.ceil(qRect.bottom + 10);
-
-  const secTag = cfg.isDaily ? 'DAILY' : `S${String(cfg.sector).padStart(2, '0')}`;
-  hudSectorChip.textContent = `${secTag} • ${cfg.biome.name.split(' ')[0]}`;
-  hudBag.textContent = `$${p.bagValue}`;
-  hudQuota.textContent = `$${cfg.quota}`;
-  const quotaPct = Math.min(100, Math.round((p.bagValue / Math.max(1, cfg.quota)) * 100));
-  hudQuotaBar.style.width = `${quotaPct}%`;
-  quotaPill.classList.toggle('quota-met', p.bagValue >= cfg.quota);
-
-  const wLabel = p.carryWeight >= 0.36 ? 'HEAVY' : p.carryWeight >= 0.14 ? 'MEDIUM' : 'LIGHT';
-  hudWeight.textContent = `${wLabel} LOAD`;
-  hudWeight.classList.toggle('heavy', p.carryWeight >= 0.25);
-  hudDecoys.textContent = String(p.decoys);
-
-  const batPct = Math.round(p.battery);
-  hudBatteryPct.textContent = p.flashlightOn ? `${batPct}%` : `${batPct}% OFF`;
-  hudBatteryBar.style.width = `${batPct}%`;
-  hudBatteryBar.classList.toggle('low', batPct <= 22);
-
-  const bm = p.beamMode || 'normal';
-  btnBeamMode.textContent = bm === 'high' ? 'HIGH' : bm === 'stealth' ? 'STLT' : 'STD';
-  btnBeamMode.classList.toggle('high', bm === 'high');
-  btnBeamMode.classList.toggle('stealth', bm === 'stealth');
-
-  const stamPct = Math.round((p.stamina / p.maxStamina) * 100);
-  hudStaminaBar.style.width = `${stamPct}%`;
-  hudStaminaBar.classList.toggle('low', Boolean(p.sneakExhausted) || stamPct <= 22);
-  hudNoiseState.textContent = p.adrenalineTimer > 0 ? 'ADREN' : p.sneakExhausted ? 'WINDED' : p.noiseLevel;
-
-  const hp = p.hp ?? 2;
-  const maxHp = p.maxHp ?? 2;
-  if (hudRigState) {
-    hudRigState.textContent = hp > 1 ? `RIG ${hp}/${maxHp}` : 'RIG CRIT';
-    hudRigState.classList.toggle('crit', hp <= 1);
-  }
-  document.body.classList.toggle('rig-crit', hp <= 1);
-
-  const nm = p.noiseMeter || 0;
-  noiseEqBars.forEach((bar, idx) => {
-    const threshold = (idx + 1) * 0.18;
-    const h = nm > threshold ? 4 + Math.min(6, Math.round((nm - threshold + 0.25) * 9)) : 2.5;
-    bar.style.height = `${h}px`;
-    bar.style.backgroundColor = nm > 0.65 ? '#ef4444' : nm > 0.3 ? '#f59e0b' : '#38bdf8';
-  });
-
-  // Update Quick Pack Counts
-  qFlare.textContent = String(p.inventory.flare || 0);
-  qEmp.textContent = String(p.inventory.emp || 0);
-  qCell.textContent = String(p.inventory.cell || 0);
-  qAdren.textContent = String(p.inventory.adrenaline || 0);
-  qSensor.textContent = String(p.inventory.sensor || 0);
-  qSmoke.textContent = String(p.inventory.smoke || 0);
-  document.querySelectorAll('.q-slot[data-use]').forEach((el) => {
-    const k = el.getAttribute('data-use');
-    el.classList.toggle('empty', (p.inventory[k] || 0) <= 0);
-  });
-
-  // Smooth directional pulse animations when any HUD stat drops or increases
-  const hudDiff = computeHudStatChanges(hudPrevState, p, cfg);
-  hudPrevState = hudDiff.nextState;
-  if (hudDiff.events.length > 0) {
-    applyHudPulseEvents(hudDiff.events);
-  }
-
-  // Update Touch Action Cluster Buttons
-  touchBoltVal.textContent = String(p.decoys);
-  touchLightVal.textContent = p.flashlightOn ? 'ON' : 'OFF';
-  btnTouchLight.classList.toggle('active', p.flashlightOn);
-  if (btnTouchCrouch) {
-    const tired = Boolean(p.sneakExhausted);
-    btnTouchCrouch.classList.toggle('active', Boolean(p.crouching));
-    btnTouchCrouch.classList.toggle('exhausted', tired);
-    if (touchCrouchVal) touchCrouchVal.textContent = tired ? 'TIRED' : p.crouching ? 'ON' : 'OFF';
-  }
-  if (btnTouchSprint) {
-    btnTouchSprint.classList.toggle('active', touchState.sprintHold);
-  }
-  joyMove.classList.toggle('mode-sneak', Boolean(p.crouching));
-  joyMove.classList.toggle('mode-run', touchState.sprintHold);
-  if (joyAimCone) {
-    const aimDeg = (p.aimAngle * 180) / Math.PI + 90;
-    joyAimCone.style.transform = `rotate(${aimDeg.toFixed(1)}deg)`;
-    joyAimCone.style.opacity = p.flashlightOn ? '0.82' : '0.18';
-  }
-  joyMoveMode.textContent = touchState.sprintHold
-    ? 'RUN'
-    : p.crouching
-      ? 'SNEAK'
-      : 'WALK';
-  touchSonarVal.textContent = p.sonarCooldown > 0.05 ? `${Math.ceil(p.sonarCooldown)}s` : 'RDY';
-  touchUseLabel.textContent = getShortContextLabel(runState.prompt);
-  const promptKind = runState.prompt?.kind;
-  const isBlockedPrompt = promptKind === 'quota_locked' || promptKind === 'locked_door';
-  btnTouchUse.classList.toggle('active', Boolean(runState.prompt) && !isBlockedPrompt);
-  btnTouchUse.classList.toggle('blocked', isBlockedPrompt);
-
-  if (runState.tutorialObj && runState.map.isTutorial) {
-    const obj = runState.tutorialObj;
-    coachBar.classList.remove('hidden');
-    coachTitle.textContent = obj.title;
-    coachSub.textContent = obj.sub;
-    if (coachDots.dataset.step !== String(obj.step)) {
-      coachDots.replaceChildren();
-      for (let i = 1; i <= obj.total; i++) {
-        const cls = i < obj.step ? 'done' : i === obj.step ? 'active' : '';
-        coachDots.appendChild(createEl('span', `coach-dot${cls ? ` ${cls}` : ''}`));
-      }
-      coachDots.dataset.step = String(obj.step);
-    }
-    clearCoachHighlights();
-    const mapCtrl = {
-      move: joyMove,
-      use: btnTouchUse,
-      crouch: btnTouchCrouch,
-      bolt: btnTouchDecoy,
-      pack: btnPackToggle,
-    };
-    const targetEl = mapCtrl[obj.control];
-    if (targetEl && touchEnabled && !runState.paused) {
-      targetEl.classList.add('coach-highlight');
-    }
-  } else {
-    coachBar.classList.add('hidden');
-    clearCoachHighlights();
-  }
-
-  if (runState.extraction.active) {
-    extractBanner.classList.remove('hidden');
-    const stg = runState.extraction.stage;
-    const tStr = runState.extraction.timer.toFixed(1);
-    extractText.textContent =
-      runState.extraction.timer <= 0 || stg === 'OPEN'
-        ? 'ELEVATOR OPEN — STEP INSIDE LIFT BAY!'
-        : stg === 'FINAL_HOLD'
-          ? `FINAL HOLD: ${tStr}s — BRACE FOR CONTACT!`
-          : stg === 'APPROACHING'
-            ? `LIFT APPROACHING: ${tStr}s — HOLD BAY!`
-            : `LIFT INBOUND: ${tStr}s — HOLD BAY!`;
-  } else {
-    extractBanner.classList.add('hidden');
-  }
-
-  const bs = runState.bossStatus;
-  if (bossBanner && bs && bs.present && !runState.extraction.active) {
-    bossBanner.classList.remove('hidden');
-    bossBanner.classList.toggle('stunned', Boolean(bs.stunned));
-    bossStatusText.textContent = bs.stunned
-      ? `STUNNED ${bs.stunTimer.toFixed(1)}s`
-      : bs.chasing
-        ? 'PURSUING!'
-        : bs.dist < 260
-          ? 'NEARBY'
-          : 'PATROLLING';
-  } else if (bossBanner) {
-    bossBanner.classList.add('hidden');
-  }
-
-  hidingBanner.classList.toggle('hidden', !p.hidingLocker);
+  hudManager.updateHUD(runState, { touchState, touchEnabled, renderer });
 }
 
 function recordSeenBestiary() {
@@ -1887,6 +1165,87 @@ function handleEvents(events) {
       audio.playLockerBreath();
       vibrate([25, 35, 25]);
       showToast('Out of stamina! Stand or pause in shadows to catch your breath.', 2.2);
+    } else if (ev.type === 'objective_progress') {
+      audio.playCctvHack();
+      vibrate(25);
+      if (runState) {
+        renderer.addFloatingText(
+          runState.player.x,
+          runState.player.y - 8,
+          `OBJ ${ev.completedCount}/${ev.targetCount}`,
+          ev.objective?.accent || '#38bdf8'
+        );
+      }
+    } else if (ev.type === 'objective_complete') {
+      audio.playKeycardBeep();
+      vibrate([30, 30, 50]);
+      if (runState) {
+        renderer.addFloatingText(
+          runState.player.x,
+          runState.player.y - 12,
+          'OBJECTIVE COMPLETE!',
+          '#4ade80'
+        );
+      }
+    } else if (ev.type === 'secret_breached') {
+      audio.playDoorBang(0, 0.9, false);
+      vibrate([35, 25, 45]);
+      if (runState) {
+        renderer.addFloatingText(runState.player.x, runState.player.y - 10, 'SECRET BREACHED!', '#fbbf24');
+      }
+    } else if (ev.type === 'document_found') {
+      audio.playPickup('tutorial');
+      vibrate(20);
+      if (ev.doc?.id) {
+        if (!save.recoveredDocuments) save.recoveredDocuments = {};
+        save.recoveredDocuments[ev.doc.id] = true;
+        writeSave(save);
+      }
+      if (runState) {
+        renderer.addFloatingText(
+          runState.player.x,
+          runState.player.y - 10,
+          `INTEL +$${ev.doc?.cashBonus || 55}`,
+          '#fde68a'
+        );
+      }
+    } else if (ev.type === 'rare_encounter') {
+      audio.playWatcherStatic(0.65);
+      vibrate([25, 30, 40]);
+      if (ev.monster?.variantName) {
+        showRadioCallout(
+          `HQ: ANOMALY DETECTED — ${ev.monster.variantName}! SURVIVE FOR +$${ev.monster.variantBounty || 140} BOUNTY.`,
+          4.4
+        );
+      }
+    } else if (ev.type === 'rare_relic_pickup') {
+      audio.playLootPickup({ rarity: 'legendary', combo: 2, quotaMet: false });
+      vibrate([30, 35, 55]);
+      if (runState) {
+        renderer.addFloatingText(
+          runState.player.x,
+          runState.player.y - 12,
+          `RELIC: ${(ev.name || 'RARE').toUpperCase()}`,
+          '#fbbf24'
+        );
+      }
+    } else if (ev.type === 'boss_pylon_armed') {
+      audio.playBreaker();
+      vibrate(30);
+      if (runState) {
+        renderer.addFloatingText(runState.player.x, runState.player.y - 10, 'PYLON ARMED!', '#38bdf8');
+      }
+    } else if (ev.type === 'boss_pylon_hit') {
+      audio.playEmp();
+      vibrate([50, 35, 70]);
+      if (runState) {
+        renderer.addFloatingText(
+          runState.player.x,
+          runState.player.y - 14,
+          ev.lockdownBroken ? 'LOCKDOWN BROKEN!' : 'WARDEN STUNNED!',
+          '#38bdf8'
+        );
+      }
     } else if (ev.type === 'dying') {
       audio.playDeath();
       vibrate([120, 40, 180]);
@@ -1898,6 +1257,13 @@ function handleEvents(events) {
       clearMidRun();
       const prevSector = currentSector;
       const cfg = runState.sectorConfig;
+      const encounteredRareIds = Array.from(runState.encounteredRareVariants || []);
+      let rareEncounterBounty = 0;
+      for (const vid of encounteredRareIds) {
+        const spec = RARE_VARIANT_LIST.find((v) => v.variantId === vid);
+        if (spec) rareEncounterBounty += spec.bounty || 0;
+      }
+      const obj = runState.facilityObjective;
       const rewards = calculateExtractionRewards({
         baseBag: runState.player.bagValue,
         sectorConfig: cfg,
@@ -1907,6 +1273,11 @@ function handleEvents(events) {
         hp: runState.player.hp ?? 2,
         maxHp: runState.player.maxHp ?? 2,
         prevStreak: save.streak || 0,
+        objectiveCompleted: Boolean(obj?.completed),
+        objectiveRewardCash: obj?.rewardCash || 0,
+        objectiveRewardCores: obj?.rewardCores || 0,
+        rareEncounterBounty,
+        bossLockdownBroken: Boolean(cfg.isBossSector && !runState.bossLockdown?.active),
       });
       const {
         baseBag,
@@ -1916,6 +1287,8 @@ function handleEvents(events) {
         contractName,
         streakBonus,
         closeCallBonus,
+        objectiveBonus,
+        rareBonus,
         bossBounty,
         totalCash: earned,
         earnedStars,
@@ -1942,6 +1315,27 @@ function handleEvents(events) {
       }
       save.relicCores = (save.relicCores || 0) + coresEarned;
 
+      // Persist Safe Room collections: Rare Relics, Field Documents, Rare Encounters & Career Counters
+      if (!save.recoveredRelics) save.recoveredRelics = {};
+      for (const relicId of runState.collectedRelics || []) {
+        save.recoveredRelics[relicId] = (save.recoveredRelics[relicId] || 0) + 1;
+      }
+      if (!save.recoveredDocuments) save.recoveredDocuments = {};
+      for (const docId of runState.collectedDocuments || []) {
+        save.recoveredDocuments[docId] = true;
+      }
+      if (!save.rareEncounters) save.rareEncounters = {};
+      for (const vid of encounteredRareIds) {
+        if (!save.rareEncounters[vid]) save.rareEncounters[vid] = { seen: 0, survived: 0 };
+        save.rareEncounters[vid].seen += 1;
+        save.rareEncounters[vid].survived += 1;
+      }
+      if (obj?.completed) {
+        save.stats.objectivesCompleted = (save.stats.objectivesCompleted || 0) + 1;
+      }
+      save.stats.secretsFound = (save.stats.secretsFound || 0) + (runState.secretsBreached || 0);
+      save.stats.bossPylonsUsed = (save.stats.bossPylonsUsed || 0) + (runState.pylonsDischargedCount || 0);
+
       const suitKey = runState.suitId || save.equippedSuit || 'scavenger';
       if (!save.operatorXp) save.operatorXp = {};
       const oldLv = getOperatorLevelInfo(save.operatorXp[suitKey] || 0).level;
@@ -1961,6 +1355,8 @@ function handleEvents(events) {
         contractBonus,
         streakBonus,
         closeCallBonus,
+        objectiveBonus,
+        rareBonus,
         bossBounty,
         coresEarned,
         earnedStars,
@@ -2014,6 +1410,15 @@ function handleEvents(events) {
       save.streak = 0;
       ensureDailyMissions();
       recordSeenBestiary();
+      if (!save.recoveredDocuments) save.recoveredDocuments = {};
+      for (const docId of runState.collectedDocuments || []) {
+        save.recoveredDocuments[docId] = true;
+      }
+      if (!save.rareEncounters) save.rareEncounters = {};
+      for (const vid of runState.encounteredRareVariants || []) {
+        if (!save.rareEncounters[vid]) save.rareEncounters[vid] = { seen: 0, survived: 0 };
+        save.rareEncounters[vid].seen += 1;
+      }
       const killerType = runState.killer?.type || 'stalker';
       if (save.bestiary[killerType]) {
         save.bestiary[killerType].deaths = (save.bestiary[killerType].deaths || 0) + 1;
@@ -2032,88 +1437,75 @@ function handleEvents(events) {
   }
 }
 
-function tick(now) {
-  const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
-  lastTs = now;
+const perfMonitor = createPerformanceMonitor({ windowSize: 120, spikeThresholdMs: 25 });
+let frameSimMsAccum = 0;
 
-  if (toastTimer > 0) {
-    toastTimer -= dt;
-    if (toastTimer <= 0) toastEl.classList.add('hidden');
-  }
-  if (radioTimer > 0) {
-    radioTimer -= dt;
-    if (radioTimer <= 0 && radioComms) radioComms.classList.add('hidden');
-  }
-
-  if (runState && (runState.phase === 'PLAYING' || runState.phase === 'DYING')) {
-    if (!runState.paused && runState.phase === 'PLAYING') {
-      audio.maybePlayAmbientCreak(dt);
-      audio.updateMusic(dt, runState.chaseIntensity || 0);
-    }
-    let mx = 0;
-    let my = 0;
-    if (keys.has('KeyW') || keys.has('ArrowUp')) my -= 1;
-    if (keys.has('KeyS') || keys.has('ArrowDown')) my += 1;
-    if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
-    if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
-
-    if (Math.abs(touchState.moveDx) > 0.08 || Math.abs(touchState.moveDy) > 0.08) {
-      mx = touchState.moveDx;
-      my = touchState.moveDy;
-    }
-
-    if (touchState.aimHoldTimer > 0) {
-      touchState.aimHoldTimer = Math.max(0, touchState.aimHoldTimer - dt);
-    }
-
-    let aimAngle = runState.player.aimAngle;
-    const moveMag = Math.hypot(mx, my);
-    const smoothAim = (target, rate = 14) => {
-      const diff = ((target - runState.player.aimAngle + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-      return runState.player.aimAngle + diff * Math.min(1, rate * dt);
-    };
-    if (touchEnabled) {
-      if (moveMag > 0.12) {
-        // Mobile auto-rotating flashlight follows the walk joystick smoothly!
-        touchState.aimHoldTimer = 0;
-        touchState.lastManualAim = null;
-        aimAngle = smoothAim(Math.atan2(my, mx), 14);
-      } else if (touchState.aimAngle !== null) {
-        aimAngle = smoothAim(touchState.aimAngle, 16);
-      } else if (touchState.aimHoldTimer > 0 && touchState.lastManualAim !== null) {
-        aimAngle = smoothAim(touchState.lastManualAim, 14);
-      }
-    } else if (mouse.active) {
-      const worldPt = renderer.screenToWorld(mouse.x, mouse.y);
-      aimAngle = Math.atan2(worldPt.y - runState.player.y, worldPt.x - runState.player.x);
-    } else if (moveMag > 0.15) {
-      aimAngle = smoothAim(Math.atan2(my, mx), 14);
-    }
-
-    const input = {
-      mx,
-      my,
-      aimAngle,
-      crouch: keys.has('ControlLeft') || keys.has('ControlRight') || keys.has('KeyC') || touchState.crouchToggle,
-      sprint: keys.has('ShiftLeft') || keys.has('ShiftRight') || touchState.sprintHold,
-    };
-
-    const events = stepSimulation(runState, input, dt);
-    handleEvents(events);
+const simLoop = createFixedTimestepLoop({
+  fixedDt: FIXED_DT,
+  shouldStep: () =>
+    Boolean(runState && (runState.phase === 'PLAYING' || runState.phase === 'DYING') && !runState.paused),
+  onCapture: () => captureSimulationSnapshot(runState),
+  onStep: (fixedDt) => {
+    if (!runState) return;
+    const simStart = performance.now();
     if (runState.phase === 'PLAYING' && !runState.paused) {
+      audio.maybePlayAmbientCreak(fixedDt);
+      audio.updateMusic(fixedDt, runState.chaseIntensity || 0);
+    }
+    const input = inputManager.computeSimulationInput(runState, fixedDt);
+    const events = stepSimulation(runState, input, fixedDt);
+    handleEvents(events);
+    if (runState && runState.phase === 'PLAYING' && !runState.paused) {
       const closeness = Math.max(0, 1 - (runState.closestMonsterDist || 999) / 360);
       audio.updateTension(closeness);
       if (currentSector > 0) {
-        autosaveTimer += dt;
+        autosaveTimer += fixedDt;
         if (autosaveTimer >= 6) {
           autosaveTimer = 0;
           saveMidRun(serializeRunState(runState));
         }
       }
     }
-    renderer.render(runState, dt);
-    if (runState.phase === 'PLAYING') updateHUD();
+    frameSimMsAccum += performance.now() - simStart;
+  },
+  onRender: (renderDt, alpha, _steps, prevSnap) => {
+    if (!runState) return;
+    applyRenderInterpolation(runState, prevSnap, alpha);
+    const renderStart = performance.now();
+    if (renderer.devPerfOverlay) {
+      renderer.perfSummary = perfMonitor.getSummary();
+    }
+    renderer.render(runState, renderDt);
+    const renderMs = performance.now() - renderStart;
+
+    let hudMs = 0;
+    if (runState.phase === 'PLAYING') {
+      const hudStart = performance.now();
+      updateHUD();
+      hudMs = performance.now() - hudStart;
+    }
+
+    perfMonitor.recordFrame({
+      frameMs: renderDt * 1000,
+      simMs: frameSimMsAccum,
+      renderMs,
+      hudMs,
+      meta: renderer.frameStats,
+    });
+    frameSimMsAccum = 0;
+  },
+});
+
+function tick(now) {
+  const frameDt = Math.min(0.25, Math.max(0.0005, (now - lastTs) / 1000));
+  lastTs = now;
+
+  hudManager.tickTimers(frameDt);
+
+  if (runState && (runState.phase === 'PLAYING' || runState.phase === 'DYING')) {
+    simLoop.advance(frameDt);
   } else {
+    simLoop.reset();
     if (!titleOverlay.classList.contains('hidden')) {
       renderer.renderAttractBackdrop(now / 1000);
     }
@@ -2123,7 +1515,7 @@ function tick(now) {
   requestAnimationFrame(tick);
 }
 
-// === INPUT LISTENERS ===
+// === INPUT & LIFECYCLE LISTENERS ===
 const handleViewportResize = () => {
   renderer.resize();
 };
@@ -2140,324 +1532,43 @@ const flushMidRunProgress = () => {
   writeSave(save);
 };
 
+// Unlock Web Audio cleanly on the very first user gesture (pointer or keyboard)
+const unlockAudioOnFirstGesture = () => {
+  audio.unlock({ fromGesture: true });
+};
+window.addEventListener('pointerdown', unlockAudioOnFirstGesture, { passive: true });
+window.addEventListener('keydown', unlockAudioOnFirstGesture, { passive: true });
+
 // Global Tactile UI Sound Feedback on all menu & tab buttons
 document.addEventListener('click', (e) => {
   const btn = e.target && e.target.closest ? e.target.closest('button, a.dock-btn') : null;
   if (!btn || btn.disabled) return;
-  audio.unlock();
+  audio.unlock({ fromGesture: true });
   const isAccent = btn.classList.contains('cta-play') || btn.classList.contains('btn-primary');
   audio.playUiTap(isAccent);
 });
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
-    keys.clear();
+    inputManager.clearKeys();
     flushMidRunProgress();
     audio.suspend();
     if (runState && runState.phase === 'PLAYING' && !runState.paused) {
       togglePause(true);
     }
   } else {
+    lastTs = performance.now();
     audio.resume();
   }
 });
 
 window.addEventListener('pagehide', () => {
-  keys.clear();
+  inputManager.clearKeys();
   flushMidRunProgress();
   audio.suspend();
 });
 
-window.addEventListener('blur', () => {
-  keys.clear();
-});
-
-window.addEventListener('mousemove', (e) => {
-  mouse.x = e.clientX;
-  mouse.y = e.clientY;
-  mouse.active = true;
-});
-
-window.addEventListener('contextmenu', (e) => {
-  if (runState && runState.phase === 'PLAYING' && !runState.paused) {
-    e.preventDefault();
-    audio.unlock();
-    throwDecoyBolt(runState);
-  }
-});
-
-function performQuickFlip() {
-  if (!runState || runState.phase !== 'PLAYING' || runState.paused) return;
-  const flipped = quickFlipAim(runState);
-  if (flipped === null) return;
-  mouse.active = false;
-  touchState.lastManualAim = flipped;
-  touchState.aimHoldTimer = 1.6;
-  vibrate(18);
-}
-
-window.addEventListener('keydown', (e) => {
-  audio.unlock();
-  if (e.repeat) return;
-  keys.add(e.code);
-
-  if (!runState || runState.phase !== 'PLAYING') return;
-
-  if (e.code === 'Escape' || e.code === 'KeyP') {
-    if (!sectorMapOverlay.classList.contains('hidden')) {
-      sectorMapOverlay.classList.add('hidden');
-      refreshTitleUI();
-      titleOverlay.classList.remove('hidden');
-      return;
-    }
-    if (!missionsOverlay.classList.contains('hidden')) {
-      missionsOverlay.classList.add('hidden');
-      refreshTitleUI();
-      titleOverlay.classList.remove('hidden');
-      return;
-    }
-    if (!guideOverlay.classList.contains('hidden')) {
-      guideOverlay.classList.add('hidden');
-      if (guideReturnTo === 'pause') pauseOverlay.classList.remove('hidden');
-      return;
-    }
-    if (!settingsOverlay.classList.contains('hidden')) {
-      settingsOverlay.classList.add('hidden');
-      if (settingsReturnTo === 'pause') pauseOverlay.classList.remove('hidden');
-      return;
-    }
-    togglePause();
-    return;
-  }
-  if (runState.paused) return;
-
-  if (e.code === 'KeyF') triggerFlashlight(runState);
-  else if (e.code === 'KeyV') cycleBeamMode(runState);
-  else if (e.code === 'KeyE' || e.code === 'Space') {
-    e.preventDefault();
-    performInteract(runState);
-  } else if (e.code === 'KeyG') throwDecoyBolt(runState);
-  else if (e.code === 'KeyQ') triggerSonar(runState);
-  else if (e.code === 'KeyX') dropHeaviestLoot(runState);
-  else if (e.code === 'KeyM') {
-    renderer.showMinimap = !renderer.showMinimap;
-    syncSettingsLabels();
-  } else if (e.code === 'Digit1') useConsumable(runState, 'flare');
-  else if (e.code === 'Digit2') useConsumable(runState, 'emp');
-  else if (e.code === 'Digit3') useConsumable(runState, 'cell');
-  else if (e.code === 'Digit4') useConsumable(runState, 'adrenaline');
-  else if (e.code === 'Digit5') useConsumable(runState, 'sensor');
-  else if (e.code === 'Digit6') useConsumable(runState, 'smoke');
-});
-
-window.addEventListener('keyup', (e) => {
-  keys.delete(e.code);
-});
-
-// Pack Drawer & Slots
-btnPackToggle.addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  audio.unlock();
-  packOpen = !packOpen;
-  quickBar.classList.toggle('hidden', !packOpen);
-  btnPackToggle.textContent = packOpen ? 'PACK ▼' : 'PACK ▲';
-  audio.playToggle(packOpen);
-  vibrate(12);
-});
-
-document.querySelectorAll('.q-slot[data-use]').forEach((el) => {
-  el.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    audio.unlock();
-    if (runState && runState.phase === 'PLAYING' && !runState.paused) {
-      useConsumable(runState, el.getAttribute('data-use'));
-    }
-  });
-});
-
-document.getElementById('btnQuickDrop').addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  audio.unlock();
-  if (runState && runState.phase === 'PLAYING' && !runState.paused) {
-    dropHeaviestLoot(runState);
-  }
-});
-
-// Ergonomic Floating Dual-Stick Touch Pad (Auto-Sneak & Auto-Sprint + Tap-to-Interact)
-const maxJoyR = 48;
-function showJoy(el, x, y) {
-  el.style.left = `${x}px`;
-  el.style.top = `${y}px`;
-  el.classList.remove('hidden');
-}
-
-function tryTapInteract(clientX, clientY) {
-  if (!runState || !runState.prompt || !runState.prompt.target) return false;
-  const pt = renderer.screenToWorld(clientX, clientY);
-  const t = runState.prompt.target;
-  const tx = runState.prompt.kind === 'call_lift' || runState.prompt.kind === 'quota_locked'
-    ? t.consoleX
-    : t.x;
-  const ty = runState.prompt.kind === 'call_lift' || runState.prompt.kind === 'quota_locked'
-    ? t.consoleY
-    : t.y;
-  if (Math.hypot(pt.x - tx, pt.y - ty) <= 44) {
-    performInteract(runState);
-    return true;
-  }
-  return false;
-}
-
-touchPadLayer.addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  audio.unlock();
-  try {
-    touchPadLayer.setPointerCapture(e.pointerId);
-  } catch {
-    // Ignore if synthetic pointer
-  }
-  const isMoveZone = save.settings?.leftHanded
-    ? e.clientX >= window.innerWidth * 0.5
-    : e.clientX < window.innerWidth * 0.5;
-  if (isMoveZone && touchState.moveId === null) {
-    touchState.moveId = e.pointerId;
-    touchState.moveOriginX = e.clientX;
-    touchState.moveOriginY = e.clientY;
-    touchState.moveStartTime = performance.now();
-    joyMove.classList.add('floating', 'active');
-    showJoy(joyMove, e.clientX, e.clientY);
-    joyMoveKnob.style.transform = 'translate(0px, 0px)';
-  } else if (!isMoveZone && touchState.aimId === null) {
-    touchState.aimId = e.pointerId;
-    touchState.aimOriginX = e.clientX;
-    touchState.aimOriginY = e.clientY;
-    touchState.aimStartTime = performance.now();
-    showJoy(joyAim, e.clientX, e.clientY);
-    joyAimKnob.style.transform = 'translate(0px, 0px)';
-  }
-});
-
-touchPadLayer.addEventListener('pointermove', (e) => {
-  if (e.pointerId === touchState.moveId) {
-    e.preventDefault();
-    const dx = e.clientX - touchState.moveOriginX;
-    const dy = e.clientY - touchState.moveOriginY;
-    const d = Math.hypot(dx, dy);
-    const clamped = Math.min(maxJoyR, d);
-    const ang = Math.atan2(dy, dx);
-    const kx = Math.cos(ang) * clamped;
-    const ky = Math.sin(ang) * clamped;
-    joyMoveKnob.style.transform = `translate(${kx}px, ${ky}px)`;
-    touchState.moveDx = kx / maxJoyR;
-    touchState.moveDy = ky / maxJoyR;
-  } else if (e.pointerId === touchState.aimId) {
-    e.preventDefault();
-    const dx = e.clientX - touchState.aimOriginX;
-    const dy = e.clientY - touchState.aimOriginY;
-    const d = Math.hypot(dx, dy);
-    const clamped = Math.min(maxJoyR, d);
-    const ang = Math.atan2(dy, dx);
-    const kx = Math.cos(ang) * clamped;
-    const ky = Math.sin(ang) * clamped;
-    joyAimKnob.style.transform = `translate(${kx}px, ${ky}px)`;
-    if (d > 8) {
-      touchState.aimAngle = ang;
-      touchState.lastManualAim = ang;
-      touchState.aimHoldTimer = 1.25;
-      mouse.active = false;
-    }
-  }
-});
-
-function releasePointerStick(e) {
-  if (e.pointerId === touchState.moveId) {
-    const quickTap =
-      performance.now() - touchState.moveStartTime < 220 &&
-      Math.hypot(e.clientX - touchState.moveOriginX, e.clientY - touchState.moveOriginY) < 12;
-    if (quickTap) tryTapInteract(e.clientX, e.clientY);
-    touchState.moveId = null;
-    touchState.moveDx = 0;
-    touchState.moveDy = 0;
-    joyMoveKnob.style.transform = 'translate(0px, 0px)';
-    joyMove.classList.remove('floating', 'active');
-    joyMove.style.left = '';
-    joyMove.style.top = '';
-  } else if (e.pointerId === touchState.aimId) {
-    const nowMs = performance.now();
-    const quickTap =
-      nowMs - touchState.aimStartTime < 220 &&
-      Math.hypot(e.clientX - touchState.aimOriginX, e.clientY - touchState.aimOriginY) < 12;
-    if (quickTap) {
-      tryTapInteract(e.clientX, e.clientY);
-    }
-    touchState.aimId = null;
-    touchState.aimAngle = null;
-    joyAim.classList.add('hidden');
-  }
-}
-touchPadLayer.addEventListener('pointerup', releasePointerStick);
-touchPadLayer.addEventListener('pointercancel', releasePointerStick);
-
-// Ergonomic Arc Action Buttons
-btnTouchUse.addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  audio.unlock();
-  if (runState && !runState.paused) performInteract(runState);
-});
-
-btnTouchLight.addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  audio.unlock();
-  if (runState && !runState.paused) triggerFlashlight(runState);
-});
-
-btnTouchDecoy.addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  audio.unlock();
-  if (runState && !runState.paused) throwDecoyBolt(runState);
-});
-
-btnTouchSonar.addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  audio.unlock();
-  if (runState && !runState.paused) triggerSonar(runState);
-});
-
-if (btnTouchCrouch) {
-  btnTouchCrouch.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    audio.unlock();
-    if (!runState || runState.paused) return;
-    if (!touchState.crouchToggle && runState.player.sneakExhausted) {
-      showToast('Winded! Wait for stamina to recover before sneaking.', 1.6);
-      vibrate(20);
-      return;
-    }
-    touchState.crouchToggle = !touchState.crouchToggle;
-    if (touchState.crouchToggle) touchState.sprintHold = false;
-    audio.playToggle(touchState.crouchToggle);
-    vibrate(14);
-  });
-}
-
-if (btnTouchSprint) {
-  const stopSprint = (e) => {
-    e.preventDefault();
-    touchState.sprintHold = false;
-  };
-  btnTouchSprint.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    audio.unlock();
-    if (!runState || runState.paused) return;
-    touchState.sprintHold = true;
-    touchState.crouchToggle = false;
-    audio.playUiTap(true);
-    vibrate(14);
-  });
-  btnTouchSprint.addEventListener('pointerup', stopSprint);
-  btnTouchSprint.addEventListener('pointercancel', stopSprint);
-  btnTouchSprint.addEventListener('pointerleave', stopSprint);
-}
+inputManager.bindEvents();
 
 if (btnSkipTutorial) {
   btnSkipTutorial.addEventListener('click', () => {
@@ -2494,13 +1605,6 @@ btnTitleMute.addEventListener('click', toggleMute);
 
 btnPause.addEventListener('click', () => togglePause());
 btnResume.addEventListener('click', () => togglePause(false));
-btnBeamMode.addEventListener('click', (e) => {
-  e.preventDefault();
-  audio.unlock();
-  if (runState && runState.phase === 'PLAYING' && !runState.paused) {
-    cycleBeamMode(runState);
-  }
-});
 
 btnAbortRun.addEventListener('click', () => {
   if (runState) runState.paused = false;
@@ -2515,6 +1619,30 @@ btnAbortRun.addEventListener('click', () => {
 
 btnResumeRun.addEventListener('click', () => resumeSavedShift());
 document.getElementById('btnStartRun').addEventListener('click', () => startSector(1, false));
+if (btnOpenSafeRoom) {
+  btnOpenSafeRoom.addEventListener('click', () => {
+    audio.unlock();
+    safeRoomManager.openSafeRoom('title', 'vault');
+  });
+}
+if (btnShopSafeRoom) {
+  btnShopSafeRoom.addEventListener('click', () => {
+    audio.unlock();
+    safeRoomManager.openSafeRoom('shop', 'customize');
+  });
+}
+if (tabSafeVault) tabSafeVault.addEventListener('click', () => safeRoomManager.switchSafeRoomTab('vault'));
+if (tabSafeIntel) tabSafeIntel.addEventListener('click', () => safeRoomManager.switchSafeRoomTab('intel'));
+if (tabSafeSpecimens) tabSafeSpecimens.addEventListener('click', () => safeRoomManager.switchSafeRoomTab('specimens'));
+if (tabSafeCustomize) tabSafeCustomize.addEventListener('click', () => safeRoomManager.switchSafeRoomTab('customize'));
+if (btnCloseSafeRoom) btnCloseSafeRoom.addEventListener('click', () => safeRoomManager.closeSafeRoom());
+if (btnSafeRoomArmory) {
+  btnSafeRoomArmory.addEventListener('click', () => {
+    audio.unlock();
+    safeRoomManager.stopPreview();
+    renderShop('PREP', 'suits');
+  });
+}
 btnDailyRun.addEventListener('click', () => startSector(1, true));
 btnTutorialRun.addEventListener('click', () => startSector(0, false));
 document.getElementById('btnOpenShopFromTitle').addEventListener('click', () => {
@@ -2527,6 +1655,7 @@ if (btnQuickMale) {
     audio.unlock();
     save.ownedSuits.scavenger = true;
     save.equippedSuit = 'scavenger';
+    loadOperatorSuitAsset('scavenger');
     writeSave(save);
     audio.playPickup(false);
     refreshTitleUI();
@@ -2538,6 +1667,7 @@ if (btnQuickFemale) {
     audio.unlock();
     save.ownedSuits.medic = true;
     save.equippedSuit = 'medic';
+    loadOperatorSuitAsset('medic');
     writeSave(save);
     audio.playPickup(false);
     refreshTitleUI();
@@ -2552,19 +1682,7 @@ if (btnLobbySwitchOp) {
   });
 }
 if (btnQuickRestock) {
-  btnQuickRestock.addEventListener('click', () => {
-    audio.unlock();
-    const restock = computeRestockPlan();
-    if (restock.plan.length === 0 || save.bankedCash < restock.totalCost) return;
-    save.bankedCash -= restock.totalCost;
-    for (const def of restock.plan) {
-      save.inventory[def.id] = Math.min(def.maxCarry, (save.inventory[def.id] || 0) + 1);
-    }
-    writeSave(save);
-    audio.playPurchase();
-    showToast(`Restocked ${restock.plan.map((d) => d.name).join(', ')}!`, 2.4);
-    renderShop(shopMode, 'gear');
-  });
+  btnQuickRestock.addEventListener('click', () => shopManager.quickRestock());
 }
 tabShopSuits.addEventListener('click', () => switchShopTab('suits'));
 tabShopUpgrades.addEventListener('click', () => switchShopTab('upgrades'));
@@ -2580,18 +1698,7 @@ if (btnOpenMissions) {
   });
 }
 if (btnClaimDailySweep) {
-  btnClaimDailySweep.addEventListener('click', () => {
-    audio.unlock();
-    const res = claimDailySweepBonus(save.missions, getDailyDateKey());
-    if (!res.ok) return;
-    save.missions = res.missions;
-    save.bankedCash += res.reward;
-    if (res.coreReward > 0) save.relicCores = (save.relicCores || 0) + res.coreReward;
-    writeSave(save);
-    audio.playExtractSuccess();
-    showToast(`DAILY SWEEP CLAIMED: +$${res.reward} Credits & +${res.coreReward}◆ Relic Core!`, 3.4);
-    renderMissionsModal();
-  });
+  btnClaimDailySweep.addEventListener('click', () => missionsManager.claimDailySweep());
 }
 if (btnCloseMissions) {
   btnCloseMissions.addEventListener('click', () => {
@@ -2616,84 +1723,6 @@ if (btnCloseSectorMap) {
   });
 }
 
-// Sector-Unlocked 6-Chapter Story Archive
-let activeStoryId = null;
-
-function openStoryReader(chId) {
-  const unlocked = getUnlockedStoryChapters();
-  const ch = unlocked.find((c) => c.id === chId) || unlocked[0];
-  if (!ch) return;
-  activeStoryId = ch.id;
-  if (!save.readStory) save.readStory = {};
-  save.readStory[ch.id] = true;
-  writeSave(save);
-
-  storyChapter.textContent = `${ch.code} • SECTOR 0${ch.reqSector} CLEARED`;
-  storyBackdrop.style.backgroundImage = `url('${ch.bg}')`;
-  storyTitle.textContent = ch.title;
-  storyText.textContent = ch.text;
-
-  const idx = unlocked.findIndex((c) => c.id === ch.id);
-  const hasNext = idx >= 0 && idx < unlocked.length - 1;
-  btnStoryNext.textContent = hasNext ? 'NEXT UNLOCKED ▶' : 'BACK TO ARCHIVE ✓';
-  storyDots.replaceChildren();
-  for (const item of STORY_CHAPTER_DEFS) {
-    const isUnl = Boolean(save.clearedSectors?.[String(item.reqSector)]);
-    const cls = item.id === ch.id ? 'active' : isUnl ? 'done' : '';
-    storyDots.appendChild(createEl('span', `coach-dot${cls ? ` ${cls}` : ''}`));
-  }
-
-  storyArchivePane.classList.add('hidden');
-  storyReaderPane.classList.remove('hidden');
-}
-
-function renderStoryArchive() {
-  const unlockedCount = getUnlockedStoryChapters().length;
-  if (storyProgress) storyProgress.textContent = `${unlockedCount} / ${STORY_CHAPTER_DEFS.length}`;
-  storyReaderPane.classList.add('hidden');
-  storyArchivePane.classList.remove('hidden');
-  storyGrid.replaceChildren();
-
-  for (const ch of STORY_CHAPTER_DEFS) {
-    const unlocked = Boolean(save.clearedSectors?.[String(ch.reqSector)]);
-    const isNew = unlocked && !save.readStory?.[ch.id];
-    const card = createEl('div', `story-card${unlocked ? ' unlocked' : ' locked'}`);
-    const body = createEl('div');
-    const thumb = createEl('img', 'story-thumb');
-    thumb.src = ch.bg;
-    thumb.alt = ch.title;
-    const top = createEl('div', 'upgrade-top');
-    top.appendChild(createEl('span', 'upgrade-title', ch.code));
-    if (isNew) {
-      top.appendChild(createEl('span', 'story-new-pill', 'NEW'));
-    } else {
-      top.appendChild(createEl('span', 'upgrade-lvl', unlocked ? 'DECRYPTED' : `SECTOR 0${ch.reqSector}`));
-    }
-    const desc = createEl(
-      'p',
-      'upgrade-desc',
-      unlocked ? ch.title : `Encrypted transmission. Extract from Sector 0${ch.reqSector} to unlock this story file.`
-    );
-    body.append(thumb, top, desc);
-    card.appendChild(body);
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'upgrade-btn';
-    if (unlocked) {
-      btn.textContent = 'READ TRANSMISSION ▶';
-      btn.addEventListener('click', () => {
-        audio.unlock();
-        openStoryReader(ch.id);
-      });
-    } else {
-      btn.textContent = `CLEAR SECTOR 0${ch.reqSector} TO UNLOCK`;
-      btn.disabled = true;
-    }
-    card.appendChild(btn);
-    storyGrid.appendChild(card);
-  }
-}
-
 if (btnOpenStory) {
   btnOpenStory.addEventListener('click', () => {
     audio.unlock();
@@ -2710,20 +1739,10 @@ if (btnCloseStory) {
   });
 }
 if (btnStoryBackList) {
-  btnStoryBackList.addEventListener('click', () => {
-    renderStoryArchive();
-  });
+  btnStoryBackList.addEventListener('click', () => renderStoryArchive());
 }
 if (btnStoryNext) {
-  btnStoryNext.addEventListener('click', () => {
-    const unlocked = getUnlockedStoryChapters();
-    const idx = unlocked.findIndex((c) => c.id === activeStoryId);
-    if (idx >= 0 && idx < unlocked.length - 1) {
-      openStoryReader(unlocked[idx + 1].id);
-    } else {
-      renderStoryArchive();
-    }
-  });
+  btnStoryNext.addEventListener('click', () => metaModalsManager.nextStoryChapter());
 }
 
 btnOpenCodex.addEventListener('click', () => {
@@ -2750,198 +1769,6 @@ function openSettingsModal(returnTo) {
   settingsOverlay.classList.remove('hidden');
 }
 
-let selectedWorldObjectId = null;
-let worldObjectContext = 'all';
-
-function markWorldObjectDiscovered(objectId) {
-  if (!VALID_WORLD_OBJECT_IDS.includes(objectId)) return;
-  if (!save.discoveredObjects || typeof save.discoveredObjects !== 'object') {
-    save.discoveredObjects = {};
-  }
-  if (!save.discoveredObjects[objectId]) {
-    save.discoveredObjects[objectId] = true;
-    writeSave(save);
-    if (guideOverlay && !guideOverlay.classList.contains('hidden')) {
-      renderWorldObjectsPanel();
-    }
-  }
-}
-
-function renderWorldObjectsPanel() {
-  if (!worldObjectsGrid) return;
-  const liveRunMap = runState && runState.phase === 'PLAYING' ? runState.map : null;
-  const contextMode = worldObjectContext === 'all' && liveRunMap ? 'live' : worldObjectContext;
-  const items = resolveWorldObjectStates({
-    discoveredObjects: save.discoveredObjects,
-    sectorContext: contextMode,
-    runMap: liveRunMap,
-  });
-
-  if (worldObjLogCount) {
-    worldObjLogCount.textContent = `${getDiscoveredCount(save.discoveredObjects)} / ${VALID_WORLD_OBJECT_IDS.length} LOGGED`;
-  }
-  if (btnWorldCtxAll) {
-    const active = worldObjectContext === 'all';
-    btnWorldCtxAll.classList.toggle('active', active);
-    btnWorldCtxAll.setAttribute('aria-pressed', String(active));
-  }
-  if (btnWorldCtxTraining) {
-    const active = worldObjectContext === 'training';
-    btnWorldCtxTraining.classList.toggle('active', active);
-    btnWorldCtxTraining.setAttribute('aria-pressed', String(active));
-  }
-
-  worldObjectsGrid.replaceChildren();
-  for (const obj of items) {
-    const isExpanded = selectedWorldObjectId === obj.id;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `world-obj-card is-${obj.status}${isExpanded ? ' is-expanded' : ''}`;
-    btn.dataset.objId = obj.id;
-    btn.dataset.status = obj.status;
-    btn.setAttribute('aria-expanded', String(isExpanded));
-
-    const art = createEl('span', 'world-obj-art');
-    const img = document.createElement('img');
-    img.src = obj.icon;
-    img.alt = obj.iconAlt;
-    art.appendChild(img);
-    if (obj.status === 'undiscovered') {
-      const sealed = createEl('span', 'world-obj-sealed-badge', 'CLASSIFIED');
-      sealed.setAttribute('aria-hidden', 'true');
-      art.appendChild(sealed);
-    }
-
-    const body = createEl('span', 'world-obj-body');
-    const meta = createEl('span', 'world-obj-meta');
-    meta.append(
-      createEl('span', 'world-obj-code', obj.code),
-      createEl('span', 'world-obj-status', obj.statusLabel)
-    );
-    const title = createEl('span', 'world-obj-title', obj.name);
-    const desc = createEl(
-      'span',
-      'world-obj-desc',
-      obj.status === 'disabled' ? obj.disabledReason : obj.displayDesc
-    );
-
-    const effectsRow = createEl('span', 'world-obj-effects');
-    obj.effects.forEach((eff, idx) => {
-      if (idx > 0) effectsRow.appendChild(createEl('span', 'spec-sep', '/'));
-      effectsRow.appendChild(createEl('span', '', eff));
-    });
-
-    body.append(meta, title, desc, effectsRow);
-    btn.append(art, body);
-    btn.addEventListener('click', () => {
-      audio.unlock();
-      audio.playClick(true);
-      selectedWorldObjectId = selectedWorldObjectId === obj.id ? null : obj.id;
-      renderWorldObjectsPanel();
-      if (selectedWorldObjectId && worldObjDrawer) {
-        worldObjDrawer.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      }
-    });
-    worldObjectsGrid.appendChild(btn);
-  }
-
-  if (!worldObjDrawer) return;
-  const selected = items.find((o) => o.id === selectedWorldObjectId);
-  if (!selected) {
-    worldObjDrawer.classList.add('hidden');
-    worldObjDrawer.replaceChildren();
-    return;
-  }
-
-  worldObjDrawer.classList.remove('hidden');
-  worldObjDrawer.classList.toggle('is-disabled-drawer', selected.status === 'disabled');
-  worldObjDrawer.replaceChildren();
-
-  const head = createEl('div', 'world-drawer-head');
-  const lead = createEl('div', 'world-drawer-lead');
-  const dArt = createEl('div', 'world-drawer-art');
-  const dImg = document.createElement('img');
-  dImg.src = selected.icon;
-  dImg.alt = selected.iconAlt;
-  dArt.appendChild(dImg);
-
-  const headText = createEl('div');
-  headText.appendChild(createEl('div', 'world-drawer-title', `${selected.code} // ${selected.name}`));
-  const subText =
-    selected.status === 'disabled'
-      ? `${selected.statusLabel} — ${selected.disabledReason}`
-      : selected.status === 'undiscovered'
-        ? 'UNVERIFIED FIELD ENTRY — BRIEFING SPEC UNSEALED'
-        : 'VERIFIED FIELD ENTRY — ACTIVE SECTOR HARDWARE';
-  headText.appendChild(createEl('div', 'world-drawer-sub', subText));
-  lead.append(dArt, headText);
-
-  const actions = createEl('div', 'world-drawer-actions');
-  if (selected.status === 'undiscovered') {
-    const verifyBtn = document.createElement('button');
-    verifyBtn.type = 'button';
-    verifyBtn.className = 'world-drawer-verify';
-    verifyBtn.textContent = 'LOG AS VERIFIED';
-    verifyBtn.addEventListener('click', () => {
-      audio.unlock();
-      audio.playPickup('keycard');
-      markWorldObjectDiscovered(selected.id);
-      renderWorldObjectsPanel();
-    });
-    actions.appendChild(verifyBtn);
-  }
-  const closeDrawerBtn = document.createElement('button');
-  closeDrawerBtn.type = 'button';
-  closeDrawerBtn.className = 'world-drawer-close';
-  closeDrawerBtn.textContent = 'COLLAPSE';
-  closeDrawerBtn.addEventListener('click', () => {
-    selectedWorldObjectId = null;
-    renderWorldObjectsPanel();
-  });
-  actions.appendChild(closeDrawerBtn);
-  head.append(lead, actions);
-
-  const specs = createEl('div', 'world-drawer-specs');
-  const specEntries = [
-    ['INTERACTION', selected.promptSpec],
-    ['OUTPUT / DURATION', selected.outputSpec],
-    ['RISK / COUNTER', selected.riskSpec],
-  ];
-  for (const [label, val] of specEntries) {
-    const cell = createEl('div', 'world-spec-cell');
-    cell.append(createEl('span', '', label), createEl('strong', '', val));
-    specs.appendChild(cell);
-  }
-
-  const note = createEl('p', 'world-drawer-note', selected.tacticalNote);
-  worldObjDrawer.append(head, specs, note);
-}
-
-function switchGuideTab(tab) {
-  tabGuideBasics.classList.toggle('active', tab === 'basics');
-  tabGuideItems.classList.toggle('active', tab === 'items');
-  tabGuideThreats.classList.toggle('active', tab === 'threats');
-  guideBasicsPane.classList.toggle('hidden', tab !== 'basics');
-  guideItemsPane.classList.toggle('hidden', tab !== 'items');
-  guideThreatsPane.classList.toggle('hidden', tab !== 'threats');
-  if (tab === 'items') {
-    renderWorldObjectsPanel();
-  }
-  if (guideScrollBody) {
-    guideScrollBody.scrollTop = 0;
-  }
-}
-
-function openGuideModal(returnTo) {
-  guideReturnTo = returnTo;
-  selectedWorldObjectId = null;
-  worldObjectContext = runState && runState.phase === 'PLAYING' && runState.map?.isTutorial ? 'training' : 'all';
-  switchGuideTab('basics');
-  if (returnTo === 'title') hideAllOverlays();
-  else pauseOverlay.classList.add('hidden');
-  guideOverlay.classList.remove('hidden');
-}
-
 btnOpenGuide.addEventListener('click', () => {
   audio.unlock();
   openGuideModal('title');
@@ -2951,21 +1778,15 @@ tabGuideBasics.addEventListener('click', () => switchGuideTab('basics'));
 tabGuideItems.addEventListener('click', () => switchGuideTab('items'));
 tabGuideThreats.addEventListener('click', () => switchGuideTab('threats'));
 if (btnWorldCtxAll) {
-  btnWorldCtxAll.addEventListener('click', () => {
-    worldObjectContext = 'all';
-    renderWorldObjectsPanel();
-  });
+  btnWorldCtxAll.addEventListener('click', () => worldObjectsManager.setContext('all'));
 }
 if (btnWorldCtxTraining) {
-  btnWorldCtxTraining.addEventListener('click', () => {
-    worldObjectContext = 'training';
-    renderWorldObjectsPanel();
-  });
+  btnWorldCtxTraining.addEventListener('click', () => worldObjectsManager.setContext('training'));
 }
 btnGuideStartTraining.addEventListener('click', () => startSector(0, false));
 btnCloseGuide.addEventListener('click', () => {
   guideOverlay.classList.add('hidden');
-  if (guideReturnTo === 'pause' && runState && runState.phase === 'PLAYING') {
+  if (worldObjectsManager.getGuideReturnTo() === 'pause' && runState && runState.phase === 'PLAYING') {
     pauseOverlay.classList.remove('hidden');
   } else {
     hideAllOverlays();
@@ -2978,7 +1799,7 @@ btnOpenSettings.addEventListener('click', () => openSettingsModal('title'));
 btnPauseSettings.addEventListener('click', () => openSettingsModal('pause'));
 
 setQuality.addEventListener('click', () => {
-  const order = ['high', 'med', 'low'];
+  const order = ['ultra', 'high', 'med', 'low'];
   const next = order[(order.indexOf(save.settings.graphics || 'high') + 1) % order.length];
   save.settings.graphics = next;
   writeSave(save);
@@ -3004,6 +1825,13 @@ if (setMusicVol) {
 if (setRadioComms) {
   setRadioComms.addEventListener('click', () => {
     save.settings.radioComms = save.settings.radioComms === false;
+    writeSave(save);
+    applySettings();
+  });
+}
+if (setTouchControls) {
+  setTouchControls.addEventListener('click', () => {
+    save.settings.touchControls = cycleTouchControlsPref(save.settings.touchControls);
     writeSave(save);
     applySettings();
   });
@@ -3086,4 +1914,27 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 applySettings();
 refreshTitleUI();
 renderWorldObjectsPanel();
+
+const urlParams = new URLSearchParams(window.location.search);
+renderer.devPerfOverlay = urlParams.get('perf') === '1';
+
+// Dev-only performance inspection handle for chrome://inspect and automated profiling
+window.__BLACKOUT_PERF__ = {
+  getSummary: () => perfMonitor.getSummary(),
+  reset: () => perfMonitor.reset(),
+  toggleOverlay: (on) => {
+    renderer.devPerfOverlay = on === undefined ? !renderer.devPerfOverlay : Boolean(on);
+    return renderer.devPerfOverlay;
+  },
+  setQuality: (q) => {
+    renderer.setQuality(q);
+    return renderer.quality;
+  },
+};
+
+if (urlParams.get('autostart') === '1') {
+  const reqSec = Math.max(0, Math.min(8, Number(urlParams.get('sector') || 1) || 1));
+  startSector(reqSec, false);
+}
+
 requestAnimationFrame(tick);

@@ -442,7 +442,11 @@ export function drawArticulatedPlayer(ctx, p, beamActive, time, suitId = 'scaven
   const crouching = Boolean(p.crouching);
   const channeling = Boolean(p.channel);
 
-  const aimYaw = Number.isFinite(p.visualAngle) ? p.visualAngle : p.aimAngle || 0;
+  const aimYaw = Number.isFinite(p.renderVisualAngle)
+    ? p.renderVisualAngle
+    : Number.isFinite(p.visualAngle)
+      ? p.visualAngle
+      : p.renderAngle ?? p.aimAngle ?? 0;
   const moveYaw = moving ? Math.atan2(p.vy, p.vx) : aimYaw;
   // Blend lower-body facing smoothly between walk velocity and aim direction
   const legYaw = moving ? moveYaw : aimYaw;
@@ -899,7 +903,11 @@ export function drawArticulatedPlayer(ctx, p, beamActive, time, suitId = 'scaven
 // === ALL 5 ARTICULATED HORROR MONSTERS ===
 
 function drawStalker(ctx, m, time) {
-  const yaw = Number.isFinite(m.visualAngle) ? m.visualAngle : m.angle || 0;
+  const yaw = Number.isFinite(m.renderVisualAngle)
+    ? m.renderVisualAngle
+    : Number.isFinite(m.visualAngle)
+      ? m.visualAngle
+      : m.renderAngle ?? m.angle ?? 0;
   const chase = m.state === 'CHASE' || m.bashing;
   const speed = chase ? 13.5 : 6.2;
   const phase = time * speed + (m.x + m.y) * 0.03;
@@ -1080,7 +1088,11 @@ function drawStalker(ctx, m, time) {
 }
 
 function drawWatcher(ctx, m, time) {
-  const yaw = Number.isFinite(m.visualAngle) ? m.visualAngle : m.angle || 0;
+  const yaw = Number.isFinite(m.renderVisualAngle)
+    ? m.renderVisualAngle
+    : Number.isFinite(m.visualAngle)
+      ? m.visualAngle
+      : m.renderAngle ?? m.angle ?? 0;
   const chase = m.state === 'CHASE';
   const hover = Math.sin(time * 3.6 + m.x * 0.05) * 4.5;
   const fdx = Math.cos(yaw);
@@ -1322,7 +1334,11 @@ function drawWatcher(ctx, m, time) {
 }
 
 function drawHusk(ctx, m, time) {
-  const yaw = Number.isFinite(m.visualAngle) ? m.visualAngle : m.angle || 0;
+  const yaw = Number.isFinite(m.renderVisualAngle)
+    ? m.renderVisualAngle
+    : Number.isFinite(m.visualAngle)
+      ? m.visualAngle
+      : m.renderAngle ?? m.angle ?? 0;
   const frozen = Boolean(m.frozen || m.stunTimer > 0);
   const waking = m.wakeTimer > 0;
   const phase = frozen ? 0 : time * 15.5 + m.x * 0.04;
@@ -1507,7 +1523,11 @@ function drawHusk(ctx, m, time) {
 }
 
 function drawLurker(ctx, m, time) {
-  const yaw = Number.isFinite(m.visualAngle) ? m.visualAngle : m.angle || 0;
+  const yaw = Number.isFinite(m.renderVisualAngle)
+    ? m.renderVisualAngle
+    : Number.isFinite(m.visualAngle)
+      ? m.visualAngle
+      : m.renderAngle ?? m.angle ?? 0;
 
   // Disguised state: deceptive industrial salvage pod with subtle living pulse tell
   if (m.disguised) {
@@ -1667,7 +1687,11 @@ function drawLurker(ctx, m, time) {
 }
 
 function drawWarden(ctx, m, time) {
-  const yaw = Number.isFinite(m.visualAngle) ? m.visualAngle : m.angle || 0;
+  const yaw = Number.isFinite(m.renderVisualAngle)
+    ? m.renderVisualAngle
+    : Number.isFinite(m.visualAngle)
+      ? m.visualAngle
+      : m.renderAngle ?? m.angle ?? 0;
   const chase = m.state === 'CHASE' || m.bashing;
   const phase = time * (chase ? 9.5 : 4.6) + m.x * 0.02;
   const stride = chase ? 0.48 : 0.28;

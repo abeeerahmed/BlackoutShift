@@ -3,12 +3,27 @@ import { assets } from './assets.js';
 import { getBeamParams } from './entities.js';
 import { GRID_W, GRID_H, TILE, getActiveSegments } from './map.js';
 import { computeFlashlightCone, hasLineOfSight, pointInCone } from './raycast.js';
+import {
+  computeCameraBounds,
+  computeClampedBlitRect,
+  createSpatialGrid,
+  getDprForQuality,
+  getQualityProfile,
+  isInCameraBounds,
+  makeFlashlightConeKey,
+  makeGazeCacheKey,
+  shouldRebuildStaticMapLayer,
+  shouldReuseFlashlightCone,
+  shouldReuseGazeCone,
+} from './renderPerf.js';
+import { computeWaveCrests } from './soundWaves.js';
 import { drawArticulatedMonster, drawArticulatedPlayer } from './spriteEngine.js';
 import {
   getBiomeTextures,
   getFilmGrainCanvas,
   getHazardChevronPattern,
 } from './textures.js';
+import { getCustomizationVisuals } from './customization.js';
 
 export class GameRenderer {
   constructor(canvas) {
@@ -16,10 +31,44 @@ export class GameRenderer {
     this.ctx = canvas.getContext('2d');
     this.darkCanvas = document.createElement('canvas');
     this.darkCtx = this.darkCanvas.getContext('2d');
-    this.darkScale = 0.5;
-    this.quality = 'high';
+    this.exploredCanvas = document.createElement('canvas');
+    this.exploredCtx = this.exploredCanvas.getContext('2d');
+    this._exploredMapRef = null;
+    this._exploredCache = null;
+    this.floorStaticCanvas = document.createElement('canvas');
+    this.floorStaticCtx = this.floorStaticCanvas.getContext('2d');
+    this.wallStaticCanvas = document.createElement('canvas');
+    this.wallStaticCtx = this.wallStaticCanvas.getContext('2d');
+    this._staticMapCache = null;
+    this._playerConeCache = null;
+    this.flareGrid = createSpatialGrid(TILE * 4);
+    this.ceilingGrid = createSpatialGrid(TILE * 4);
+    this.qualityProfile = getQualityProfile('high');
+    this.darkScale = this.qualityProfile.darkScale;
+    this.quality = this.qualityProfile.id;
     this.showFps = false;
+    this.devPerfOverlay = false;
+    this.perfSummary = null;
     this.fpsSmooth = 60;
+    this.frameStats = {
+      quality: this.quality,
+      viewW: 1280,
+      viewH: 720,
+      canvasWidth: 1280,
+      canvasHeight: 720,
+      darkWidth: 640,
+      darkHeight: 360,
+      dpr: 1,
+      darkScale: this.darkScale,
+      visibleMonsters: 0,
+      ySortCount: 0,
+      gradientAllocs: 0,
+      activeLights: 0,
+      particles: 0,
+      flares: 0,
+      smokes: 0,
+      ripples: 0,
+    };
     this.camX = 0;
     this.camY = 0;
     this.camInit = false;
@@ -54,7 +103,7 @@ export class GameRenderer {
   }
 
   resize() {
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.dpr = getDprForQuality(this.quality, window.devicePixelRatio || 1);
     this.viewW = window.innerWidth;
     this.viewH = window.innerHeight;
     const isPortrait = this.viewH > this.viewW;
@@ -66,15 +115,194 @@ export class GameRenderer {
     this.canvas.width = Math.floor(this.viewW * this.dpr);
     this.canvas.height = Math.floor(this.viewH * this.dpr);
 
-    // 0.5x mobile-optimized soft darkness lighting buffer
+    // Quality-scaled soft darkness lighting buffer
     this.darkCanvas.width = Math.max(1, Math.floor(this.viewW * this.darkScale));
     this.darkCanvas.height = Math.max(1, Math.floor(this.viewH * this.darkScale));
   }
 
   setQuality(q) {
-    this.quality = q === 'low' || q === 'med' || q === 'high' ? q : 'high';
-    this.darkScale = this.quality === 'low' ? 0.35 : this.quality === 'med' ? 0.5 : 0.65;
+    const profile = getQualityProfile(q);
+    this.qualityProfile = profile;
+    this.quality = profile.id;
+    this.darkScale = profile.darkScale;
     this.resize();
+  }
+
+  _syncExploredMask(map, gw, gh) {
+    if (
+      this._exploredMapRef !== map ||
+      this.exploredCanvas.width !== gw ||
+      this.exploredCanvas.height !== gh ||
+      !this._exploredCache ||
+      this._exploredCache.length !== gw * gh
+    ) {
+      this._exploredMapRef = map;
+      this.exploredCanvas.width = gw;
+      this.exploredCanvas.height = gh;
+      this.exploredCtx.clearRect(0, 0, gw, gh);
+      this._exploredCache = new Uint8Array(gw * gh);
+    }
+
+    const ectx = this.exploredCtx;
+    ectx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+    for (let ty = 0; ty < gh; ty++) {
+      const rowOffset = ty * gw;
+      for (let tx = 0; tx < gw; tx++) {
+        const idx = rowOffset + tx;
+        if (map.explored[idx] && !this._exploredCache[idx]) {
+          this._exploredCache[idx] = 1;
+          if (map.grid[ty][tx] === 0) {
+            ectx.fillRect(tx, ty, 1, 1);
+          }
+        }
+      }
+    }
+  }
+
+  _syncStaticMapLayers(map, gw, gh, biome, procTex, floorImg, wallTopImg, wallFrontImg) {
+    const mapRevision = map.revision || 0;
+    if (
+      !shouldRebuildStaticMapLayer(
+        this._staticMapCache,
+        map,
+        floorImg,
+        wallTopImg,
+        wallFrontImg,
+        assets.propsSheet,
+        mapRevision
+      )
+    ) {
+      return;
+    }
+
+    const mapW = gw * TILE;
+    const mapH = gh * TILE;
+    this.floorStaticCanvas.width = mapW;
+    this.floorStaticCanvas.height = mapH;
+    this.wallStaticCanvas.width = mapW;
+    this.wallStaticCanvas.height = mapH;
+
+    // 1. Bake static floor tiles, contact shadows, grime decals, and floor-level props
+    const fctx = this.floorStaticCtx;
+    fctx.clearRect(0, 0, mapW, mapH);
+    fctx.imageSmoothingEnabled = false;
+    const floorCellW = floorImg ? Math.max(64, Math.floor(floorImg.width / 4)) : 64;
+    const floorCellH = floorImg ? Math.max(64, Math.floor(floorImg.height / 4)) : 64;
+
+    for (let ty = 0; ty < gh; ty++) {
+      for (let tx = 0; tx < gw; tx++) {
+        if (map.grid[ty][tx] !== 0) continue;
+        const x = tx * TILE;
+        const y = ty * TILE;
+        if (floorImg) {
+          const sx = (tx % 4) * floorCellW;
+          const sy = (ty % 4) * floorCellH;
+          fctx.drawImage(floorImg, sx, sy, floorCellW, floorCellH, x, y, TILE, TILE);
+        } else if (procTex) {
+          fctx.drawImage(procTex.floors[(tx * 7 + ty * 13) & 3], x, y);
+        } else {
+          fctx.fillStyle = (tx + ty) % 2 === 0 ? biome.floorA : biome.floorB;
+          fctx.fillRect(x, y, TILE, TILE);
+        }
+
+        if (ty > 0 && map.grid[ty - 1][tx] === 1) {
+          const sg = fctx.createLinearGradient(x, y, x, y + 16);
+          sg.addColorStop(0, 'rgba(0,0,0,0.58)');
+          sg.addColorStop(1, 'rgba(0,0,0,0)');
+          fctx.fillStyle = sg;
+          fctx.fillRect(x, y, TILE, 16);
+        }
+        fctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+        if (tx > 0 && map.grid[ty][tx - 1] === 1) fctx.fillRect(x, y, 7, TILE);
+        if (tx < gw - 1 && map.grid[ty][tx + 1] === 1) fctx.fillRect(x + TILE - 7, y, 7, TILE);
+      }
+    }
+
+    if (map.decals) {
+      for (const d of map.decals) {
+        fctx.fillStyle = `rgba(0, 0, 0, ${d.alpha})`;
+        fctx.beginPath();
+        fctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+        fctx.fill();
+      }
+    }
+
+    if (map.props) {
+      for (const pr of map.props) {
+        if (pr.kind !== 'blood' && pr.kind !== 'monitor') continue;
+        if (pr.kind === 'blood') {
+          if (!this._drawPropFrame(fctx, 8, pr.x, pr.y, 38, pr.angle)) {
+            fctx.save();
+            fctx.translate(pr.x, pr.y);
+            fctx.rotate(pr.angle);
+            fctx.fillStyle = 'rgba(127, 29, 29, 0.45)';
+            fctx.beginPath();
+            fctx.ellipse(0, 0, 14, 6, 0, 0, Math.PI * 2);
+            fctx.fill();
+            fctx.restore();
+          }
+        } else if (pr.kind === 'monitor') {
+          if (!this._drawPropFrame(fctx, 7, pr.x, pr.y, 30, 0)) {
+            fctx.fillStyle = '#1e293b';
+            fctx.fillRect(pr.x - 10, pr.y - 7, 20, 14);
+          }
+        }
+      }
+    }
+
+    // 2. Bake 2.5D extruded walls, front bulkhead faces, and top bevel rim
+    const wctx = this.wallStaticCtx;
+    wctx.clearRect(0, 0, mapW, mapH);
+    wctx.imageSmoothingEnabled = false;
+    const wallTopCellW = wallTopImg ? Math.max(64, Math.floor(wallTopImg.width / 4)) : 64;
+    const wallTopCellH = wallTopImg ? Math.max(64, Math.floor(wallTopImg.height / 4)) : 64;
+    const wallFrontCellW = wallFrontImg ? Math.max(64, Math.floor(wallFrontImg.width / 4)) : 64;
+    const wallFrontCellH = wallFrontImg ? wallFrontImg.height : 64;
+    const wallFrontDrawH = 22;
+
+    for (let ty = 0; ty < gh; ty++) {
+      for (let tx = 0; tx < gw; tx++) {
+        if (map.grid[ty][tx] !== 1) continue;
+        const x = tx * TILE;
+        const y = ty * TILE;
+        const hasFloorBelow = ty < gh - 1 && map.grid[ty + 1][tx] === 0;
+        if (wallTopImg) {
+          const sx = (tx % 4) * wallTopCellW;
+          const sy = (ty % 4) * wallTopCellH;
+          wctx.drawImage(wallTopImg, sx, sy, wallTopCellW, wallTopCellH, x, y, TILE, TILE);
+          if (hasFloorBelow && wallFrontImg) {
+            const fsx = (tx % 4) * wallFrontCellW;
+            wctx.drawImage(
+              wallFrontImg,
+              fsx,
+              0,
+              wallFrontCellW,
+              wallFrontCellH,
+              x,
+              y + TILE - wallFrontDrawH,
+              TILE,
+              wallFrontDrawH
+            );
+            wctx.fillStyle = 'rgba(226, 232, 240, 0.22)';
+            wctx.fillRect(x, y + TILE - wallFrontDrawH, TILE, 1.5);
+          }
+        } else if (procTex) {
+          wctx.drawImage(procTex.wall, x, y);
+          if (hasFloorBelow && procTex.wallFront) {
+            wctx.drawImage(procTex.wallFront, x, y + TILE - 16);
+          }
+        }
+      }
+    }
+
+    this._staticMapCache = {
+      mapRef: map,
+      mapRevision,
+      floorImg,
+      wallTopImg,
+      wallFrontImg,
+      propsSheet: assets.propsSheet,
+    };
   }
 
   screenToWorld(sx, sy) {
@@ -101,7 +329,10 @@ export class GameRenderer {
     if (this.floatingTexts.length > 24) this.floatingTexts.shift();
   }
 
-  _drawPlayerSprite(ctx, p, beamActive, time, suitId) {
+  _drawPlayerSprite(ctx, p, beamActive, time, suitId, custVis = null) {
+    const px = p.renderX ?? p.x;
+    const py = p.renderY ?? p.y;
+    const pAim = p.renderAngle ?? p.aimAngle ?? 0;
     const speed = Math.hypot(p.vx || 0, p.vy || 0);
     const moving = speed > 8;
     const stride = moving ? Math.sin(p.walkPhase) : 0;
@@ -119,8 +350,8 @@ export class GameRenderer {
     if (p.sprinting && moving && time - this._puffTimer > 0.14) {
       this._puffTimer = time;
       this.footPuffs.push({
-        x: p.x - Math.cos(p.aimAngle) * 10 + (Math.random() - 0.5) * 6,
-        y: p.y + 6 + (Math.random() - 0.5) * 4,
+        x: px - Math.cos(pAim) * 10 + (Math.random() - 0.5) * 6,
+        y: py + 6 + (Math.random() - 0.5) * 4,
         r: 4.5,
         maxR: 13,
         life: 0.38,
@@ -136,7 +367,7 @@ export class GameRenderer {
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.ellipse(p.x, p.y + 5, 21, 11.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(px, py + 5, 21, 11.5, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -145,13 +376,25 @@ export class GameRenderer {
     // Grounded elliptical shadow at player's feet (scales subtly with stride bounce)
     ctx.fillStyle = 'rgba(0, 0, 0, 0.62)';
     ctx.beginPath();
-    ctx.ellipse(p.x, p.y + 7, (p.crouching ? 17 : 15) * (1 - walkBob * 0.025), (p.crouching ? 9 : 7.5), 0, 0, Math.PI * 2);
+    ctx.ellipse(px, py + 7, (p.crouching ? 17 : 15) * (1 - walkBob * 0.025), (p.crouching ? 9 : 7.5), 0, 0, Math.PI * 2);
     ctx.fill();
+
+    // Custom Suit Colorway ground telemetry trim ring (when non-default suit rig equipped)
+    if (custVis?.suit?.color) {
+      ctx.save();
+      ctx.strokeStyle = custVis.suit.trimColor || '#f59e0b';
+      ctx.globalAlpha = 0.52;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(px, py + 6, 17, 9.2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Pixel-art operator sprite sheet (with seamless fallback to articulated rig before load)
     const suitSheet = assets.playerSuits[suitId] || assets.sheets.player;
     ctx.save();
-    ctx.translate(p.x, p.y + 8 - walkBob * 0.35);
+    ctx.translate(px, py + 8 - walkBob * 0.35);
     ctx.rotate(tilt * 0.45);
     if (suitSheet && suitSheet.width >= 768 && suitSheet.height >= 640) {
       const { col, row, flipX } = getPlayerFrame(p, time);
@@ -166,28 +409,57 @@ export class GameRenderer {
     }
     ctx.restore();
 
+    // Subtle Suit Rig color glaze over torso when custom rig tint is active
+    if (custVis?.suit?.color) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = custVis.suit.color;
+      ctx.beginPath();
+      ctx.ellipse(px, py - 14 - walkBob * 0.35, 9.5, 11.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Custom Helmet Visor Optic Glint
+    if (custVis?.visor) {
+      const vx = px + Math.cos(pAim) * 5.2;
+      const vy = py - (p.crouching ? 16 : 24) + Math.sin(pAim) * 2.2 - walkBob * 0.35;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const vg = ctx.createRadialGradient(vx, vy, 0.5, vx, vy, 6.5);
+      vg.addColorStop(0, custVis.visor.core || '#fde68a');
+      vg.addColorStop(0.55, custVis.visor.glow || 'rgba(251,191,36,0.55)');
+      vg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = vg;
+      ctx.beginPath();
+      ctx.arc(vx, vy, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     if (p.invulnTimer > 0) {
       ctx.strokeStyle = `rgba(56, 189, 248, ${0.42 + Math.abs(Math.sin(time * 22)) * 0.55})`;
       ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.ellipse(p.x, p.y - 6, 22, 17, 0, 0, Math.PI * 2);
+      ctx.ellipse(px, py - 6, 22, 17, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
     if (p.carryWeight > 0.14) {
       ctx.fillStyle = p.carryWeight > 0.35 ? '#ef4444' : '#f59e0b';
       ctx.beginPath();
-      ctx.arc(p.x - Math.cos(p.aimAngle) * 10, p.y - 18 - walkBob * 0.5, 3.2, 0, Math.PI * 2);
+      ctx.arc(px - Math.cos(pAim) * 10, py - 18 - walkBob * 0.5, 3.2, 0, Math.PI * 2);
       ctx.fill();
     }
     if (beamActive) {
-      const hx = p.x + Math.cos(p.aimAngle) * 17;
-      const hy = p.y - (p.crouching ? 10 : 17) + Math.sin(p.aimAngle) * 8 - walkBob * 0.4;
+      const hx = px + Math.cos(pAim) * 17;
+      const hy = py - (p.crouching ? 10 : 17) + Math.sin(pAim) * 8 - walkBob * 0.4;
+      const lampMid = custVis?.beam?.lampGlow || 'rgba(253, 224, 130, 0.4)';
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       const lg = ctx.createRadialGradient(hx, hy, 1, hx, hy, p.beamMode === 'high' ? 15 : 11);
-      lg.addColorStop(0, 'rgba(255, 252, 224, 0.94)');
-      lg.addColorStop(0.5, 'rgba(253, 224, 130, 0.4)');
-      lg.addColorStop(1, 'rgba(253, 224, 130, 0)');
+      lg.addColorStop(0, 'rgba(255, 252, 240, 0.94)');
+      lg.addColorStop(0.5, lampMid);
+      lg.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = lg;
       ctx.beginPath();
       ctx.arc(hx, hy, p.beamMode === 'high' ? 15 : 11, 0, Math.PI * 2);
@@ -198,7 +470,10 @@ export class GameRenderer {
   }
 
   _drawMonsterSprite(ctx, m, time) {
-    const hoverBob = m.type === 'watcher' ? Math.sin(time * 3.5 + m.x) * 2.2 : 0;
+    const mx = m.renderX ?? m.x;
+    const my = m.renderY ?? m.y;
+    const mAng = m.renderAngle ?? m.angle ?? 0;
+    const hoverBob = m.type === 'watcher' ? Math.sin(time * 3.5 + mx) * 2.2 : 0;
     const shakeX =
       (m.type === 'husk' || m.type === 'lurker') && m.wakeTimer > 0
         ? (Math.random() - 0.5) * 4.5
@@ -239,46 +514,63 @@ export class GameRenderer {
     ctx.save();
     ctx.fillStyle = m.type === 'watcher' ? 'rgba(20, 6, 36, 0.52)' : 'rgba(0, 0, 0, 0.62)';
     ctx.beginPath();
-    ctx.ellipse(m.x, m.y + 7, m.radius + 5, (m.radius + 3) * 0.55, 0, 0, Math.PI * 2);
+    ctx.ellipse(mx, my + 7, m.radius + 5, (m.radius + 3) * 0.55, 0, 0, Math.PI * 2);
     ctx.fill();
 
     if (m.type === 'warden') {
-      const wPulse = 0.5 + 0.5 * Math.sin(time * 8);
-      ctx.strokeStyle = `rgba(244, 63, 94, ${0.45 + 0.45 * wPulse})`;
-      ctx.lineWidth = 2.4;
+      const wPulse = 0.5 + 0.5 * Math.sin(time * (m.overdrive ? 14 : 8));
+      ctx.strokeStyle = m.overdrive
+        ? `rgba(251, 113, 133, ${0.65 + 0.35 * wPulse})`
+        : `rgba(244, 63, 94, ${0.45 + 0.45 * wPulse})`;
+      ctx.lineWidth = m.overdrive ? 3.2 : 2.4;
       ctx.beginPath();
-      ctx.ellipse(m.x, m.y + 5, m.radius + 12 + wPulse * 4, (m.radius + 9) * 0.62, 0, 0, Math.PI * 2);
+      ctx.ellipse(mx, my + 5, m.radius + 12 + wPulse * (m.overdrive ? 7 : 4), (m.radius + 9) * 0.62, 0, 0, Math.PI * 2);
       ctx.stroke();
+    } else if (m.isRareVariant) {
+      const vPulse = 0.5 + 0.5 * Math.sin(time * 9 + mx);
+      ctx.save();
+      ctx.strokeStyle = m.variantTint || '#fbbf24';
+      ctx.globalAlpha = 0.55 + vPulse * 0.35;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(mx, my + 5, m.radius + 11 + vPulse * 3, (m.radius + 7) * 0.62, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = m.variantAura || 'rgba(251, 191, 36, 0.25)';
+      ctx.globalAlpha = 0.28 + vPulse * 0.14;
+      ctx.beginPath();
+      ctx.ellipse(mx, my + 5, m.radius + 9, (m.radius + 6) * 0.58, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     } else if (m.type === 'stalker' && m.state === 'CHASE') {
       ctx.fillStyle = 'rgba(239, 68, 68, 0.24)';
       ctx.beginPath();
-      ctx.ellipse(m.x, m.y + 4, m.radius + 11, (m.radius + 8) * 0.65, 0, 0, Math.PI * 2);
+      ctx.ellipse(mx, my + 4, m.radius + 11, (m.radius + 8) * 0.65, 0, 0, Math.PI * 2);
       ctx.fill();
     } else if (m.type === 'watcher') {
       ctx.strokeStyle = 'rgba(192, 132, 252, 0.52)';
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.ellipse(m.x, m.y + 5, m.radius + 8 + Math.sin(time * 9) * 2, (m.radius + 5) * 0.58, 0, 0, Math.PI * 2);
+      ctx.ellipse(mx, my + 5, m.radius + 8 + Math.sin(time * 9) * 2, (m.radius + 5) * 0.58, 0, 0, Math.PI * 2);
       ctx.stroke();
     } else if (m.type === 'husk' && m.frozen) {
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.ellipse(m.x, m.y + 5, m.radius + 7, (m.radius + 5) * 0.6, 0, 0, Math.PI * 2);
+      ctx.ellipse(mx, my + 5, m.radius + 7, (m.radius + 5) * 0.6, 0, 0, Math.PI * 2);
       ctx.stroke();
     } else if (m.type === 'lurker' && !m.disguised) {
       ctx.strokeStyle = 'rgba(245, 158, 11, 0.68)';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.ellipse(m.x, m.y + 5, m.radius + 9, (m.radius + 6) * 0.6, 0, 0, Math.PI * 2);
+      ctx.ellipse(mx, my + 5, m.radius + 9, (m.radius + 6) * 0.6, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    const chasePulse = m.state === 'CHASE' && m.stunTimer <= 0 && !m.frozen ? Math.sin(time * 13 + m.x) : 0;
+    const chasePulse = m.state === 'CHASE' && m.stunTimer <= 0 && !m.frozen ? Math.sin(time * 13 + mx) : 0;
     const mScaleX = 1 - Math.abs(chasePulse) * 0.035;
     const mScaleY = 1 + Math.abs(chasePulse) * 0.05;
-    const mTilt = m.state === 'CHASE' && m.stunTimer <= 0 && !m.frozen ? Math.cos(m.angle || 0) * 0.06 : 0;
-    ctx.translate(m.x + shakeX, m.y + 8 + hoverBob + lungeY - Math.abs(chasePulse) * 1.8);
+    const mTilt = m.state === 'CHASE' && m.stunTimer <= 0 && !m.frozen ? Math.cos(mAng) * 0.06 : 0;
+    ctx.translate(mx + shakeX, my + 8 + hoverBob + lungeY - Math.abs(chasePulse) * 1.8);
     ctx.rotate(mTilt);
 
     if (usePixelSheet) {
@@ -429,7 +721,7 @@ export class GameRenderer {
     }
     let tx = pr.target.x;
     let ty = pr.target.y;
-    if (pr.kind === 'call_lift' || pr.kind === 'quota_locked') {
+    if (pr.kind === 'call_lift' || pr.kind === 'quota_locked' || pr.kind === 'boss_locked') {
       tx = pr.target.consoleX;
       ty = pr.target.consoleY;
     }
@@ -441,6 +733,21 @@ export class GameRenderer {
     else if (pr.kind === 'keycard') {
       shortTag = 'KEYCARD';
       ringCol = '#fbbf24';
+    } else if (pr.kind === 'document') {
+      shortTag = `INTEL ${pr.target.code || ''}`.trim();
+      ringCol = '#38bdf8';
+    } else if (pr.kind === 'objective_node') {
+      shortTag = state.facilityObjective?.promptVerb || 'OBJECTIVE';
+      ringCol = state.facilityObjective?.accent || '#38bdf8';
+    } else if (pr.kind === 'secret_wall') {
+      shortTag = 'BREACH WALL';
+      ringCol = '#fbbf24';
+    } else if (pr.kind === 'boss_pylon') {
+      shortTag = 'ARM PYLON';
+      ringCol = '#38bdf8';
+    } else if (pr.kind === 'boss_locked') {
+      shortTag = 'ARM 1 PYLON';
+      ringCol = '#f43f5e';
     } else if (pr.kind === 'trap') {
       shortTag = `DISARM +$${state.stats?.trapScrapBonus || 45}`;
       ringCol = '#4ade80';
@@ -534,10 +841,39 @@ export class GameRenderer {
       ctx.fillRect(mx + map.breaker.tx * cell, my + map.breaker.ty * cell, cell, cell);
     }
 
+    // Facility Objective Nodes (pulsing beacons on minimap)
+    if (map.objectiveNodes) {
+      for (const node of map.objectiveNodes) {
+        if (node.completed) continue;
+        ctx.fillStyle = node.accent || '#38bdf8';
+        ctx.fillRect(mx + node.tx * cell - 0.5, my + node.ty * cell - 0.5, cell + 1, cell + 1);
+      }
+    }
+
+    // Boss Containment Pylons (always visible on Boss sectors for tactical kiting)
+    if (map.bossPylons) {
+      for (const pylon of map.bossPylons) {
+        if (pylon.discharged) continue;
+        ctx.fillStyle = pylon.armed ? '#38bdf8' : '#fbbf24';
+        ctx.fillRect(mx + pylon.tx * cell - 0.5, my + pylon.ty * cell - 0.5, cell + 1, cell + 1);
+      }
+    }
+
+    // Hidden Lore Documents when explored or revealed by CCTV
+    if (map.documents) {
+      ctx.fillStyle = '#38bdf8';
+      for (const doc of map.documents) {
+        if (doc.collected) continue;
+        if (state.cctvRevealTimer > 0 || map.explored[doc.ty * gw + doc.tx]) {
+          ctx.fillRect(mx + doc.tx * cell, my + doc.ty * cell, cell, cell);
+        }
+      }
+    }
+
     if (state.cctvRevealTimer > 0) {
       ctx.fillStyle = '#fbbf24';
       for (const item of map.loot) {
-        if (item.collected) continue;
+        if (item.collected || item.inSecretRoom) continue;
         ctx.fillRect(mx + (item.x / TILE) * cell - 1, my + (item.y / TILE) * cell - 1, 2.6, 2.6);
       }
       if (map.keycards) {
@@ -552,13 +888,16 @@ export class GameRenderer {
     for (const m of state.monsters) {
       if (m.pingTimer <= 0) continue;
       ctx.fillStyle =
-        m.type === 'stalker'
+        m.variantTint ||
+        (m.type === 'stalker'
           ? '#ef4444'
           : m.type === 'husk'
             ? '#ffffff'
             : m.type === 'lurker'
               ? '#f59e0b'
-              : '#c084fc';
+              : m.type === 'warden'
+                ? '#f43f5e'
+                : '#c084fc');
       ctx.beginPath();
       ctx.arc(mx + (m.x / TILE) * cell, my + (m.y / TILE) * cell, 2.4, 0, Math.PI * 2);
       ctx.fill();
@@ -677,16 +1016,21 @@ export class GameRenderer {
     const floorImg = assets.floors[biome.id];
     const wallTopImg = assets.wallsTop[biome.id];
     const wallFrontImg = assets.wallsFront[biome.id];
+    const custVis = getCustomizationVisuals(state.customization);
 
     const viewWorldW = this.viewW / this.zoom;
     const viewWorldH = this.viewH / this.zoom;
     const isPortrait = this.viewH > this.viewW;
     const camAnchorY = isPortrait ? 0.42 : 0.5;
 
-    const leadX = p.hidingLocker ? 0 : Math.cos(p.aimAngle) * 46;
-    const leadY = p.hidingLocker ? 0 : Math.sin(p.aimAngle) * 46;
-    const targetCamX = p.x + leadX - viewWorldW * 0.5;
-    const targetCamY = p.y + leadY - viewWorldH * camAnchorY;
+    const px = p.renderX ?? p.x;
+    const py = p.renderY ?? p.y;
+    const pAim = p.renderAngle ?? p.aimAngle ?? 0;
+
+    const leadX = p.hidingLocker ? 0 : Math.cos(pAim) * 46;
+    const leadY = p.hidingLocker ? 0 : Math.sin(pAim) * 46;
+    const targetCamX = px + leadX - viewWorldW * 0.5;
+    const targetCamY = py + leadY - viewWorldH * camAnchorY;
     if (!this.camInit) {
       this.camX = targetCamX;
       this.camY = targetCamY;
@@ -710,75 +1054,34 @@ export class GameRenderer {
     ctx.scale(this.zoom, this.zoom);
     ctx.translate(ox, oy);
 
-    const startTx = Math.max(0, Math.floor((this.camX - 64) / TILE));
-    const endTx = Math.min(gw - 1, Math.ceil((this.camX + viewWorldW + 64) / TILE));
-    const startTy = Math.max(0, Math.floor((this.camY - 64) / TILE));
-    const endTy = Math.min(gh - 1, Math.ceil((this.camY + viewWorldH + 64) / TILE));
+    const camBounds = computeCameraBounds(this.camX, this.camY, viewWorldW, viewWorldH, 72);
+    this._syncStaticMapLayers(map, gw, gh, biome, procTex, floorImg, wallTopImg, wallFrontImg);
+    const blitRect = computeClampedBlitRect(
+      this.camX,
+      this.camY,
+      viewWorldW,
+      viewWorldH,
+      gw * TILE,
+      gh * TILE,
+      64
+    );
 
-    // Crisp Pixel-Art Environment Floors + Contact Shadows
-    const floorCellW = floorImg ? Math.max(64, Math.floor(floorImg.width / 4)) : 64;
-    const floorCellH = floorImg ? Math.max(64, Math.floor(floorImg.height / 4)) : 64;
-    const prevFloorSmooth = ctx.imageSmoothingEnabled;
-    ctx.imageSmoothingEnabled = false;
-    for (let ty = startTy; ty <= endTy; ty++) {
-      for (let tx = startTx; tx <= endTx; tx++) {
-        if (map.grid[ty][tx] === 0) {
-          const x = tx * TILE;
-          const y = ty * TILE;
-          if (floorImg) {
-            const sx = (tx % 4) * floorCellW;
-            const sy = (ty % 4) * floorCellH;
-            ctx.drawImage(floorImg, sx, sy, floorCellW, floorCellH, x, y, TILE, TILE);
-          } else if (procTex) {
-            ctx.drawImage(procTex.floors[(tx * 7 + ty * 13) & 3], x, y);
-          } else {
-            ctx.fillStyle = (tx + ty) % 2 === 0 ? biome.floorA : biome.floorB;
-            ctx.fillRect(x, y, TILE, TILE);
-          }
-
-          if (ty > 0 && map.grid[ty - 1][tx] === 1) {
-            const sg = ctx.createLinearGradient(x, y, x, y + 16);
-            sg.addColorStop(0, 'rgba(0,0,0,0.58)');
-            sg.addColorStop(1, 'rgba(0,0,0,0)');
-            ctx.fillStyle = sg;
-            ctx.fillRect(x, y, TILE, 16);
-          }
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-          if (tx > 0 && map.grid[ty][tx - 1] === 1) ctx.fillRect(x, y, 7, TILE);
-          if (tx < gw - 1 && map.grid[ty][tx + 1] === 1) ctx.fillRect(x + TILE - 7, y, 7, TILE);
-        }
-      }
-    }
-    ctx.imageSmoothingEnabled = prevFloorSmooth;
-
-    for (const d of map.decals) {
-      ctx.fillStyle = `rgba(0, 0, 0, ${d.alpha})`;
-      ctx.beginPath();
-      ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Storytelling Floor Decals & Grounded Monitor Props
-    if (map.props) {
-      for (const pr of map.props) {
-        if (pr.kind === 'blood') {
-          if (!this._drawPropFrame(ctx, 8, pr.x, pr.y, 38, pr.angle)) {
-            ctx.save();
-            ctx.translate(pr.x, pr.y);
-            ctx.rotate(pr.angle);
-            ctx.fillStyle = 'rgba(127, 29, 29, 0.45)';
-            ctx.beginPath();
-            ctx.ellipse(0, 0, 14, 6, 0, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-          }
-        } else if (pr.kind === 'monitor') {
-          if (!this._drawPropFrame(ctx, 7, pr.x, pr.y, 30, 0)) {
-            ctx.fillStyle = '#1e293b';
-            ctx.fillRect(pr.x - 10, pr.y - 7, 20, 14);
-          }
-        }
-      }
+    // Pre-baked Static Floor, Contact Shadows, Decals & Floor Props (single cropped blit)
+    if (blitRect.sw > 0 && blitRect.sh > 0) {
+      const prevFloorSmooth = ctx.imageSmoothingEnabled;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(
+        this.floorStaticCanvas,
+        blitRect.sx,
+        blitRect.sy,
+        blitRect.sw,
+        blitRect.sh,
+        blitRect.sx,
+        blitRect.sy,
+        blitRect.sw,
+        blitRect.sh
+      );
+      ctx.imageSmoothingEnabled = prevFloorSmooth;
     }
 
     if (this.footPuffs.length > 0) {
@@ -789,6 +1092,7 @@ export class GameRenderer {
           this.footPuffs.splice(i, 1);
           continue;
         }
+        if (!isInCameraBounds(pf.x, pf.y, pf.maxR, camBounds)) continue;
         const prog = 1 - pf.life / pf.maxLife;
         const rad = pf.r + (pf.maxR - pf.r) * prog;
         ctx.save();
@@ -803,6 +1107,7 @@ export class GameRenderer {
 
     if (state.footprints) {
       for (const fp of state.footprints) {
+        if (!isInCameraBounds(fp.x, fp.y, 8, camBounds)) continue;
         ctx.save();
         ctx.globalAlpha = Math.max(0, (fp.life / fp.maxLife) * 0.48);
         ctx.translate(fp.x, fp.y);
@@ -817,6 +1122,7 @@ export class GameRenderer {
     // Sound Hazards (PNG Sprites)
     if (map.hazards) {
       for (const h of map.hazards) {
+        if (!isInCameraBounds(h.x, h.y, h.r + 8, camBounds)) continue;
         if (h.type === 'glass') {
           if (!this._drawPropFrame(ctx, 4, h.x, h.y, h.r * 2.1, h.id)) {
             ctx.fillStyle = 'rgba(226, 232, 240, 0.45)';
@@ -863,6 +1169,7 @@ export class GameRenderer {
     // Steam Vents (3D Grate + Animated Volumetric Steam Plumes)
     if (map.steamVents) {
       for (const v of map.steamVents) {
+        if (!isInCameraBounds(v.x, v.y, v.r + 18, camBounds)) continue;
         if (!this._drawPropFrame(ctx, 6, v.x, v.y, 30, 0)) {
           ctx.fillStyle = '#0f172a';
           ctx.strokeStyle = '#475569';
@@ -934,11 +1241,13 @@ export class GameRenderer {
 
     ctx.fillStyle = state.extraction.active && state.extraction.stage === 'OPEN'
       ? '#4ade80'
-      : 'rgba(255,255,255,0.78)';
+      : state.bossLockdown?.active
+        ? '#fb7185'
+        : 'rgba(255,255,255,0.78)';
     ctx.font = '700 10px Consolas, monospace';
     ctx.textAlign = 'center';
     const liftLabel = !state.extraction.active
-      ? 'EXTRACTION LIFT'
+      ? (state.bossLockdown?.active ? 'LOCKDOWN: ARM PYLON' : 'EXTRACTION LIFT')
       : state.extraction.stage === 'OPEN'
         ? 'BOARD LIFT NOW!'
         : `HOLD BAY ${state.extraction.timer.toFixed(1)}s`;
@@ -977,7 +1286,7 @@ export class GameRenderer {
     // Smooth Sliding Blast Doors (Dedicated Horizontal Frame 1 / Vertical Frame 9 3D Sprites)
     if (map.doors) {
       for (const d of map.doors) {
-        if (d.broken) continue;
+        if (d.broken || !isInCameraBounds(d.x, d.y, TILE, camBounds)) continue;
         ctx.save();
         ctx.translate(d.x, d.y);
         const slideDist = d.openAnim * (TILE * 0.72);
@@ -1005,12 +1314,14 @@ export class GameRenderer {
       }
     }
 
-    // Loot & Batteries
+    // Loot & Batteries (camera-culled)
     for (const item of map.loot) {
-      if (!item.collected) this._drawLootItem(ctx, item, state.time);
+      if (!item.collected && isInCameraBounds(item.x, item.y, item.radius * 2.5, camBounds)) {
+        this._drawLootItem(ctx, item, state.time);
+      }
     }
     for (const bat of map.batteries) {
-      if (bat.collected) continue;
+      if (bat.collected || !isInCameraBounds(bat.x, bat.y, 16, camBounds)) continue;
       if (assets.itemsSheet) {
         ctx.save();
         ctx.translate(bat.x, bat.y);
@@ -1029,7 +1340,7 @@ export class GameRenderer {
 
     if (map.keycards) {
       for (const kc of map.keycards) {
-        if (kc.collected) continue;
+        if (kc.collected || !isInCameraBounds(kc.x, kc.y, 16, camBounds)) continue;
         const kPulse = 1 + Math.sin(state.time * 6) * 0.08;
         ctx.save();
         ctx.translate(kc.x, kc.y);
@@ -1046,7 +1357,7 @@ export class GameRenderer {
 
     if (map.traps) {
       for (const tr of map.traps) {
-        if (!tr.armed) continue;
+        if (!tr.armed || !isInCameraBounds(tr.x, tr.y, 20, camBounds)) continue;
         this._drawPropFrame(ctx, 11, tr.x, tr.y, 26, 0);
         ctx.strokeStyle = `rgba(239, 68, 68, ${0.38 + Math.sin(state.time * 10 + tr.x) * 0.25})`;
         ctx.lineWidth = 1.4;
@@ -1058,6 +1369,7 @@ export class GameRenderer {
 
     if (state.sensors) {
       for (const s of state.sensors) {
+        if (!isInCameraBounds(s.x, s.y, 60, camBounds)) continue;
         this._drawPropFrame(ctx, 12, s.x, s.y, 24, 0);
         const pulse = (state.time * 2.2) % 1;
         ctx.strokeStyle = `rgba(34, 211, 238, ${(1 - pulse) * 0.55})`;
@@ -1068,55 +1380,108 @@ export class GameRenderer {
       }
     }
 
-    // 2.5D Extruded Pixel-Art Biome Walls + Detailed Front Bulkhead Faces + Beveled Top Rim
-    const wallTopCellW = wallTopImg ? Math.max(64, Math.floor(wallTopImg.width / 4)) : 64;
-    const wallTopCellH = wallTopImg ? Math.max(64, Math.floor(wallTopImg.height / 4)) : 64;
-    const wallFrontCellW = wallFrontImg ? Math.max(64, Math.floor(wallFrontImg.width / 4)) : 64;
-    const wallFrontCellH = wallFrontImg ? wallFrontImg.height : 64;
-    const wallFrontDrawH = 22;
-    const prevWallSmooth = ctx.imageSmoothingEnabled;
-    ctx.imageSmoothingEnabled = false;
-    for (let ty = startTy; ty <= endTy; ty++) {
-      for (let tx = startTx; tx <= endTx; tx++) {
-        if (map.grid[ty][tx] === 1) {
-          const x = tx * TILE;
-          const y = ty * TILE;
-          const hasFloorBelow = ty < gh - 1 && map.grid[ty + 1][tx] === 0;
-          if (wallTopImg) {
-            const sx = (tx % 4) * wallTopCellW;
-            const sy = (ty % 4) * wallTopCellH;
-            ctx.drawImage(wallTopImg, sx, sy, wallTopCellW, wallTopCellH, x, y, TILE, TILE);
-            if (hasFloorBelow && wallFrontImg) {
-              const fsx = (tx % 4) * wallFrontCellW;
-              ctx.drawImage(wallFrontImg, fsx, 0, wallFrontCellW, wallFrontCellH, x, y + TILE - wallFrontDrawH, TILE, wallFrontDrawH);
-              // Crisp architectural rim bevel where wall roof meets bulkhead face
-              ctx.fillStyle = 'rgba(226, 232, 240, 0.22)';
-              ctx.fillRect(x, y + TILE - wallFrontDrawH, TILE, 1.5);
-            }
-          } else if (procTex) {
-            ctx.drawImage(procTex.wall, x, y);
-            if (hasFloorBelow && procTex.wallFront) {
-              ctx.drawImage(procTex.wallFront, x, y + TILE - 16);
-            }
-          }
-        }
+    // Hidden Lore Documents on Floor
+    if (map.documents) {
+      for (const doc of map.documents) {
+        if (doc.collected || !isInCameraBounds(doc.x, doc.y, 18, camBounds)) continue;
+        const dPulse = 0.72 + 0.28 * Math.sin(state.time * 5 + doc.tx);
+        ctx.save();
+        ctx.translate(doc.x, doc.y);
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = `rgba(56, 189, 248, ${dPulse})`;
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(-7, -9, 14, 18);
+        ctx.strokeRect(-7, -9, 14, 18);
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(-4, -5, 8, 1.5);
+        ctx.fillRect(-4, -1.5, 6, 1.5);
+        ctx.fillRect(-4, 2, 7, 1.5);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(2, -8, 4, 4);
+        ctx.restore();
       }
     }
-    ctx.imageSmoothingEnabled = prevWallSmooth;
 
-    // Drifting Atmospheric Mist
-    for (const mc of this.mistClouds) {
-      const mx = (mc.x + state.time * mc.vx) % map.width;
-      const mg = ctx.createRadialGradient(mx, mc.y, 10, mx, mc.y, mc.r);
-      mg.addColorStop(0, `rgba(148, 163, 184, ${mc.a})`);
-      mg.addColorStop(1, 'rgba(148, 163, 184, 0)');
-      ctx.fillStyle = mg;
-      ctx.beginPath();
-      ctx.arc(mx, mc.y, mc.r, 0, Math.PI * 2);
-      ctx.fill();
+    // Armed Boss Containment Pylon Floor Arc Fields
+    if (map.bossPylons) {
+      for (const pylon of map.bossPylons) {
+        if (!pylon.armed || pylon.discharged || !isInCameraBounds(pylon.x, pylon.y, pylon.radius + 16, camBounds)) continue;
+        const aPulse = 0.5 + 0.5 * Math.sin(state.time * 10 + pylon.id);
+        ctx.save();
+        ctx.strokeStyle = `rgba(56, 189, 248, ${0.42 + aPulse * 0.42})`;
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.arc(pylon.x, pylon.y, pylon.radius || 138, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = `rgba(56, 189, 248, ${0.06 + aPulse * 0.05})`;
+        ctx.beginPath();
+        ctx.arc(pylon.x, pylon.y, pylon.radius || 138, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
-    // Flashlight Cone
+    // Pre-baked 2.5D Extruded Pixel-Art Biome Walls + Front Bulkhead Faces (single cropped blit)
+    if (blitRect.sw > 0 && blitRect.sh > 0) {
+      const prevWallSmooth = ctx.imageSmoothingEnabled;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(
+        this.wallStaticCanvas,
+        blitRect.sx,
+        blitRect.sy,
+        blitRect.sw,
+        blitRect.sh,
+        blitRect.sx,
+        blitRect.sy,
+        blitRect.sw,
+        blitRect.sh
+      );
+      ctx.imageSmoothingEnabled = prevWallSmooth;
+    }
+
+    // Hairline Cracked Secret Bulkhead Overlay (subtle visual tell under beam or proximity)
+    if (map.secretWalls) {
+      for (const sw of map.secretWalls) {
+        if (sw.breached || !isInCameraBounds(sw.x, sw.y, TILE, camBounds)) continue;
+        const wx = sw.tx * TILE;
+        const wy = sw.ty * TILE;
+        const glint = 0.35 + 0.3 * Math.sin(state.time * 4.5 + sw.tx);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(2, 6, 14, 0.85)';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(wx + 8, wy + 7);
+        ctx.lineTo(wx + 20, wy + 18);
+        ctx.lineTo(wx + 16, wy + 31);
+        ctx.lineTo(wx + 32, wy + 40);
+        ctx.moveTo(wx + 20, wy + 18);
+        ctx.lineTo(wx + 37, wy + 13);
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(251, 191, 36, ${glint})`;
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Drifting Atmospheric Mist (profile + camera-culled)
+    if (this.qualityProfile.allowMist && this.fpsSmooth >= 26) {
+      for (const mc of this.mistClouds) {
+        const mx = (mc.x + state.time * mc.vx) % map.width;
+        if (!isInCameraBounds(mx, mc.y, mc.r, camBounds)) continue;
+        const mg = ctx.createRadialGradient(mx, mc.y, 10, mx, mc.y, mc.r);
+        mg.addColorStop(0, `rgba(148, 163, 184, ${mc.a})`);
+        mg.addColorStop(1, 'rgba(148, 163, 184, 0)');
+        ctx.fillStyle = mg;
+        ctx.beginPath();
+        ctx.arc(mx, mc.y, mc.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Flashlight Cone (cached while player pose, beam params, and segments are unchanged)
     const envFlic = state.envBeamFlicker || 0;
     const flickerNoise =
       state.watcherFlicker > 0.15 && Math.random() < state.watcherFlicker * 0.45
@@ -1133,37 +1498,58 @@ export class GameRenderer {
     const effectiveHalfAngle = beamParams.halfAngle;
     const pMoveSpd = Math.hypot(p.vx || 0, p.vy || 0);
     const beamSway = pMoveSpd > 12 && !p.crouching ? Math.sin(p.walkPhase) * (p.sprinting ? 0.026 : 0.014) : 0;
-    const coneVerts = beamActive
-      ? computeFlashlightCone(
-          p.x,
-          p.y,
-          p.aimAngle + beamSway,
+    let coneVerts = null;
+    if (beamActive) {
+      const coneAngle = pAim + beamSway;
+      if (
+        shouldReuseFlashlightCone(
+          this._playerConeCache,
+          px,
+          py,
+          coneAngle,
           effectiveHalfAngle,
           effectiveRange,
           activeSegs
         )
-      : null;
+      ) {
+        coneVerts = this._playerConeCache.verts;
+      } else {
+        coneVerts = computeFlashlightCone(
+          px,
+          py,
+          coneAngle,
+          effectiveHalfAngle,
+          effectiveRange,
+          activeSegs
+        );
+        this._playerConeCache = {
+          key: makeFlashlightConeKey(px, py, coneAngle, effectiveHalfAngle, effectiveRange),
+          segsRef: activeSegs,
+          verts: coneVerts,
+        };
+      }
+    }
 
-    // 2.5D Y-Sorted Upright Actors & Props (Crates, Lockers, Breaker, Monsters, Player)
+    // 2.5D Y-Sorted Upright Actors & Props (Crates, Lockers, Breaker, Monsters, Player — culled before sort)
     const yDrawList = [];
 
     if (map.props) {
       for (const pr of map.props) {
-        if (pr.kind === 'crate') {
-          yDrawList.push({
-            y: pr.y,
-            draw: () => {
-              if (!this._drawPropFrame(ctx, 3, pr.x, pr.y, 36, 0)) {
-                ctx.fillStyle = '#44403c';
-                ctx.fillRect(pr.x - 10, pr.y - 10, 20, 20);
-              }
-            },
-          });
-        }
+        if (pr.kind !== 'crate') continue;
+        if (!isInCameraBounds(pr.x, pr.y, 28, camBounds)) continue;
+        yDrawList.push({
+          y: pr.y,
+          draw: () => {
+            if (!this._drawPropFrame(ctx, 3, pr.x, pr.y, 36, 0)) {
+              ctx.fillStyle = '#44403c';
+              ctx.fillRect(pr.x - 10, pr.y - 10, 20, 20);
+            }
+          },
+        });
       }
     }
 
-    if (map.breaker) {
+    if (map.breaker && isInCameraBounds(map.breaker.x, map.breaker.y, 30, camBounds)) {
       const brk = map.breaker;
       yDrawList.push({
         y: brk.y,
@@ -1188,6 +1574,7 @@ export class GameRenderer {
 
     if (map.terminals) {
       for (const tm of map.terminals) {
+        if (!isInCameraBounds(tm.x, tm.y, 30, camBounds)) continue;
         yDrawList.push({
           y: tm.y,
           draw: () => {
@@ -1211,6 +1598,7 @@ export class GameRenderer {
     }
 
     for (const l of map.lockers) {
+      if (!isInCameraBounds(l.x, l.y, 32, camBounds)) continue;
       yDrawList.push({
         y: l.y,
         draw: () => {
@@ -1233,40 +1621,154 @@ export class GameRenderer {
       });
     }
 
-    // Visibility-gated Monsters (includes Ceiling Light reveal + Watcher Gaze Cone)
+    // Facility Objective Nodes (Y-Sorted Industrial Consoles / Relays / Prototype Cases)
+    if (map.objectiveNodes) {
+      for (const node of map.objectiveNodes) {
+        if (!isInCameraBounds(node.x, node.y, 34, camBounds)) continue;
+        yDrawList.push({
+          y: node.y,
+          draw: () => {
+            const col = node.completed ? '#4ade80' : node.accent || '#38bdf8';
+            const pulse = 0.65 + 0.35 * Math.sin(state.time * 6 + node.id);
+            ctx.save();
+            ctx.translate(node.x, node.y);
+            ctx.fillStyle = '#0f172a';
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 2;
+            ctx.fillRect(-12, -16, 24, 24);
+            ctx.strokeRect(-12, -16, 24, 24);
+            ctx.fillStyle = '#1e293b';
+            ctx.fillRect(-8, -12, 16, 8);
+            ctx.fillStyle = col;
+            ctx.globalAlpha = node.completed ? 0.9 : pulse;
+            ctx.beginPath();
+            ctx.arc(0, -8, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+            if (!node.completed) {
+              ctx.globalAlpha = 0.7 * pulse;
+              ctx.strokeStyle = col;
+              ctx.lineWidth = 1.6;
+              ctx.beginPath();
+              ctx.moveTo(0, -28);
+              ctx.lineTo(6, -22);
+              ctx.lineTo(0, -16);
+              ctx.lineTo(-6, -22);
+              ctx.closePath();
+              ctx.stroke();
+            }
+            ctx.restore();
+          },
+        });
+      }
+    }
+
+    // Boss Containment Overload Pylons (Y-Sorted High-Voltage Coils)
+    if (map.bossPylons) {
+      for (const pylon of map.bossPylons) {
+        if (!isInCameraBounds(pylon.x, pylon.y, 38, camBounds)) continue;
+        yDrawList.push({
+          y: pylon.y,
+          draw: () => {
+            const col = pylon.discharged ? '#475569' : pylon.armed ? '#38bdf8' : '#fbbf24';
+            ctx.save();
+            ctx.translate(pylon.x, pylon.y);
+            ctx.fillStyle = '#111827';
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(0, 0, 12, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#1e293b';
+            ctx.fillRect(-5, -22, 10, 22);
+            ctx.strokeRect(-5, -22, 10, 22);
+            ctx.fillStyle = col;
+            ctx.beginPath();
+            ctx.arc(0, -23, pylon.armed ? 5.2 + Math.sin(state.time * 16) * 1.2 : 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          },
+        });
+      }
+    }
+
+    // Populate spatial hash grids once per frame for O(1) light proximity queries
+    this.flareGrid.clear();
+    for (const f of state.flares) {
+      this.flareGrid.insertCircle(f.x, f.y, f.radius, f);
+    }
+    this.ceilingGrid.clear();
+    const ceilingActive = Boolean(
+      map.ceilingLights && (state.powerRestored || state.sectorConfig.contract?.id !== 'blackout')
+    );
+    if (ceilingActive) {
+      for (const cl of map.ceilingLights) {
+        if (cl.lit > 0.22) {
+          this.ceilingGrid.insertCircle(cl.x, cl.y, cl.r * 0.9, cl);
+        }
+      }
+    }
+
+    // Visibility-gated Monsters (includes Spatial-Grid Ceiling Light / Flare reveal + Cached Watcher Gaze)
+    this.frameStats.visibleMonsters = 0;
     for (const m of state.monsters) {
-      const dist = Math.hypot(m.x - p.x, m.y - p.y);
-      const inCloseHalo = dist < 66 && hasLineOfSight(p.x, p.y, m.x, m.y, activeSegs);
+      const mx = m.renderX ?? m.x;
+      const my = m.renderY ?? m.y;
+      if (!isInCameraBounds(mx, my, 260, camBounds) && m.pingTimer <= 0) continue;
+
+      const mAng = m.renderAngle ?? m.angle ?? 0;
+      const dist = Math.hypot(mx - px, my - py);
+      const inCloseHalo = dist < 66 && hasLineOfSight(px, py, mx, my, activeSegs);
       const inCone =
         beamActive &&
         pointInCone(
-          m.x,
-          m.y,
-          p.x,
-          p.y,
-          p.aimAngle,
+          mx,
+          my,
+          px,
+          py,
+          pAim,
           effectiveHalfAngle,
           effectiveRange,
           activeSegs
         );
-      const inFlare = state.flares.some(
-        (f) =>
-          Math.hypot(m.x - f.x, m.y - f.y) <= f.radius &&
-          hasLineOfSight(f.x, f.y, m.x, m.y, activeSegs)
-      );
-      const underCeiling =
-        map.ceilingLights &&
-        map.ceilingLights.some(
-          (cl) => cl.lit > 0.22 && Math.hypot(m.x - cl.x, m.y - cl.y) <= cl.r * 0.9
-        );
+      const nearFlares = this.flareGrid.queryCell(mx, my);
+      let inFlare = false;
+      for (let i = 0; i < nearFlares.length; i++) {
+        const f = nearFlares[i];
+        if (Math.hypot(mx - f.x, my - f.y) <= f.radius && hasLineOfSight(f.x, f.y, mx, my, activeSegs)) {
+          inFlare = true;
+          break;
+        }
+      }
+      let underCeiling = false;
+      if (ceilingActive && !inCloseHalo && !inCone && !inFlare) {
+        const nearLights = this.ceilingGrid.queryCell(mx, my);
+        for (let i = 0; i < nearLights.length; i++) {
+          const cl = nearLights[i];
+          if (cl.lit > 0.22 && Math.hypot(mx - cl.x, my - cl.y) <= cl.r * 0.9) {
+            underCeiling = true;
+            break;
+          }
+        }
+      }
 
       const visible = inCloseHalo || inCone || inFlare || underCeiling || m.pingTimer > 0;
-      if (visible && m.type === 'watcher' && m.stunTimer <= 0) {
-        // Draw Watcher's eerie raycast violet gaze cone
-        const gazeVerts = computeFlashlightCone(m.x, m.y, m.angle, 0.58, 250, activeSegs);
+      if (visible && m.type === 'watcher' && m.stunTimer <= 0 && isInCameraBounds(mx, my, 260, camBounds)) {
+        // Draw Watcher's eerie raycast violet gaze cone (cached while stationary)
+        let gazeVerts;
+        if (shouldReuseGazeCone(m._gazeCache, mx, my, mAng, activeSegs)) {
+          gazeVerts = m._gazeCache.verts;
+        } else {
+          gazeVerts = computeFlashlightCone(mx, my, mAng, 0.58, 250, activeSegs);
+          m._gazeCache = {
+            key: makeGazeCacheKey(mx, my, mAng),
+            segsRef: activeSegs,
+            verts: gazeVerts,
+          };
+        }
         if (gazeVerts.length > 2) {
           ctx.save();
-          const wg = ctx.createRadialGradient(m.x, m.y, 10, m.x, m.y, 250);
+          const wg = ctx.createRadialGradient(mx, my, 10, mx, my, 250);
           wg.addColorStop(0, 'rgba(192, 132, 252, 0.26)');
           wg.addColorStop(1, 'rgba(192, 132, 252, 0)');
           ctx.fillStyle = wg;
@@ -1278,28 +1780,31 @@ export class GameRenderer {
           ctx.restore();
         }
       }
-      if (!visible) continue;
+      if (!visible || !isInCameraBounds(mx, my, 76, camBounds)) continue;
+      this.frameStats.visibleMonsters++;
       yDrawList.push({
-        y: m.y,
+        y: my,
         draw: () => this._drawMonsterSprite(ctx, m, state.time),
       });
     }
 
     if (!p.hidingLocker) {
       yDrawList.push({
-        y: p.y,
-        draw: () => this._drawPlayerSprite(ctx, p, beamActive, state.time, state.suitId),
+        y: py,
+        draw: () => this._drawPlayerSprite(ctx, p, beamActive, state.time, state.suitId, custVis),
       });
     }
 
+    this.frameStats.ySortCount = yDrawList.length;
     yDrawList.sort((a, b) => a.y - b.y);
     for (let i = 0; i < yDrawList.length; i++) {
       yDrawList[i].draw();
     }
 
-    // Animated PNG Flare Fire
+    // Animated PNG Flare Fire (camera-culled)
     const fxFrame = Math.floor(state.time * 12) % 4;
     for (const f of state.flares) {
+      if (!isInCameraBounds(f.x, f.y, 24, camBounds)) continue;
       if (assets.sheets.fx) {
         ctx.save();
         ctx.translate(f.x, f.y);
@@ -1315,6 +1820,7 @@ export class GameRenderer {
 
     if (state.smokes && state.smokes.length > 0) {
       for (const sm of state.smokes) {
+        if (!isInCameraBounds(sm.x, sm.y, sm.radius * 1.4, camBounds)) continue;
         const sAlpha = Math.min(0.88, (sm.life / Math.max(1, sm.maxLife)) * 1.15);
         ctx.save();
         ctx.globalAlpha = sAlpha;
@@ -1322,17 +1828,17 @@ export class GameRenderer {
         for (let i = 0; i < puffs; i++) {
           const ang = (Math.PI * 2 * i) / puffs + state.time * 0.4;
           const dist = i === 0 ? 0 : sm.radius * 0.36;
-          const px = sm.x + Math.cos(ang) * dist;
-          const py = sm.y + Math.sin(ang) * dist;
+          const sxp = sm.x + Math.cos(ang) * dist;
+          const syp = sm.y + Math.sin(ang) * dist;
           if (assets.sheets.fx) {
             ctx.save();
-            ctx.translate(px, py);
+            ctx.translate(sxp, syp);
             drawSheetFrame(ctx, assets.sheets.fx, 4 + ((i + Math.floor(state.time * 4)) % 4), 128, sm.radius * 1.15);
             ctx.restore();
           } else {
             ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
             ctx.beginPath();
-            ctx.arc(px, py, sm.radius * 0.5, 0, Math.PI * 2);
+            ctx.arc(sxp, syp, sm.radius * 0.5, 0, Math.PI * 2);
             ctx.fill();
           }
         }
@@ -1341,6 +1847,7 @@ export class GameRenderer {
     }
 
     for (const pt of state.particles) {
+      if (!isInCameraBounds(pt.x, pt.y, pt.size + 4, camBounds)) continue;
       ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
       ctx.fillStyle = pt.color;
       ctx.beginPath();
@@ -1350,7 +1857,32 @@ export class GameRenderer {
     ctx.globalAlpha = 1;
     ctx.restore();
 
-    // === 0.5x SOFT VOLUMETRIC DARKNESS MASK ===
+    this.frameStats.quality = this.quality;
+    this.frameStats.viewW = this.viewW;
+    this.frameStats.viewH = this.viewH;
+    this.frameStats.canvasWidth = this.canvas.width;
+    this.frameStats.canvasHeight = this.canvas.height;
+    this.frameStats.darkWidth = this.darkCanvas.width;
+    this.frameStats.darkHeight = this.darkCanvas.height;
+    this.frameStats.dpr = this.dpr;
+    this.frameStats.darkScale = this.darkScale;
+    this.frameStats.particles = state.particles ? state.particles.length : 0;
+    this.frameStats.flares = state.flares ? state.flares.length : 0;
+    this.frameStats.smokes = state.smokes ? state.smokes.length : 0;
+    this.frameStats.ripples = state.ripples ? state.ripples.length : 0;
+    this.frameStats.activeLights =
+      (beamActive ? 1 : 0) +
+      (state.flares ? state.flares.length : 0) +
+      (state.map?.ceilingLights ? state.map.ceilingLights.length : 0);
+    // Count current baseline radial gradients created per frame (measured for Phase 2 optimization)
+    this.frameStats.gradientAllocs =
+      3 + // player halo + vignette/beam base
+      (beamActive ? 2 : 0) +
+      (state.flares ? state.flares.length * 2 : 0) +
+      this.frameStats.visibleMonsters +
+      (state.map?.ceilingLights ? Math.min(8, state.map.ceilingLights.length) : 0);
+
+    // === SOFT VOLUMETRIC DARKNESS MASK ===
     dctx.setTransform(this.darkScale, 0, 0, this.darkScale, 0, 0);
     dctx.globalCompositeOperation = 'source-over';
     dctx.clearRect(0, 0, this.viewW, this.viewH);
@@ -1362,18 +1894,15 @@ export class GameRenderer {
     dctx.translate(ox, oy);
     dctx.globalCompositeOperation = 'destination-out';
 
-    for (let ty = startTy; ty <= endTy; ty++) {
-      for (let tx = startTx; tx <= endTx; tx++) {
-        if (map.grid[ty][tx] === 0 && map.explored[ty * gw + tx]) {
-          dctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
-          dctx.fillRect(tx * TILE, ty * TILE, TILE, TILE);
-        }
-      }
-    }
+    this._syncExploredMask(map, gw, gh);
+    const prevDarkSmooth = dctx.imageSmoothingEnabled;
+    dctx.imageSmoothingEnabled = false;
+    dctx.drawImage(this.exploredCanvas, 0, 0, gw * TILE, gh * TILE);
+    dctx.imageSmoothingEnabled = prevDarkSmooth;
 
-    if (map.ceilingLights && state.sectorConfig.contract?.id !== 'blackout') {
+    if (ceilingActive) {
       for (const cl of map.ceilingLights) {
-        if (!cl.lit || cl.lit <= 0) continue;
+        if (!cl.lit || cl.lit <= 0 || !isInCameraBounds(cl.x, cl.y, cl.r + 8, camBounds)) continue;
         const cg = dctx.createRadialGradient(cl.x, cl.y, 6, cl.x, cl.y, cl.r);
         cg.addColorStop(0, `rgba(0, 0, 0, ${cl.lit})`);
         cg.addColorStop(1, 'rgba(0, 0, 0, 0)');
@@ -1385,16 +1914,17 @@ export class GameRenderer {
     }
 
     const haloRad = p.hidingLocker ? 56 : 96;
-    const haloGrad = dctx.createRadialGradient(p.x, p.y, 12, p.x, p.y, haloRad);
+    const haloGrad = dctx.createRadialGradient(px, py, 12, px, py, haloRad);
     haloGrad.addColorStop(0, 'rgba(0, 0, 0, 0.96)');
     haloGrad.addColorStop(0.58, 'rgba(0, 0, 0, 0.62)');
     haloGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
     dctx.fillStyle = haloGrad;
     dctx.beginPath();
-    dctx.arc(p.x, p.y, haloRad, 0, Math.PI * 2);
+    dctx.arc(px, py, haloRad, 0, Math.PI * 2);
     dctx.fill();
 
     for (const f of state.flares) {
+      if (!isInCameraBounds(f.x, f.y, f.radius + 8, camBounds)) continue;
       const fPulse = 0.9 + Math.sin(state.time * 18 + f.x) * 0.08;
       const fg = dctx.createRadialGradient(f.x, f.y, 10, f.x, f.y, f.radius * fPulse);
       fg.addColorStop(0, 'rgba(0, 0, 0, 0.95)');
@@ -1407,7 +1937,7 @@ export class GameRenderer {
 
     if (map.terminals) {
       for (const tm of map.terminals) {
-        if (tm.used) continue;
+        if (tm.used || !isInCameraBounds(tm.x, tm.y, 50, camBounds)) continue;
         const tg = dctx.createRadialGradient(tm.x, tm.y, 4, tm.x, tm.y, 46);
         tg.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
         tg.addColorStop(1, 'rgba(0, 0, 0, 0)');
@@ -1418,8 +1948,35 @@ export class GameRenderer {
       }
     }
 
+    if (map.objectiveNodes) {
+      for (const node of map.objectiveNodes) {
+        if (node.completed || !isInCameraBounds(node.x, node.y, 58, camBounds)) continue;
+        const og = dctx.createRadialGradient(node.x, node.y, 5, node.x, node.y, 54);
+        og.addColorStop(0, 'rgba(0, 0, 0, 0.76)');
+        og.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        dctx.fillStyle = og;
+        dctx.beginPath();
+        dctx.arc(node.x, node.y, 54, 0, Math.PI * 2);
+        dctx.fill();
+      }
+    }
+
+    if (map.bossPylons) {
+      for (const pylon of map.bossPylons) {
+        if (pylon.discharged || !isInCameraBounds(pylon.x, pylon.y, 110, camBounds)) continue;
+        const pr = pylon.armed ? 105 : 54;
+        const pg = dctx.createRadialGradient(pylon.x, pylon.y, 6, pylon.x, pylon.y, pr);
+        pg.addColorStop(0, pylon.armed ? 'rgba(0, 0, 0, 0.88)' : 'rgba(0, 0, 0, 0.68)');
+        pg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        dctx.fillStyle = pg;
+        dctx.beginPath();
+        dctx.arc(pylon.x, pylon.y, pr, 0, Math.PI * 2);
+        dctx.fill();
+      }
+    }
+
     if (coneVerts && coneVerts.length > 2) {
-      const coneGrad = dctx.createRadialGradient(p.x, p.y, 12, p.x, p.y, effectiveRange);
+      const coneGrad = dctx.createRadialGradient(px, py, 12, px, py, effectiveRange);
       coneGrad.addColorStop(0, `rgba(0, 0, 0, ${0.99 * flickerNoise})`);
       coneGrad.addColorStop(0.68, `rgba(0, 0, 0, ${0.88 * flickerNoise})`);
       coneGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
@@ -1436,7 +1993,7 @@ export class GameRenderer {
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.darkCanvas, 0, 0, this.viewW, this.viewH);
 
-    // Volumetric Warm Cone + Dust Motes
+    // Volumetric Flashlight Cone + Dust Motes (supports Operator Beam Skins)
     if (coneVerts && coneVerts.length > 2) {
       ctx.save();
       ctx.scale(this.zoom, this.zoom);
@@ -1448,27 +2005,21 @@ export class GameRenderer {
       ctx.clip();
 
       ctx.globalCompositeOperation = 'lighter';
-      const tint = ctx.createRadialGradient(p.x, p.y, 10, p.x, p.y, effectiveRange);
-      if (beamParams.mode === 'high') {
-        tint.addColorStop(0, `rgba(255, 250, 210, ${0.24 * flickerNoise})`);
-        tint.addColorStop(0.6, `rgba(253, 224, 130, ${0.1 * flickerNoise})`);
-        tint.addColorStop(1, 'rgba(253, 224, 130, 0)');
-      } else if (beamParams.mode === 'stealth') {
-        tint.addColorStop(0, `rgba(251, 191, 36, ${0.1 * flickerNoise})`);
-        tint.addColorStop(0.55, `rgba(217, 119, 6, ${0.04 * flickerNoise})`);
-        tint.addColorStop(1, 'rgba(217, 119, 6, 0)');
-      } else {
-        tint.addColorStop(0, `rgba(253, 224, 130, ${0.18 * flickerNoise})`);
-        tint.addColorStop(0.55, `rgba(251, 191, 36, ${0.07 * flickerNoise})`);
-        tint.addColorStop(1, 'rgba(253, 224, 130, 0)');
-      }
+      const beamSkin = custVis.beam;
+      const modeAlpha = beamParams.mode === 'high' ? 1.2 : beamParams.mode === 'stealth' ? 0.56 : 0.92;
+      ctx.globalAlpha = Math.min(1, modeAlpha * flickerNoise);
+      const tint = ctx.createRadialGradient(px, py, 10, px, py, effectiveRange);
+      tint.addColorStop(0, beamSkin.innerRgba);
+      tint.addColorStop(0.56, beamSkin.midRgba);
+      tint.addColorStop(1, beamSkin.outerRgba);
       ctx.fillStyle = tint;
-      ctx.fillRect(p.x - effectiveRange, p.y - effectiveRange, effectiveRange * 2, effectiveRange * 2);
+      ctx.fillRect(px - effectiveRange, py - effectiveRange, effectiveRange * 2, effectiveRange * 2);
 
+      ctx.fillStyle = beamSkin.dustColor || 'rgba(254, 243, 199, 0.55)';
       for (const m of this.dustMotes) {
-        const mx = p.x + (((m.dx + state.time * m.vx) % 600 + 600) % 600) - 300;
-        const my = p.y + (((m.dy + state.time * m.vy) % 600 + 600) % 600) - 300;
-        ctx.fillStyle = `rgba(254, 243, 199, ${m.a * flickerNoise})`;
+        const mx = px + (((m.dx + state.time * m.vx) % 600 + 600) % 600) - 300;
+        const my = py + (((m.dy + state.time * m.vy) % 600 + 600) % 600) - 300;
+        ctx.globalAlpha = m.a * flickerNoise;
         ctx.beginPath();
         ctx.arc(mx, my, m.r, 0, Math.PI * 2);
         ctx.fill();
@@ -1476,13 +2027,14 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // Colored Additive Lighting Pools (High / Med quality)
-    if (this.quality !== 'low') {
+    // Colored Additive Lighting Pools (Med / High / Ultra quality, camera-culled)
+    if (this.qualityProfile.allowAdditivePools) {
       ctx.save();
       ctx.scale(this.zoom, this.zoom);
       ctx.translate(ox, oy);
       ctx.globalCompositeOperation = 'lighter';
       for (const f of state.flares) {
+        if (!isInCameraBounds(f.x, f.y, f.radius, camBounds)) continue;
         const fg = ctx.createRadialGradient(f.x, f.y, 6, f.x, f.y, f.radius * 0.9);
         fg.addColorStop(0, 'rgba(251, 146, 60, 0.22)');
         fg.addColorStop(1, 'rgba(251, 146, 60, 0)');
@@ -1493,7 +2045,7 @@ export class GameRenderer {
       }
       if (map.terminals) {
         for (const tm of map.terminals) {
-          if (tm.used) continue;
+          if (tm.used || !isInCameraBounds(tm.x, tm.y, 46, camBounds)) continue;
           const tg = ctx.createRadialGradient(tm.x, tm.y, 4, tm.x, tm.y, 42);
           tg.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
           tg.addColorStop(1, 'rgba(56, 189, 248, 0)');
@@ -1505,7 +2057,7 @@ export class GameRenderer {
       }
       if (map.hazards) {
         for (const h of map.hazards) {
-          if (h.type !== 'electric') continue;
+          if (h.type !== 'electric' || !isInCameraBounds(h.x, h.y, h.r * 1.5, camBounds)) continue;
           const eg = ctx.createRadialGradient(h.x, h.y, 4, h.x, h.y, h.r * 1.45);
           eg.addColorStop(0, 'rgba(16, 185, 129, 0.22)');
           eg.addColorStop(1, 'rgba(16, 185, 129, 0)');
@@ -1526,8 +2078,11 @@ export class GameRenderer {
     // Eerie Monster Eye / Optic Glints Piercing the Shadows (with line-of-sight)
     for (const m of state.monsters) {
       if (m.disguised || m.stunTimer > 0) continue;
-      const md = Math.hypot(m.x - p.x, m.y - p.y);
-      if (md > 240 || !hasLineOfSight(p.x, p.y, m.x, m.y, activeSegs)) continue;
+      const mx = m.renderX ?? m.x;
+      const my = m.renderY ?? m.y;
+      const mAng = m.renderAngle ?? m.angle ?? 0;
+      const md = Math.hypot(mx - px, my - py);
+      if (md > 240 || !hasLineOfSight(px, py, mx, my, activeSegs)) continue;
       const alpha = Math.min(0.9, (1 - md / 240) * (m.state === 'CHASE' ? 1.25 : 0.72));
       const glintCol =
         m.type === 'watcher'
@@ -1537,8 +2092,8 @@ export class GameRenderer {
             : m.type === 'husk'
               ? `rgba(226, 232, 240, ${alpha * 0.55})`
               : `rgba(244, 63, 94, ${alpha})`;
-      const gx = m.x + Math.cos(m.angle || 0) * 6;
-      const gy = m.y - (m.type === 'warden' ? 24 : 16);
+      const gx = mx + Math.cos(mAng) * 6;
+      const gy = my - (m.type === 'warden' ? 24 : 16);
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       const eg = ctx.createRadialGradient(gx, gy, 1, gx, gy, m.type === 'warden' ? 16 : 11);
@@ -1594,11 +2149,36 @@ export class GameRenderer {
       }
     }
 
+    if (state.extraction.active && custVis.extractFx) {
+      const efx = custVis.extractFx;
+      const ringProg = (state.time * 1.4) % 1;
+      ctx.save();
+      ctx.strokeStyle = efx.ringColor;
+      ctx.globalAlpha = (1 - ringProg) * 0.72;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(lift.x, lift.y, 16 + ringProg * (lift.halfSize + 18), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = efx.particleColor;
+      for (let i = 0; i < 6; i++) {
+        const ang = state.time * 2.6 + (i * Math.PI * 2) / 6;
+        const rad = 28 + Math.sin(state.time * 4 + i) * 8;
+        ctx.globalAlpha = 0.75;
+        ctx.beginPath();
+        ctx.arc(lift.x + Math.cos(ang) * rad, lift.y + Math.sin(ang) * rad, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     if (p.bagValue >= state.sectorConfig.quota || state.extraction.active) {
       const beaconAlpha = 0.25 + 0.25 * Math.sin(state.time * 5);
+      const liftLockedByBoss = !state.extraction.active && state.bossLockdown?.active;
       ctx.strokeStyle = state.extraction.active
-        ? `rgba(239, 68, 68, ${beaconAlpha + 0.3})`
-        : `rgba(34, 197, 94, ${beaconAlpha + 0.2})`;
+        ? (custVis.extractFx?.ringColor || `rgba(239, 68, 68, ${beaconAlpha + 0.3})`)
+        : liftLockedByBoss
+          ? `rgba(244, 63, 94, ${beaconAlpha + 0.3})`
+          : `rgba(34, 197, 94, ${beaconAlpha + 0.2})`;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(lift.x, lift.y, 24 + Math.sin(state.time * 4) * 5, 0, Math.PI * 2);
@@ -1611,7 +2191,7 @@ export class GameRenderer {
         ctx.save();
         ctx.translate(p.x + Math.cos(a) * 52, p.y + Math.sin(a) * 52);
         ctx.rotate(a);
-        ctx.fillStyle = state.extraction.active ? '#ef4444' : '#4ade80';
+        ctx.fillStyle = state.extraction.active ? '#ef4444' : liftLockedByBoss ? '#f43f5e' : '#4ade80';
         ctx.beginPath();
         ctx.moveTo(8, 0);
         ctx.lineTo(-5, -5);
@@ -1720,8 +2300,8 @@ export class GameRenderer {
         ctx.restore();
       }
 
-      // Biome-Tinted Floating Ambient Embers / Spores
-    if (this.quality !== 'low') {
+      // Biome-Tinted Floating Ambient Embers / Spores (with frame-headroom protection)
+    if (this.qualityProfile.allowSpores && this.fpsSmooth >= 26) {
       const biomeId = state.sectorConfig?.biome?.id || 'bunker';
       const sporeCol =
         biomeId === 'hospital'
@@ -1740,29 +2320,76 @@ export class GameRenderer {
       for (let i = 0; i < 18; i++) {
         const seedX = (i * 197.3 + state.time * (8 + (i % 4) * 3)) % spanW;
         const seedY = (i * 131.7 - state.time * (5 + (i % 3) * 2.5)) % spanH;
-        const px = baseX + ((seedX + spanW) % spanW);
-        const py = baseY + ((seedY + spanH) % spanH);
+        const spx = baseX + ((seedX + spanW) % spanW);
+        const spy = baseY + ((seedY + spanH) % spanH);
         const r = 1.1 + (i % 3) * 0.55;
         ctx.globalAlpha = 0.22 + 0.18 * Math.sin(state.time * 2.2 + i);
         ctx.beginPath();
-        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.arc(spx, spy, r, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
     }
 
     for (const r of state.ripples) {
+      if (!isInCameraBounds(r.x, r.y, (r.maxRadius || 160) + 12, camBounds)) continue;
+      const waveView = computeWaveCrests(r, this.quality);
+      if (waveView.crests.length === 0 && !waveView.epicenter) continue;
       ctx.save();
-      ctx.globalAlpha = r.alpha * 0.85;
       ctx.strokeStyle = r.color;
-      ctx.lineWidth = r.source === 'alarm' ? 3 : 2;
-      ctx.beginPath();
-      ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.fillStyle = r.color;
+      ctx.lineCap = 'round';
+      for (const crest of waveView.crests) {
+        ctx.globalAlpha = crest.alpha;
+        ctx.lineWidth = crest.lineWidth;
+        if (crest.dash) ctx.setLineDash(crest.dash);
+        else ctx.setLineDash([]);
+        ctx.beginPath();
+        if (crest.wobble) {
+          const steps = 36;
+          const phase = waveView.progress * 9;
+          for (let s = 0; s <= steps; s++) {
+            const ang = (s / steps) * Math.PI * 2;
+            const mod = Math.sin(ang * crest.wobble.lobes + phase) * crest.wobble.amplitude;
+            const rr = Math.max(2, crest.radius + mod);
+            const wx = r.x + Math.cos(ang) * rr;
+            const wy = r.y + Math.sin(ang) * rr;
+            if (s === 0) ctx.moveTo(wx, wy);
+            else ctx.lineTo(wx, wy);
+          }
+          ctx.closePath();
+        } else {
+          ctx.arc(r.x, r.y, crest.radius, 0, Math.PI * 2);
+        }
+        ctx.stroke();
+      }
+      if (waveView.epicenter) {
+        const ep = waveView.epicenter;
+        ctx.setLineDash([]);
+        ctx.globalAlpha = ep.alpha;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, ep.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        if (ep.showCrosshair) {
+          const tick = ep.radius + 4;
+          ctx.beginPath();
+          ctx.moveTo(r.x - tick, r.y);
+          ctx.lineTo(r.x - ep.radius * 0.55, r.y);
+          ctx.moveTo(r.x + ep.radius * 0.55, r.y);
+          ctx.lineTo(r.x + tick, r.y);
+          ctx.moveTo(r.x, r.y - tick);
+          ctx.lineTo(r.x, r.y - ep.radius * 0.55);
+          ctx.moveTo(r.x, r.y + ep.radius * 0.55);
+          ctx.lineTo(r.x, r.y + tick);
+          ctx.stroke();
+        }
+      }
       ctx.restore();
     }
 
     for (const e of state.empRings) {
+      if (!isInCameraBounds(e.x, e.y, e.radius + 8, camBounds)) continue;
       ctx.save();
       ctx.globalAlpha = e.alpha;
       ctx.strokeStyle = '#38bdf8';
@@ -1774,6 +2401,7 @@ export class GameRenderer {
     }
 
     for (const w of state.sonarWaves) {
+      if (!isInCameraBounds(w.x, w.y, w.radius + 8, camBounds)) continue;
       ctx.save();
       ctx.globalAlpha = w.alpha * 0.85;
       ctx.strokeStyle = '#38bdf8';
@@ -1786,10 +2414,14 @@ export class GameRenderer {
 
     for (const m of state.monsters) {
       if (m.pingTimer <= 0) continue;
+      const mx = m.renderX ?? m.x;
+      const my = m.renderY ?? m.y;
+      if (!isInCameraBounds(mx, my, 48, camBounds)) continue;
       ctx.save();
       ctx.globalAlpha = Math.min(1, m.pingTimer / 1.5);
       const col =
-        m.type === 'warden'
+        m.variantTint ||
+        (m.type === 'warden'
           ? '#f43f5e'
           : m.type === 'stalker'
             ? '#ef4444'
@@ -1797,31 +2429,34 @@ export class GameRenderer {
               ? '#e2e8f0'
               : m.type === 'lurker'
                 ? '#f59e0b'
-                : '#c084fc';
+                : '#c084fc');
       ctx.strokeStyle = col;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(m.x, m.y, m.radius + 6, 0, Math.PI * 2);
+      ctx.arc(mx, my, m.radius + 6, 0, Math.PI * 2);
       ctx.stroke();
       ctx.fillStyle = col;
       ctx.font = '700 10px Consolas, monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(m.type.toUpperCase(), m.x, m.y - 22);
+      ctx.fillText((m.variantName || m.type).toUpperCase(), mx, my - 22);
       ctx.restore();
     }
 
     for (const b of state.bolts) {
+      const bx = b.renderX ?? b.x;
+      const by = b.renderY ?? b.y;
+      if (!isInCameraBounds(bx, by, 24, camBounds)) continue;
       const ang = Math.atan2(b.vy || 0, b.vx || 1);
       ctx.save();
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.moveTo(b.x - Math.cos(ang) * 16, b.y - Math.sin(ang) * 16);
-      ctx.lineTo(b.x, b.y);
+      ctx.moveTo(bx - Math.cos(ang) * 16, by - Math.sin(ang) * 16);
+      ctx.lineTo(bx, by);
       ctx.stroke();
       ctx.fillStyle = '#bae6fd';
       ctx.beginPath();
-      ctx.arc(b.x, b.y, 3.8, 0, Math.PI * 2);
+      ctx.arc(bx, by, 3.8, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -1832,6 +2467,7 @@ export class GameRenderer {
       ctx.font = '800 11px Consolas, monospace';
       ctx.textAlign = 'center';
       for (const fl of state.floaters) {
+        if (!isInCameraBounds(fl.x, fl.y, 48, camBounds)) continue;
         ctx.save();
         ctx.globalAlpha = Math.max(0, fl.life / fl.maxLife);
         ctx.fillStyle = 'rgba(0,0,0,0.75)';
@@ -1965,5 +2601,43 @@ export class GameRenderer {
       ctx.fillText(`${Math.round(this.fpsSmooth)} FPS`, fx + 33, fy + 10);
       ctx.restore();
     }
+
+    if (this.devPerfOverlay && this.perfSummary) {
+      this._drawDevPerfOverlay(ctx, this.perfSummary);
+    }
+  }
+
+  _drawDevPerfOverlay(ctx, s) {
+    const pad = 8;
+    const w = 248;
+    const lines = [
+      `DEV PERF [${String(s.quality || this.quality).toUpperCase()}] ${s.avgFps} FPS`,
+      `FRAME p50:${s.frameMs.p50} p95:${s.frameMs.p95} max:${s.frameMs.max}ms`,
+      `SIM:${s.simMs.avg}ms  RND:${s.renderMs.avg}ms  HUD:${s.hudMs.avg}ms`,
+      `RES:${s.canvasWidth}x${s.canvasHeight} (DPR ${s.dpr})`,
+      `DARK:${s.darkWidth}x${s.darkHeight} (${s.darkScale}x) SPK:${s.windowSpikes}`,
+      `OBJ ySort:${s.ySortCount} mon:${s.visibleMonsters} pt:${s.particles} smk:${s.smokes}`,
+      `MEM:${s.memoryMB !== null ? `${s.memoryMB} MB` : 'n/a'}  GRADS~${s.gradientAllocs}/f`,
+    ];
+    const lineH = 14;
+    const h = pad * 2 + lines.length * lineH;
+    const x = 10;
+    const y = Math.max(92, this.hudSafeTop + 118);
+
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = 'rgba(5, 8, 13, 0.86)';
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    ctx.font = '600 10px Consolas, monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    for (let i = 0; i < lines.length; i++) {
+      ctx.fillStyle = i === 0 ? '#38bdf8' : '#e2e8f0';
+      ctx.fillText(lines[i], x + pad, y + pad + i * lineH);
+    }
+    ctx.restore();
   }
 }

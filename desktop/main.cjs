@@ -1,5 +1,5 @@
 const path = require('node:path');
-const { app, BrowserWindow, Menu, globalShortcut } = require('electron');
+const { app, BrowserWindow, Menu } = require('electron');
 
 const isSmokeTest = process.argv.includes('--smoke-test');
 
@@ -26,6 +26,16 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event) => {
     event.preventDefault();
+  });
+
+  // Window-scoped F11 fullscreen toggle (does not hijack F11 in other OS apps)
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key === 'F11' && !input.isAutoRepeat) {
+      event.preventDefault();
+      if (!win.isDestroyed()) {
+        win.setFullScreen(!win.isFullScreen());
+      }
+    }
   });
 
   const consoleErrors = [];
@@ -57,21 +67,11 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
-  const win = createWindow();
-
-  globalShortcut.register('F11', () => {
-    if (win && !win.isDestroyed()) {
-      win.setFullScreen(!win.isFullScreen());
-    }
-  });
+  createWindow();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
-});
-
-app.on('will-quit', () => {
-  globalShortcut.unregisterAll();
 });
 
 app.on('window-all-closed', () => {

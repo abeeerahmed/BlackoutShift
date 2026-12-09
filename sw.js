@@ -1,4 +1,4 @@
-const CACHE_NAME = 'blackout-shift-v21';
+const CACHE_NAME = 'blackout-shift-v28';
 
 const PRECACHE_URLS = [
   './',
@@ -9,74 +9,56 @@ const PRECACHE_URLS = [
   './src/assets.js',
   './src/audio.js',
   './src/audioSynth.js',
+  './src/controlMode.js',
+  './src/customization.js',
   './src/dailyQuests.js',
   './src/entities.js',
+  './src/extractBannerFx.js',
+  './src/facilityObjectives.js',
+  './src/gameLoop.js',
   './src/hudFeedback.js',
+  './src/hudManager.js',
+  './src/inputManager.js',
   './src/main.js',
   './src/map.js',
+  './src/metaModalsManager.js',
+  './src/missionsManager.js',
+  './src/performanceMonitor.js',
   './src/raycast.js',
+  './src/renderPerf.js',
   './src/renderer.js',
   './src/rng.js',
+  './src/safeRoomManager.js',
+  './src/secretsEncounters.js',
+  './src/shopManager.js',
+  './src/soundWaves.js',
   './src/spriteEngine.js',
   './src/textures.js',
   './src/upgrades.js',
   './src/worldObjectsGuide.js',
+  './src/worldObjectsManager.js',
   './assets/icon.png',
   './assets/icon-192.png',
   './assets/icon-512.png',
-  './assets/title_bg.png',
-  './assets/bg_bunker.png',
-  './assets/bg_hospital.png',
-  './assets/bg_subway.png',
-  './assets/bg_reactor.png',
-  './assets/audio/vo_deploy.wav',
-  './assets/audio/vo_lift.wav',
-  './assets/audio/vo_shield.wav',
-  './assets/audio/vo_vault.wav',
-  './assets/audio/vo_boss.wav',
-  './assets/audio/vo_extract.wav',
-  './assets/audio/music_lobby.wav',
-  './assets/audio/music_stealth.wav',
-  './assets/audio/music_chase.wav',
-  './assets/audio/sfx_jumpscare.wav',
-  './assets/audio/sfx_extract_fanfare.wav',
-  './assets/jumpscare_stalker.png',
-  './assets/jumpscare_watcher.png',
-  './assets/jumpscare_husk.png',
-  './assets/jumpscare_lurker.png',
-  './assets/jumpscare_warden.png',
-  './assets/floor_bunker.png',
-  './assets/floor_hospital.png',
-  './assets/floor_subway.png',
-  './assets/floor_reactor.png',
-  './assets/wall_top.png',
-  './assets/wall_top_hospital.png',
-  './assets/wall_top_subway.png',
-  './assets/wall_top_reactor.png',
-  './assets/wall_front.png',
-  './assets/wall_front_hospital.png',
-  './assets/wall_front_subway.png',
-  './assets/wall_front_reactor.png',
+  './assets/title_bg.webp',
   './assets/props_sheet.png',
   './assets/items_sheet.png',
   './assets/player_sheet.png',
-  './assets/player_medic_sheet.png',
-  './assets/player_engineer_sheet.png',
-  './assets/player_hazmat_sheet.png',
-  './assets/player_ghost_sheet.png',
-  './assets/player_specops_sheet.png',
-  './assets/portrait_scavenger.png',
-  './assets/portrait_medic.png',
-  './assets/portrait_engineer.png',
-  './assets/portrait_hazmat.png',
-  './assets/portrait_ghost.png',
-  './assets/portrait_specops.png',
   './assets/stalker_sheet.png',
   './assets/watcher_sheet.png',
   './assets/husk_sheet.png',
   './assets/lurker_sheet.png',
   './assets/warden_sheet.png',
   './assets/fx_sheet.png',
+  './assets/floor_bunker.webp',
+  './assets/wall_top.webp',
+  './assets/wall_front.webp',
+  './assets/portrait_scavenger.png',
+  './assets/portrait_medic.png',
+  './assets/portrait_engineer.png',
+  './assets/portrait_hazmat.png',
+  './assets/portrait_ghost.png',
+  './assets/portrait_specops.png',
   './assets/obj_keycard.png',
   './assets/obj_cctv.png',
   './assets/obj_shock_trap.png',
@@ -87,6 +69,43 @@ const PRECACHE_URLS = [
   './assets/gadget_adrenaline.png',
   './assets/gadget_sensor.png',
   './assets/gadget_smoke.png',
+];
+
+const OPTIONAL_WARM_URLS = [
+  './assets/bg_bunker.webp',
+  './assets/bg_hospital.webp',
+  './assets/bg_subway.webp',
+  './assets/bg_reactor.webp',
+  './assets/audio/vo_deploy.ogg',
+  './assets/audio/vo_lift.ogg',
+  './assets/audio/vo_shield.ogg',
+  './assets/audio/vo_vault.ogg',
+  './assets/audio/vo_boss.ogg',
+  './assets/audio/vo_extract.ogg',
+  './assets/audio/music_lobby.ogg',
+  './assets/audio/music_stealth.ogg',
+  './assets/audio/music_chase.ogg',
+  './assets/audio/sfx_jumpscare.ogg',
+  './assets/audio/sfx_extract_fanfare.ogg',
+  './assets/jumpscare_stalker.webp',
+  './assets/jumpscare_watcher.webp',
+  './assets/jumpscare_husk.webp',
+  './assets/jumpscare_lurker.webp',
+  './assets/jumpscare_warden.webp',
+  './assets/floor_hospital.webp',
+  './assets/floor_subway.webp',
+  './assets/floor_reactor.webp',
+  './assets/wall_top_hospital.webp',
+  './assets/wall_top_subway.webp',
+  './assets/wall_top_reactor.webp',
+  './assets/wall_front_hospital.webp',
+  './assets/wall_front_subway.webp',
+  './assets/wall_front_reactor.webp',
+  './assets/player_medic_sheet.png',
+  './assets/player_engineer_sheet.png',
+  './assets/player_hazmat_sheet.png',
+  './assets/player_ghost_sheet.png',
+  './assets/player_specops_sheet.png',
 ];
 
 self.addEventListener('install', (event) => {
@@ -101,6 +120,13 @@ self.addEventListener('activate', (event) => {
       .keys()
       .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
+      .then(() => {
+        // Warm optional biome/audio/jumpscare assets non-blockingly in the background
+        caches
+          .open(CACHE_NAME)
+          .then((cache) => Promise.allSettled(OPTIONAL_WARM_URLS.map((u) => cache.add(u))))
+          .catch(() => {});
+      })
   );
 });
 
@@ -110,8 +136,9 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  const isAssetImage = url.pathname.includes('/assets/') && url.pathname.endsWith('.png');
-  if (isAssetImage) {
+  const isStaticMedia =
+    url.pathname.includes('/assets/') && /\.(png|webp|ogg)$/i.test(url.pathname);
+  if (isStaticMedia) {
     event.respondWith(
       caches.match(req).then(
         (cached) =>
