@@ -39,6 +39,7 @@ const PUBLIC_ROOT_FILES = new Set([
   '/style.css',
   '/manifest.json',
   '/sw.js',
+  '/privacy-policy.html',
 ]);
 const PUBLIC_DIR_PREFIXES = ['/src/', '/assets/'];
 const ROOT_REALPATH = await fs.realpath(__dirname);
@@ -56,10 +57,7 @@ function isAllowedPublicPath(relPath) {
   return PUBLIC_DIR_PREFIXES.some((prefix) => relPath.startsWith(prefix));
 }
 
-function getCacheControl(relPath) {
-  if (relPath.startsWith('/assets/')) {
-    return 'public, max-age=86400';
-  }
+function getCacheControl() {
   return 'no-cache';
 }
 

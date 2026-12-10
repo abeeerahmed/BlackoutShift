@@ -11,15 +11,17 @@ import {
   getMonsterBlipStyle,
 } from './minimap.js';
 
-test('collectMinimapMonsterBlips detects nearby monsters in real time without requiring sonar pings', () => {
+test('collectMinimapMonsterBlips limits passive radar to close quarters so Sonar reveals mid and long-range threats', () => {
   const player = { x: 10 * TILE, y: 10 * TILE, aimAngle: 0 };
   const monsters = [
-    { id: 'near_stalker', type: 'stalker', x: 14 * TILE, y: 10 * TILE, state: 'patrol', pingTimer: 0, vx: 40, vy: 0 },
+    { id: 'near_stalker', type: 'stalker', x: 13 * TILE, y: 10 * TILE, state: 'patrol', pingTimer: 0, vx: 40, vy: 0 },
+    { id: 'mid_unscanned_stalker', type: 'stalker', x: 18 * TILE, y: 10 * TILE, state: 'patrol', pingTimer: 0 },
     { id: 'far_stalker', type: 'stalker', x: 30 * TILE, y: 10 * TILE, state: 'patrol', pingTimer: 0 },
-    { id: 'remote_sonar', type: 'watcher', x: 28 * TILE, y: 10 * TILE, state: 'patrol', pingTimer: 2.0 },
-    { id: 'chasing_husk', type: 'husk', x: 23 * TILE, y: 10 * TILE, state: 'chase', pingTimer: 0 },
-    { id: 'disguised_far_lurker', type: 'lurker', x: 18 * TILE, y: 10 * TILE, state: 'disguised', pingTimer: 0 },
-    { id: 'disguised_close_lurker', type: 'lurker', x: 13 * TILE, y: 10 * TILE, state: 'disguised', pingTimer: 0 },
+    { id: 'remote_sonar', type: 'watcher', x: 24 * TILE, y: 10 * TILE, state: 'patrol', pingTimer: 3.5 },
+    { id: 'chasing_husk', type: 'husk', x: 19 * TILE, y: 10 * TILE, state: 'chase', pingTimer: 0 },
+    { id: 'disguised_mid_lurker', type: 'lurker', x: 13.5 * TILE, y: 10 * TILE, state: 'disguised', pingTimer: 0 },
+    { id: 'disguised_scanned_lurker', type: 'lurker', x: 16 * TILE, y: 10 * TILE, state: 'disguised', pingTimer: 4.0 },
+    { id: 'disguised_close_lurker', type: 'lurker', x: 11.8 * TILE, y: 10 * TILE, state: 'disguised', pingTimer: 0 },
   ];
 
   const blips = collectMinimapMonsterBlips(monsters, player);
@@ -30,9 +32,13 @@ test('collectMinimapMonsterBlips detects nearby monsters in real time without re
   assert.equal(byId.get('near_stalker').threat, 'critical');
   assert.equal(byId.get('near_stalker').heading, 0);
 
+  // Mid-range & far patrolling threats stay hidden until Sonar or CCTV scans them
+  assert.equal(byId.has('mid_unscanned_stalker'), false);
   assert.equal(byId.has('far_stalker'), false);
-  assert.equal(byId.has('disguised_far_lurker'), false);
+  assert.equal(byId.has('disguised_mid_lurker'), false);
   assert.equal(byId.has('disguised_close_lurker'), true);
+  assert.equal(byId.has('disguised_scanned_lurker'), true);
+  assert.equal(byId.get('disguised_scanned_lurker').source, 'sonar');
 
   assert.equal(byId.has('remote_sonar'), true);
   assert.equal(byId.get('remote_sonar').source, 'sonar');

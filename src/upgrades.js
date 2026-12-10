@@ -991,8 +991,8 @@ export function getPlayerStats(save) {
     staminaRegen: 24 + u.exo * 5 + (isMedic ? 6 : 0) + lvBonus * 2,
     weightPenaltyScale: Math.max(0.38, (1 - u.exo * 0.18) * (isScavenger ? 0.88 : 1)),
     startingDecoys: 2 + u.decoys + (isSpecops ? 2 : 0),
-    sonarRange: 420 + u.sonar * 90 + (isEngineer ? 60 : 0) + lvBonus * 25,
-    sonarCooldown: Math.max(11, 28 - u.sonar * 5 - lvBonus),
+    sonarRange: 680 + u.sonar * 115 + (isEngineer ? 80 : 0) + lvBonus * 30,
+    sonarCooldown: Math.max(10, 24 - u.sonar * 4 - lvBonus),
     customization: sanitizeCustomization(save.customization),
   };
 }

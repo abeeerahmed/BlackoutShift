@@ -45,6 +45,11 @@ class SoundEngine {
     this.beamStaticNodes = null;
     this.beamCrackleCooldown = 0;
     this.flashlightStaticLevel = 0;
+    this.masterAnalyser = null;
+    this.micStream = null;
+    this.micSource = null;
+    this.micAnalyser = null;
+    this.micError = '';
     this.audioDiagnostics = {
       failed: [],
       loadedKeys: [],
@@ -250,6 +255,13 @@ class SoundEngine {
       this.masterComp.release.value = 0.18;
       this.masterComp.connect(this.ctx.destination);
 
+      this.masterAnalyser = this.ctx.createAnalyser();
+      this.masterAnalyser.fftSize = 1024;
+      this.masterAnalyser.minDecibels = -84;
+      this.masterAnalyser.maxDecibels = -10;
+      this.masterAnalyser.smoothingTimeConstant = 0.78;
+      this.masterComp.connect(this.masterAnalyser);
+
       this.sfxBus = this.ctx.createGain();
       this.sfxBus.gain.value = this.muted ? 0 : this.sfxVol;
       this.sfxBus.connect(this.masterComp);
@@ -284,6 +296,99 @@ class SoundEngine {
         .then(() => this._onContextRunning())
         .catch(() => {});
     }
+  }
+
+  getOutputFrequencyData(target) {
+    if (!this.masterAnalyser || !this.ctx || this.ctx.state !== 'running') return null;
+    const len = this.masterAnalyser.frequencyBinCount;
+    const buf = target && target.length === len ? target : new Uint8Array(len);
+    this.masterAnalyser.getByteFrequencyData(buf);
+    return buf;
+  }
+
+  getSampleRate() {
+    return this.ctx && Number.isFinite(this.ctx.sampleRate) ? this.ctx.sampleRate : 44100;
+  }
+
+  isMicrophoneActive() {
+    return Boolean(this.micStream && this.micAnalyser);
+  }
+
+  async startMicrophoneMonitor() {
+    this.micError = '';
+    if (this.micStream && this.micAnalyser) {
+      return { ok: true };
+    }
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== 'function'
+    ) {
+      this.micError = 'Microphone API unavailable in this browser.';
+      return { ok: false, error: this.micError };
+    }
+    this.unlock({ fromGesture: true });
+    if (!this.ctx) {
+      this.micError = 'Audio engine unavailable.';
+      return { ok: false, error: this.micError };
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
+      const source = this.ctx.createMediaStreamSource(stream);
+      const analyser = this.ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      analyser.minDecibels = -85;
+      analyser.maxDecibels = -12;
+      analyser.smoothingTimeConstant = 0.72;
+      // Intentionally NOT connected to destination to prevent acoustic feedback
+      source.connect(analyser);
+      this.micStream = stream;
+      this.micSource = source;
+      this.micAnalyser = analyser;
+      return { ok: true };
+    } catch (err) {
+      const name = err && err.name ? err.name : '';
+      this.micError =
+        name === 'NotAllowedError' || name === 'PermissionDeniedError'
+          ? 'Mic permission denied — showing ambient mix.'
+          : 'No microphone detected — showing ambient mix.';
+      this.stopMicrophoneMonitor();
+      return { ok: false, error: this.micError };
+    }
+  }
+
+  stopMicrophoneMonitor() {
+    if (this.micSource) {
+      try {
+        this.micSource.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+      this.micSource = null;
+    }
+    if (this.micStream) {
+      try {
+        for (const track of this.micStream.getTracks()) track.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      this.micStream = null;
+    }
+    this.micAnalyser = null;
+  }
+
+  getMicFrequencyData(target) {
+    if (!this.micAnalyser || !this.micStream) return null;
+    const len = this.micAnalyser.frequencyBinCount;
+    const buf = target && target.length === len ? target : new Uint8Array(len);
+    this.micAnalyser.getByteFrequencyData(buf);
+    return buf;
   }
 
   // Real stereo procedural Impulse Response Convolver Reverb (dark concrete bunker acoustics)

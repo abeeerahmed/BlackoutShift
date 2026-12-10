@@ -1,14 +1,18 @@
-const CACHE_NAME = 'blackout-shift-v30';
+const CACHE_NAME = 'blackout-shift-v35';
 
 const PRECACHE_URLS = [
   './',
   './index.html',
   './style.css',
   './manifest.json',
+  './privacy-policy.html',
+  './src/androidBack.js',
   './src/animator.js',
   './src/assets.js',
   './src/audio.js',
+  './src/audioSpectrum.js',
   './src/audioSynth.js',
+  './src/audioVisualizer.js',
   './src/beamGlitch.js',
   './src/controlMode.js',
   './src/customization.js',
@@ -16,7 +20,9 @@ const PRECACHE_URLS = [
   './src/entities.js',
   './src/extractBannerFx.js',
   './src/facilityObjectives.js',
+  './src/fogOfWar.js',
   './src/gameLoop.js',
+  './src/gamepad.js',
   './src/hudFeedback.js',
   './src/hudManager.js',
   './src/inputManager.js',
@@ -31,6 +37,7 @@ const PRECACHE_URLS = [
   './src/renderer.js',
   './src/rng.js',
   './src/safeRoomManager.js',
+  './src/saveBackup.js',
   './src/secretsEncounters.js',
   './src/shopManager.js',
   './src/soundWaves.js',
@@ -42,7 +49,8 @@ const PRECACHE_URLS = [
   './assets/icon.png',
   './assets/icon-192.png',
   './assets/icon-512.png',
-  './assets/title_bg.webp',
+  './assets/title_bg_v2.webp',
+  './assets/vendor/d3.min.js',
   './assets/props_sheet.png',
   './assets/items_sheet.png',
   './assets/player_sheet.png',
@@ -112,7 +120,12 @@ const OPTIONAL_WARM_URLS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        cache.addAll(PRECACHE_URLS.map((url) => new Request(url, { cache: 'reload' })))
+      )
+      .then(() => self.skipWaiting())
   );
 });
 

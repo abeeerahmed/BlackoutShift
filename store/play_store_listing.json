@@ -1,0 +1,26 @@
+{
+  "packageId": "com.blackoutshift.game",
+  "versionName": "1.1.0",
+  "versionCode": 2,
+  "title": "BLACKOUT SHIFT: Stealth Horror",
+  "shortDescription": "Loot the dark, outsmart blind acoustic hunters, and survive the extraction lift.",
+  "fullDescription": "POWER FAILED ON SITE-09. YOU HAVE ONE FLASHLIGHT AND A QUOTA TO FILL.\n\nBLACKOUT SHIFT is a tense top-down stealth-horror extraction game built for mobile landscape and Bluetooth controllers.\n\nKEY FEATURES\n• DYNAMIC RAYCAST FLASHLIGHT: Every corridor, pillar, and doorway casts real-time shadows. Switch between Standard, High Beam, and Stealth dim modes—and guard your battery.\n• FIVE DISTINCT MONSTER ARCHETYPES: Outsmart blind acoustic Stalkers with thrown decoy bolts, hide from light-jamming Watchers, keep your beam locked on light-freezing Husks, evade camouflaged Lurkers, and survive Sector 04's apex boss, THE WARDEN.\n• SIX PLAYABLE OPERATORS: Deploy immediately as Vex or Dr. Kira (free), and unlock Engineer Jax, Hazmat Dr. Sato, Stealth Recon Nyx, and Spec-Ops Commander Kane using Credits or Relic Cores.\n• TACTICAL EXTRACTION LOOP: Hit your salvage quota, disarm shock traps, hack CCTV terminals, breach hidden walls for Rare Relics, trigger the loud extraction elevator, and hold out until the doors open.\n• SAFE ROOM & DAILY SHIFTS: Customize suit palettes, optics, and beam colors, complete rotating Daily Quests, and conquer seeded Daily Shifts.\n• PLAY ANYWHERE — 100% OFFLINE: Zero ads, zero tracking, full touch controls (left-handed mode included), plus native Bluetooth/USB gamepad support.",
+  "category": "Action",
+  "tags": ["Stealth", "Survival Horror", "Offline", "Single player", "Top-down", "Extraction"],
+  "contentRating": {
+    "esrb": "Teen (Mild Horror / Fantasy Violence)",
+    "pegi": "PEGI 12 (Horror)",
+    "containsAds": false,
+    "inAppPurchases": false
+  },
+  "dataSafety": {
+    "collectsData": false,
+    "sharesData": false,
+    "offlineOnly": true,
+    "privacyPolicyFile": "privacy-policy.html"
+  },
+  "graphics": {
+    "appIcon512": "store/play_store_icon_512x512.png",
+    "featureGraphic1024x500": "store/feature_graphic_1024x500.png"
+  }
+}

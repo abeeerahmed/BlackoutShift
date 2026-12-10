@@ -222,7 +222,15 @@ export function createHudManager({
     const p = runState.player;
     const cfg = runState.sectorConfig;
     const secTag = cfg.isDaily ? 'DAILY' : `S${String(cfg.sector).padStart(2, '0')}`;
-    elements.hudSectorChip.textContent = `${secTag} • ${cfg.biome.name.split(' ')[0]}`;
+    const shortBiomeMap = {
+      training: 'TRAINING',
+      bunker: 'BUNKER',
+      hospital: 'HOSPITAL',
+      subway: 'SUBWAY',
+      reactor: 'REACTOR',
+    };
+    const biomeShort = shortBiomeMap[cfg.biome.id] || cfg.biome.name.split(' ')[0];
+    elements.hudSectorChip.textContent = `${secTag} · ${biomeShort}`;
     elements.hudBag.textContent = `$${p.bagValue}`;
     elements.hudQuota.textContent = `$${cfg.quota}`;
     const quotaPct = Math.min(100, Math.round((p.bagValue / Math.max(1, cfg.quota)) * 100));

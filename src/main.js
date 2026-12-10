@@ -1,5 +1,7 @@
+import { resolveAndroidBackAction } from './androidBack.js';
 import { ensureAssetsForSector, loadGameAssets, loadOperatorSuitAsset } from './assets.js';
 import { audio } from './audio.js';
+import { createAudioSpectrumVisualizer } from './audioVisualizer.js';
 import { computeFlashlightGlitchState } from './beamGlitch.js';
 import {
   getLobbyControlsHint,
@@ -37,6 +39,7 @@ import { createPerformanceMonitor } from './performanceMonitor.js';
 import { GameRenderer } from './renderer.js';
 import { createRng, getDailyDateKey, getDailySeed } from './rng.js';
 import { createSafeRoomManager } from './safeRoomManager.js';
+import { decodeSaveBackup, encodeSaveBackup } from './saveBackup.js';
 import { RARE_VARIANT_LIST } from './secretsEncounters.js';
 import { createShopManager } from './shopManager.js';
 import { DAILY_SWEEP_BONUS, getActiveDailyQuests } from './dailyQuests.js';
@@ -250,9 +253,27 @@ const btnCloseCodex = document.getElementById('btnCloseCodex');
 const tabSetControls = document.getElementById('tabSetControls');
 const tabSetAudio = document.getElementById('tabSetAudio');
 const tabSetDisplay = document.getElementById('tabSetDisplay');
+const tabSetPrivacy = document.getElementById('tabSetPrivacy');
 const settingsControlsPane = document.getElementById('settingsControlsPane');
 const settingsAudioPane = document.getElementById('settingsAudioPane');
 const settingsDisplayPane = document.getElementById('settingsDisplayPane');
+const settingsPrivacyPane = document.getElementById('settingsPrivacyPane');
+const btnExportSave = document.getElementById('btnExportSave');
+const btnCopySaveCode = document.getElementById('btnCopySaveCode');
+const btnImportSave = document.getElementById('btnImportSave');
+const saveBackupInput = document.getElementById('saveBackupInput');
+const saveBackupStatus = document.getElementById('saveBackupStatus');
+const audioSpectrumChart = document.getElementById('audioSpectrumChart');
+const btnVizAmbient = document.getElementById('btnVizAmbient');
+const btnVizMic = document.getElementById('btnVizMic');
+const btnVizMode = document.getElementById('btnVizMode');
+const btnVizPing = document.getElementById('btnVizPing');
+const vizGainSlider = document.getElementById('vizGainSlider');
+const vizGainVal = document.getElementById('vizGainVal');
+const vizDbReadout = document.getElementById('vizDbReadout');
+const vizPeakReadout = document.getElementById('vizPeakReadout');
+const vizStatusBadge = document.getElementById('vizStatusBadge');
+const vizSourceNote = document.getElementById('vizSourceNote');
 const segQuality = document.getElementById('segQuality');
 const segTouchControls = document.getElementById('segTouchControls');
 const setAutoAimWalk = document.getElementById('setAutoAimWalk');
@@ -284,6 +305,7 @@ const touchPadLayer = document.getElementById('touchPadLayer');
 const minimapHud = document.getElementById('minimapHud');
 const minimapCanvas = document.getElementById('minimapCanvas');
 const minimapStatus = document.getElementById('minimapStatus');
+const minimapExplored = document.getElementById('minimapExplored');
 const btnMinimapZoom = document.getElementById('btnMinimapZoom');
 const btnMinimapHide = document.getElementById('btnMinimapHide');
 const btnMinimapReopen = document.getElementById('btnMinimapReopen');
@@ -319,6 +341,7 @@ const minimapOverlay = createMinimapOverlay({
   container: minimapHud,
   canvas: minimapCanvas,
   statusEl: minimapStatus,
+  exploredEl: minimapExplored,
   zoomBtn: btnMinimapZoom,
   hideBtn: btnMinimapHide,
   reopenBtn: btnMinimapReopen,
@@ -343,6 +366,7 @@ let autosaveTimer = 0;
 let settingsReturnTo = 'title';
 let resetConfirmPending = false;
 let transitionTimeout = null;
+let lastAndroidBackExitAt = 0;
 
 let lastInputType = null;
 let touchEnabled = false;
@@ -383,11 +407,33 @@ function syncRangeSlider(inputEl, readoutEl, unitVal) {
   if (readoutEl) readoutEl.textContent = `${pct}%`;
 }
 
+const audioSpectrumViz = createAudioSpectrumVisualizer({
+  container: audioSpectrumChart,
+  btnAmbient: btnVizAmbient,
+  btnMic: btnVizMic,
+  btnMode: btnVizMode,
+  btnPing: btnVizPing,
+  gainSlider: vizGainSlider,
+  gainReadout: vizGainVal,
+  dbReadout: vizDbReadout,
+  peakReadout: vizPeakReadout,
+  statusBadge: vizStatusBadge,
+  sourceNote: vizSourceNote,
+  audio,
+  getMixerState: () => ({
+    sfxVol: save.settings?.sfxVol ?? 0.9,
+    ambVol: save.settings?.ambVol ?? 0.7,
+    musicVol: save.settings?.musicVol ?? 0.55,
+    muted: audio.muted,
+  }),
+});
+
 function switchSettingsTab(tabKey = 'controls') {
   const tabs = [
     ['controls', tabSetControls, settingsControlsPane],
     ['audio', tabSetAudio, settingsAudioPane],
     ['display', tabSetDisplay, settingsDisplayPane],
+    ['privacy', tabSetPrivacy, settingsPrivacyPane],
   ];
   for (const [key, tabBtn, pane] of tabs) {
     const active = key === tabKey;
@@ -396,6 +442,12 @@ function switchSettingsTab(tabKey = 'controls') {
       tabBtn.setAttribute('aria-selected', active ? 'true' : 'false');
     }
     if (pane) pane.classList.toggle('hidden', !active);
+  }
+  const settingsOpen = settingsOverlay && !settingsOverlay.classList.contains('hidden');
+  if (tabKey === 'audio' && settingsOpen) {
+    audioSpectrumViz.start();
+  } else {
+    audioSpectrumViz.stop();
   }
 }
 
@@ -626,6 +678,7 @@ function hideAllOverlays() {
   pauseOverlay.classList.add('hidden');
   codexOverlay.classList.add('hidden');
   settingsOverlay.classList.add('hidden');
+  audioSpectrumViz.stop();
   guideOverlay.classList.add('hidden');
   if (safeRoomOverlay) {
     safeRoomOverlay.classList.add('hidden');
@@ -638,6 +691,11 @@ function setGameplayChromeVisible(visible) {
   if (minimapHud) minimapHud.classList.toggle('hidden', !visible);
   packContainer.classList.toggle('hidden', !visible);
   touchControls.classList.toggle('hidden', !visible);
+  try {
+    window.BlackoutAndroid?.setKeepScreenOn?.(Boolean(visible));
+  } catch {
+    // Non-Android browser environment
+  }
   if (!visible) {
     if (coachBar) coachBar.classList.add('hidden');
     if (bossBanner) bossBanner.classList.add('hidden');
@@ -1680,19 +1738,112 @@ document.addEventListener('click', (e) => {
   audio.playUiTap(isAccent);
 });
 
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    inputManager.clearKeys();
-    flushMidRunProgress();
-    audio.suspend();
-    if (runState && runState.phase === 'PLAYING' && !runState.paused) {
-      togglePause(true);
-    }
-  } else {
-    lastTs = performance.now();
-    audio.resume();
+function handleAppBackgrounded() {
+  inputManager.clearKeys();
+  flushMidRunProgress();
+  audio.suspend();
+  if (runState && runState.phase === 'PLAYING' && !runState.paused) {
+    togglePause(true);
   }
+}
+
+function handleAppForegrounded() {
+  lastTs = performance.now();
+  audio.resume();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) handleAppBackgrounded();
+  else handleAppForegrounded();
 });
+
+window.addEventListener('blackout:app-pause', handleAppBackgrounded);
+window.addEventListener('blackout:app-resume', handleAppForegrounded);
+
+function getTopOpenOverlayKey() {
+  if (sectorMapOverlay && !sectorMapOverlay.classList.contains('hidden')) return 'sectorMap';
+  if (missionsOverlay && !missionsOverlay.classList.contains('hidden')) return 'missions';
+  if (storyOverlay && !storyOverlay.classList.contains('hidden')) {
+    if (storyReaderPane && !storyReaderPane.classList.contains('hidden')) return 'storyReader';
+    return 'storyArchive';
+  }
+  if (codexOverlay && !codexOverlay.classList.contains('hidden')) return 'codex';
+  if (guideOverlay && !guideOverlay.classList.contains('hidden')) return 'guide';
+  if (safeRoomOverlay && !safeRoomOverlay.classList.contains('hidden')) return 'safeRoom';
+  if (settingsOverlay && !settingsOverlay.classList.contains('hidden')) return 'settings';
+  if (shopOverlay && !shopOverlay.classList.contains('hidden')) return 'shop';
+  if (deathOverlay && !deathOverlay.classList.contains('hidden')) return 'death';
+  return null;
+}
+
+function handleAndroidBackNavigation() {
+  const nowMs = Date.now();
+  const isPlaying = Boolean(runState && runState.phase === 'PLAYING');
+  const isPaused = Boolean(runState && runState.paused);
+  const decision = resolveAndroidBackAction({
+    activeOverlay: getTopOpenOverlayKey(),
+    isPlaying,
+    isPaused,
+    nowMs,
+    lastLobbyBackMs: lastAndroidBackExitAt || -Infinity,
+  });
+
+  if (decision.action === 'close_overlay') {
+    const target = decision.target;
+    if (target === 'storyReader') {
+      renderStoryArchive();
+      return;
+    }
+    if (target === 'guide') {
+      btnCloseGuide?.click();
+      return;
+    }
+    if (target === 'safeRoom') {
+      safeRoomManager.closeSafeRoom();
+      syncBodyState();
+      return;
+    }
+    if (target === 'settings') {
+      closeSettingsModal();
+      syncBodyState();
+      return;
+    }
+    if (target === 'death') {
+      document.getElementById('btnDeathLobby')?.click();
+      return;
+    }
+    hideAllOverlays();
+    refreshTitleUI();
+    titleOverlay.classList.remove('hidden');
+    syncBodyState();
+    return;
+  }
+
+  if (decision.action === 'pause_game') {
+    togglePause(true);
+    return;
+  }
+  if (decision.action === 'resume_game') {
+    togglePause(false);
+    return;
+  }
+  if (decision.action === 'confirm_exit') {
+    lastAndroidBackExitAt = decision.nextLastLobbyBackMs;
+    showToast('Press Back again to exit BLACKOUT SHIFT', 2.2);
+    return;
+  }
+  if (decision.action === 'exit_app') {
+    flushMidRunProgress();
+    writeSave(save);
+    try {
+      window.BlackoutAndroid?.exitApp?.();
+    } catch {
+      // Browser environment fallback
+    }
+  }
+}
+
+window.addEventListener('blackout:android-back', handleAndroidBackNavigation);
 
 window.addEventListener('pagehide', () => {
   inputManager.clearKeys();
@@ -1894,6 +2045,10 @@ function openSettingsModal(returnTo) {
   settingsReturnTo = returnTo;
   resetConfirmPending = false;
   if (btnResetSave) btnResetSave.textContent = 'Reset Save';
+  if (saveBackupStatus) {
+    saveBackupStatus.textContent = '';
+    saveBackupStatus.classList.remove('is-error', 'is-ok');
+  }
   switchSettingsTab('controls');
   applySettings();
   if (returnTo === 'title') hideAllOverlays();
@@ -1902,6 +2057,7 @@ function openSettingsModal(returnTo) {
 }
 
 function closeSettingsModal() {
+  audioSpectrumViz.stop();
   settingsOverlay.classList.add('hidden');
   if (settingsReturnTo === 'pause' && runState && runState.phase === 'PLAYING') {
     pauseOverlay.classList.remove('hidden');
@@ -1944,6 +2100,78 @@ btnPauseSettings.addEventListener('click', () => openSettingsModal('pause'));
 if (tabSetControls) tabSetControls.addEventListener('click', () => switchSettingsTab('controls'));
 if (tabSetAudio) tabSetAudio.addEventListener('click', () => switchSettingsTab('audio'));
 if (tabSetDisplay) tabSetDisplay.addEventListener('click', () => switchSettingsTab('display'));
+if (tabSetPrivacy) tabSetPrivacy.addEventListener('click', () => switchSettingsTab('privacy'));
+
+function setBackupFeedback(msg, isError = false) {
+  if (!saveBackupStatus) return;
+  saveBackupStatus.textContent = msg;
+  saveBackupStatus.classList.toggle('is-error', isError);
+  saveBackupStatus.classList.toggle('is-ok', !isError && Boolean(msg));
+}
+
+if (btnExportSave) {
+  btnExportSave.addEventListener('click', () => {
+    try {
+      const code = encodeSaveBackup(save);
+      if (saveBackupInput) {
+        saveBackupInput.value = code;
+        saveBackupInput.focus();
+        saveBackupInput.select();
+      }
+      setBackupFeedback('Backup code ready. Copy and store safely.', false);
+    } catch {
+      setBackupFeedback('Could not generate backup code.', true);
+    }
+  });
+}
+
+if (btnCopySaveCode) {
+  btnCopySaveCode.addEventListener('click', async () => {
+    let code = saveBackupInput ? saveBackupInput.value.trim() : '';
+    if (!code) {
+      code = encodeSaveBackup(save);
+      if (saveBackupInput) saveBackupInput.value = code;
+    }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(code);
+        setBackupFeedback('Backup code copied to clipboard.', false);
+        showToast('Save backup code copied.', 2.2);
+      } else {
+        if (saveBackupInput) {
+          saveBackupInput.focus();
+          saveBackupInput.select();
+        }
+        setBackupFeedback('Code selected — copy manually.', false);
+      }
+    } catch {
+      if (saveBackupInput) {
+        saveBackupInput.focus();
+        saveBackupInput.select();
+      }
+      setBackupFeedback('Code selected — copy manually.', false);
+    }
+  });
+}
+
+if (btnImportSave) {
+  btnImportSave.addEventListener('click', () => {
+    const rawCode = saveBackupInput ? saveBackupInput.value : '';
+    const parsed = decodeSaveBackup(rawCode);
+    if (!parsed.ok) {
+      setBackupFeedback(parsed.error || 'Invalid backup code.', true);
+      return;
+    }
+    save = parsed.save;
+    writeSave(save);
+    loadOperatorSuitAsset(save.equippedSuit || 'scavenger');
+    applySettings();
+    refreshTitleUI();
+    syncSettingsLabels();
+    setBackupFeedback('Save restored successfully!', false);
+    showToast('Progress restored from backup code.', 2.8);
+  });
+}
 
 if (segQuality) {
   segQuality.querySelectorAll('.seg-opt').forEach((opt) => {

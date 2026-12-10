@@ -13,6 +13,7 @@ import { hasLineOfSight, normalizeAngle, pointInCone } from './raycast.js';
 import { classifySoundWave } from './soundWaves.js';
 import { advanceFacilityObjective } from './facilityObjectives.js';
 import { maybeMutateMonsterVariant, RARE_RELIC_CATALOG } from './secretsEncounters.js';
+import { revealFogOfWar } from './fogOfWar.js';
 
 function lerpAngle(a, b, t) {
   let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -466,6 +467,14 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
 
   const hasBossPylons = Boolean(sectorConfig.isBossSector && (map.bossPylons?.length || 0) > 0);
 
+  // Reveal initial Extraction Lift room and immediate corridor view on frame 0
+  revealFogOfWar(map, player, {
+    beamRange: effectiveStats.beamRange,
+    beamHalfAngle: effectiveStats.beamHalfAngle,
+    flashlightOn: player.flashlightOn,
+    activeSegs: getActiveSegments(map),
+  });
+
   return {
     phase: 'PLAYING', // PLAYING, DYING, EXTRACTED, DEAD
     paused: false,
@@ -516,6 +525,7 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
     threatPings: [],
     seenTypes: [],
     cctvRevealTimer: 0,
+    sonarRevealTimer: 0,
     extraction: {
       active: false,
       timer: sectorConfig.extractDuration,
@@ -872,19 +882,36 @@ export function triggerSonar(state) {
   const p = state.player;
   if (p.sonarCooldown > 0) return;
   p.sonarCooldown = p.sonarMaxCooldown;
+  const scanRange = Math.max(680, p.sonarRange || 680);
+  state.sonarRevealTimer = Math.max(state.sonarRevealTimer || 0, 6.0);
   state.sonarWaves.push({
     x: p.x,
     y: p.y,
     radius: 12,
-    maxRadius: p.sonarRange,
+    maxRadius: scanRange,
     alpha: 0.95,
   });
+  let scannedHostiles = 0;
   for (const m of state.monsters) {
-    if (Math.hypot(m.x - p.x, m.y - p.y) <= p.sonarRange) {
-      m.pingTimer = 4.2;
+    if (Math.hypot(m.x - p.x, m.y - p.y) <= scanRange) {
+      m.pingTimer = Math.max(m.pingTimer || 0, 6.0);
+      scannedHostiles++;
+    }
+  }
+  let scannedLoot = 0;
+  for (const item of state.map?.loot || []) {
+    if (!item.collected && !item.inSecretRoom && Math.hypot(item.x - p.x, item.y - p.y) <= scanRange) {
+      scannedLoot++;
     }
   }
   state.events.push({ type: 'sonar' });
+  state.events.push({
+    type: 'toast',
+    text:
+      scannedHostiles > 0
+        ? `SONAR SCAN: ${scannedHostiles} HOSTILE${scannedHostiles > 1 ? 'S' : ''} · ${scannedLoot} LOOT MARKED (6s)`
+        : `SONAR SCAN: CLEAR IN RANGE · ${scannedLoot} LOOT MARKED (6s)`,
+  });
 }
 
 export function dropHeaviestLoot(state) {
@@ -1764,11 +1791,11 @@ function markExplored(state, activeSegs) {
     const turned = Math.abs(normalizeAngle(p.aimAngle - last.aim));
     const dtSince = state.time - last.time;
     if (
-      moved < 10 &&
-      turned < 0.1 &&
+      moved < 6 &&
+      turned < 0.08 &&
       p.flashlightOn === last.light &&
       p.beamMode === last.mode &&
-      dtSince < 0.12
+      dtSince < 0.08
     ) {
       return;
     }
@@ -1782,40 +1809,13 @@ function markExplored(state, activeSegs) {
     time: state.time,
   };
 
-  const gw = state.map.gridW || GRID_W;
-  const gh = state.map.gridH || GRID_H;
-  const ptx = Math.floor(p.x / TILE);
-  const pty = Math.floor(p.y / TILE);
   const bp = getBeamParams(state);
-  const rad = p.flashlightOn ? Math.max(3, Math.ceil(bp.range / TILE) + 1) : 2;
-  for (let dy = -rad; dy <= rad; dy++) {
-    for (let dx = -rad; dx <= rad; dx++) {
-      const tx = ptx + dx;
-      const ty = pty + dy;
-      if (tx < 0 || ty < 0 || tx >= gw || ty >= gh) continue;
-      if (dx * dx + dy * dy > rad * rad + 1) continue;
-      const idx = ty * gw + tx;
-      if (state.map.explored[idx]) continue;
-      const cx = (tx + 0.5) * TILE;
-      const cy = (ty + 0.5) * TILE;
-      if (
-        Math.hypot(cx - p.x, cy - p.y) < 76 ||
-        (p.flashlightOn &&
-          pointInCone(
-            cx,
-            cy,
-            p.x,
-            p.y,
-            p.aimAngle,
-            bp.halfAngle + 0.12,
-            bp.range,
-            activeSegs
-          ))
-      ) {
-        state.map.explored[idx] = 1;
-      }
-    }
-  }
+  revealFogOfWar(state.map, p, {
+    beamRange: bp.range,
+    beamHalfAngle: bp.halfAngle,
+    flashlightOn: p.flashlightOn,
+    activeSegs,
+  });
 }
 
 function updateTutorialHint(state) {
@@ -1913,6 +1913,7 @@ export function stepSimulation(state, input, dt) {
   if (p.slowTimer > 0) p.slowTimer = Math.max(0, p.slowTimer - dt);
   if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
   if (state.cctvRevealTimer > 0) state.cctvRevealTimer = Math.max(0, state.cctvRevealTimer - dt);
+  if (state.sonarRevealTimer > 0) state.sonarRevealTimer = Math.max(0, state.sonarRevealTimer - dt);
   p.noiseMeter = Math.max(0, p.noiseMeter - dt * 1.4);
   state.shake = Math.max(0, state.shake - dt * 18);
 

@@ -1,9 +1,17 @@
 import { GRID_H, GRID_W, TILE } from './map.js';
+import {
+  FOG_UNEXPLORED,
+  FOG_VISIBLE,
+  computeExplorationStats,
+  ensureFogBuffers,
+  getTileFogState,
+  isFogFrontierTile,
+} from './fogOfWar.js';
 
-export const MINIMAP_RADAR_RADIUS_TILES = 11.5;
-export const MINIMAP_CHASE_RADIUS_TILES = 16.5;
-export const MINIMAP_CRITICAL_RADIUS_TILES = 4.5;
-export const MINIMAP_BOSS_RADIUS_TILES = 22;
+export const MINIMAP_RADAR_RADIUS_TILES = 4.2;
+export const MINIMAP_CHASE_RADIUS_TILES = 11.5;
+export const MINIMAP_CRITICAL_RADIUS_TILES = 3.2;
+export const MINIMAP_BOSS_RADIUS_TILES = 14;
 
 const ACTIVE_THREAT_STATES = new Set(['chase', 'alert', 'bash', 'stalk', 'lunge', 'enraged']);
 
@@ -52,7 +60,7 @@ export function collectMinimapMonsterBlips(monsters, player, options = {}) {
     const isChasing = ACTIVE_THREAT_STATES.has(m.state);
     const hasSonarPing = (m.pingTimer || 0) > 0;
     const isDisguisedLurker = m.type === 'lurker' && m.state === 'disguised';
-    const effectiveRadius = isDisguisedLurker ? Math.min(radarRadius, 5.5) : radarRadius;
+    const effectiveRadius = isDisguisedLurker ? Math.min(radarRadius, 2.0) : radarRadius;
 
     let source = null;
     if (distTiles <= effectiveRadius) {
@@ -294,10 +302,35 @@ function drawBlipShape(ctx, shape, x, y, r) {
   }
 }
 
+function createFogShroudPattern(ctx) {
+  if (typeof document === 'undefined' || !ctx) return null;
+  const tile = document.createElement('canvas');
+  tile.width = 8;
+  tile.height = 8;
+  const tctx = tile.getContext('2d');
+  if (!tctx) return null;
+  // Deep tactical fog-of-war shroud with crisp diagonal reconnaissance hatch
+  tctx.fillStyle = '#04070d';
+  tctx.fillRect(0, 0, 8, 8);
+  tctx.strokeStyle = 'rgba(148, 163, 184, 0.11)';
+  tctx.lineWidth = 1;
+  tctx.beginPath();
+  tctx.moveTo(-2, 8);
+  tctx.lineTo(8, -2);
+  tctx.moveTo(2, 10);
+  tctx.lineTo(10, 2);
+  tctx.stroke();
+  tctx.fillStyle = 'rgba(56, 189, 248, 0.055)';
+  tctx.fillRect(2, 2, 1, 1);
+  tctx.fillRect(6, 6, 1, 1);
+  return ctx.createPattern(tile, 'repeat');
+}
+
 export function createMinimapOverlay({
   container,
   canvas,
   statusEl,
+  exploredEl,
   zoomBtn,
   hideBtn,
   reopenBtn,
@@ -305,11 +338,14 @@ export function createMinimapOverlay({
   onUiTap,
 }) {
   const ctx = canvas ? canvas.getContext('2d') : null;
+  const fogPattern = createFogShroudPattern(ctx);
   let visible = true;
   let zoomMode = 'sector';
   let lastStatusText = '';
   let lastDangerLevel = '';
   let lastNearbyCount = -1;
+  let lastExploredPct = -1;
+  let lastStatsAt = -1;
   let cachedCssW = 0;
   let cachedCssH = 0;
   let cachedDpr = 1;
@@ -420,6 +456,21 @@ export function createMinimapOverlay({
       lastStatusText = summary.statusText;
     }
 
+    // Update sector exploration percentage readout (throttled lightly to ~6Hz)
+    if (nowSec - lastStatsAt >= 0.16 || lastExploredPct < 0) {
+      lastStatsAt = nowSec;
+      const fogStats = computeExplorationStats(state.map);
+      if (fogStats.exploredPct !== lastExploredPct) {
+        lastExploredPct = fogStats.exploredPct;
+        if (container) {
+          container.dataset.exploredPct = String(lastExploredPct);
+        }
+        if (exploredEl) {
+          exploredEl.textContent = `${lastExploredPct}%`;
+        }
+      }
+    }
+
     if (!visible || !ctx) return;
     const dims = ensureCanvasSize();
     if (!dims) return;
@@ -427,6 +478,7 @@ export function createMinimapOverlay({
     const { width, height } = dims;
     const map = state.map;
     const player = state.player;
+    ensureFogBuffers(map);
     const xf = computeMinimapTransform(map, player, width, height, zoomMode);
     const { gw, gh, scale, offsetX, offsetY } = xf;
     const toX = (tx) => offsetX + tx * scale;
@@ -438,7 +490,7 @@ export function createMinimapOverlay({
     ctx.fillStyle = '#060a10';
     ctx.fillRect(0, 0, width, height);
 
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.07)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)';
     ctx.lineWidth = 1;
     const gridStep = Math.max(14, scale * 4);
     ctx.beginPath();
@@ -454,37 +506,81 @@ export function createMinimapOverlay({
     }
     ctx.stroke();
 
-    // Explored corridors & room walls
-    const cellDraw = Math.max(1.5, scale + 0.35);
+    // 1. Explored Corridors, Walls (Active Vision vs. Explored Memory) & Unexplored Fog-of-War Shroud
+    const cellDraw = Math.max(1.5, scale + 0.4);
     const explored = map.explored;
     const grid = map.grid;
+
     for (let ty = 0; ty < gh; ty++) {
       const py = offsetY + ty * scale;
       if (py + scale < 0 || py > height) continue;
       const rowOffset = ty * gw;
       for (let tx = 0; tx < gw; tx++) {
-        if (!explored[rowOffset + tx]) continue;
         const px = offsetX + tx * scale;
         if (px + scale < 0 || px > width) continue;
+        const fogState = getTileFogState(map, tx, ty);
+
+        if (fogState === FOG_UNEXPLORED) {
+          // Unexplored Fog-of-War Shroud Layer
+          ctx.fillStyle = fogPattern || '#04070d';
+          ctx.fillRect(px, py, cellDraw, cellDraw);
+          if (isFogFrontierTile(map, tx, ty)) {
+            // Soft tactical mist edge where discovered corridors meet uncharted fog
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.13)';
+            ctx.fillRect(px, py, cellDraw, cellDraw);
+            ctx.fillStyle = 'rgba(2, 6, 12, 0.52)';
+            ctx.fillRect(px + 0.5, py + 0.5, Math.max(0.5, cellDraw - 1), Math.max(0.5, cellDraw - 1));
+          }
+          continue;
+        }
+
+        const isActive = fogState === FOG_VISIBLE;
         if (grid[ty][tx] === 0) {
-          ctx.fillStyle = 'rgba(100, 116, 139, 0.42)';
+          // Walkable corridor / room floor: brighter steel-cyan in live view, dimmed slate in memory
+          ctx.fillStyle = isActive ? 'rgba(148, 206, 245, 0.58)' : 'rgba(92, 122, 156, 0.36)';
           ctx.fillRect(px, py, cellDraw, cellDraw);
         } else {
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+          // Structural wall bordering explored corridors
+          ctx.fillStyle = isActive ? 'rgba(20, 32, 52, 0.98)' : 'rgba(13, 21, 36, 0.95)';
           ctx.fillRect(px, py, cellDraw, cellDraw);
-          // Crisp edge highlight where wall borders explored floor
           const touchesFloor =
             (tx > 0 && grid[ty][tx - 1] === 0 && explored[rowOffset + tx - 1]) ||
             (tx + 1 < gw && grid[ty][tx + 1] === 0 && explored[rowOffset + tx + 1]) ||
             (ty > 0 && grid[ty - 1][tx] === 0 && explored[rowOffset - gw + tx]) ||
             (ty + 1 < gh && grid[ty + 1][tx] === 0 && explored[rowOffset + gw + tx]);
           if (touchesFloor) {
-            ctx.fillStyle = 'rgba(148, 163, 184, 0.28)';
-            ctx.fillRect(px, py, cellDraw, Math.max(1, scale * 0.28));
+            ctx.fillStyle = isActive ? 'rgba(186, 230, 253, 0.56)' : 'rgba(148, 178, 210, 0.30)';
+            ctx.fillRect(px, py, cellDraw, Math.max(1, scale * 0.3));
           }
         }
       }
     }
+
+    // Explored Bulkhead Doors along corridors
+    if (Array.isArray(map.doors)) {
+      for (const door of map.doors) {
+        if (!explored[door.ty * gw + door.tx]) continue;
+        const dx = toX(door.tx + 0.5);
+        const dy = toY(door.ty + 0.5);
+        if (dx < -4 || dx > width + 4 || dy < -4 || dy > height + 4) continue;
+        ctx.fillStyle = door.open ? 'rgba(56, 189, 248, 0.72)' : 'rgba(245, 158, 11, 0.82)';
+        const ds = Math.max(2, scale * 0.72);
+        ctx.fillRect(dx - ds * 0.5, dy - ds * 0.5, ds, ds);
+      }
+    }
+
+    // Subtle sector blueprint boundary frame around the fogged facility perimeter
+    ctx.save();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.strokeRect(
+      Math.round(offsetX) + 0.5,
+      Math.round(offsetY) + 0.5,
+      Math.max(4, Math.round(gw * scale) - 1),
+      Math.max(4, Math.round(gh * scale) - 1)
+    );
+    ctx.restore();
 
     // Extraction Lift
     if (map.lift) {
@@ -542,17 +638,49 @@ export function createMinimapOverlay({
         }
       }
     }
-    if ((state.cctvRevealTimer || 0) > 0) {
-      ctx.fillStyle = 'rgba(251, 191, 36, 0.85)';
+    const sonarScanActive = (state.sonarRevealTimer || 0) > 0;
+    const sonarRangePx = player.sonarRange || 680;
+    const cctvActive = (state.cctvRevealTimer || 0) > 0;
+
+    if (cctvActive || sonarScanActive) {
+      const scanAlpha = cctvActive ? 0.85 : Math.min(0.9, (state.sonarRevealTimer || 0) / 1.8);
+      ctx.fillStyle = `rgba(251, 191, 36, ${scanAlpha.toFixed(2)})`;
       for (const item of map.loot || []) {
         if (item.collected || item.inSecretRoom) continue;
+        if (!cctvActive && Math.hypot(item.x - player.x, item.y - player.y) > sonarRangePx) continue;
         ctx.fillRect(toX(item.x / TILE) - 1.2, toY(item.y / TILE) - 1.2, 2.4, 2.4);
       }
-      ctx.fillStyle = '#38bdf8';
+      ctx.fillStyle = `rgba(56, 189, 248, ${scanAlpha.toFixed(2)})`;
       for (const kc of map.keycards || []) {
         if (kc.collected) continue;
-        ctx.fillRect(toX(kc.x / TILE) - 1.5, toY(kc.y / TILE) - 1.5, 3, 3);
+        if (!cctvActive && Math.hypot(kc.x - player.x, kc.y - player.y) > sonarRangePx) continue;
+        ctx.fillRect(toX(kc.x / TILE) - 1.6, toY(kc.y / TILE) - 1.6, 3.2, 3.2);
       }
+      if (sonarScanActive && Array.isArray(map.traps)) {
+        ctx.fillStyle = `rgba(249, 115, 22, ${scanAlpha.toFixed(2)})`;
+        for (const trap of map.traps) {
+          if (trap.disarmed) continue;
+          if (Math.hypot(trap.x - player.x, trap.y - player.y) > sonarRangePx) continue;
+          ctx.fillRect(toX(trap.x / TILE) - 1.3, toY(trap.y / TILE) - 1.3, 2.6, 2.6);
+        }
+      }
+    }
+
+    // Active Expanding Sonar Pulse Rings on Minimap
+    if (Array.isArray(state.sonarWaves) && state.sonarWaves.length > 0) {
+      ctx.save();
+      for (const wave of state.sonarWaves) {
+        const wx = toX(wave.x / TILE);
+        const wy = toY(wave.y / TILE);
+        const wr = (wave.radius / TILE) * scale;
+        const wAlpha = Math.max(0, Math.min(0.9, (1 - wave.radius / Math.max(1, wave.maxRadius)) * 0.95));
+        ctx.strokeStyle = `rgba(56, 189, 248, ${wAlpha.toFixed(2)})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(wx, wy, wr, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     // Player coordinates & Live Proximity Radar Ring + Radial Sweep Arm

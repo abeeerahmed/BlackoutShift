@@ -4,13 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#05070a" />
+  <meta name="description" content="BLACKOUT SHIFT — Top-down stealth-horror extraction game. Loot abandoned underground sectors, outsmart sound-hunting monsters, and survive the lift offline." />
+  <meta property="og:title" content="BLACKOUT SHIFT — Stealth-Horror Extraction" />
+  <meta property="og:description" content="Loot the dark. Outsmart the sound. Survive the lift. 100% offline stealth-horror extraction with 6 operators, 5 monsters, and gamepad support." />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./assets/icon-192.png" />
   <link rel="apple-touch-icon" href="./assets/icon-192.png" />
-  <title>BLACKOUT SHIFT</title>
-  <link rel="stylesheet" href="./style.css" />
+  <title>BLACKOUT SHIFT — Stealth-Horror Extraction</title>
+  <link rel="stylesheet" href="./style.css?v=35" />
 </head>
 <body>
   <canvas id="gameCanvas"></canvas>
@@ -85,17 +88,18 @@
         </div>
         <div class="bar-track"><div id="hudStaminaBar" class="bar-fill stamina-fill"></div></div>
       </div>
-      <button id="btnPause" class="pause-pill" type="button" title="Pause">❚❚</button>
+      <button id="btnPause" class="pause-pill" type="button" title="Pause" aria-label="Pause Game">❚❚</button>
     </div>
   </header>
 
   <!-- Real-Time Tactical Minimap Overlay -->
-  <aside id="minimapHud" class="minimap-hud hidden" aria-label="Real-Time Tactical Minimap" data-testid="minimap-hud" data-visible="true" data-zoom="sector" data-nearby-count="0" data-threat-level="clear">
+  <aside id="minimapHud" class="minimap-hud hidden" aria-label="Real-Time Tactical Minimap" data-testid="minimap-hud" data-visible="true" data-zoom="sector" data-nearby-count="0" data-threat-level="clear" data-explored-pct="0">
     <div class="minimap-panel">
       <div class="minimap-head">
         <div class="minimap-title-group">
           <span class="minimap-title">RADAR</span>
           <span id="minimapStatus" class="minimap-status">CLEAR</span>
+          <span id="minimapExplored" class="minimap-explored" title="Sector Mapped">0%</span>
         </div>
         <div class="minimap-actions">
           <button id="btnMinimapZoom" class="minimap-ctrl-btn" type="button" title="Toggle Zoom (1x / 2x)" aria-label="Zoom minimap onto nearby area" aria-pressed="false">1×</button>
@@ -212,7 +216,7 @@
 
     <div class="lobby-shell">
       <div class="lobby-top">
-        <div class="lobby-top-left">
+        <div class="lobby-top-left" role="status" aria-label="Operator Telemetry">
           <div class="lobby-stat-pill">CREDITS <strong id="titleBank">$40</strong></div>
           <div class="lobby-stat-pill pill-core">CORES <strong id="titleCores" class="core-val">0◆</strong></div>
           <div class="lobby-stat-pill" id="titleBestPill">BEST <strong>S01</strong></div>
@@ -222,16 +226,27 @@
         <div class="lobby-top-right">
           <button id="btnOpenCodex" class="lobby-icon-btn" type="button">CODEX</button>
           <button id="btnOpenGuide" class="lobby-icon-btn" type="button">GUIDE</button>
-          <button id="btnTitleMute" class="lobby-icon-btn" type="button">SFX ON</button>
-          <button id="btnOpenSettings" class="lobby-icon-btn" type="button">⚙</button>
+          <button id="btnTitleMute" class="lobby-icon-btn" type="button" aria-label="Toggle Sound Effects">SFX ON</button>
+          <button id="btnOpenSettings" class="lobby-icon-btn" type="button" aria-label="Open Settings">⚙</button>
         </div>
       </div>
 
       <div class="lobby-stage">
         <div class="lobby-left">
           <div class="lobby-brand">
-            <span class="lobby-kicker">STEALTH-HORROR EXTRACTION</span>
-            <h1>BLACKOUT <span>SHIFT</span></h1>
+            <div class="lobby-brand-row">
+              <svg class="lobby-emblem" viewBox="0 0 40 40" width="38" height="38" aria-hidden="true">
+                <rect x="2" y="2" width="36" height="36" rx="7" fill="rgba(10,14,22,0.88)" stroke="rgba(245,158,11,0.65)" stroke-width="1.5" />
+                <polygon points="10,28 29,9 32,20 17,31" fill="rgba(251,191,36,0.22)" />
+                <path d="M10 27 L19 18 M15 15 L23 23" stroke="#fbbf24" stroke-width="2.2" stroke-linecap="round" />
+                <circle cx="27" cy="13" r="3" fill="#38bdf8" />
+                <path d="M24 27 L31 27" stroke="#f87171" stroke-width="2" stroke-linecap="round" />
+              </svg>
+              <div>
+                <span class="lobby-kicker">SITE-09 · EXTRACTION PROTOCOL</span>
+                <h1>BLACKOUT <span>SHIFT</span></h1>
+              </div>
+            </div>
             <p class="lobby-tagline">Loot the dark. Outsmart the sound. Survive the lift.</p>
           </div>
 
@@ -491,7 +506,7 @@
             </div>
             <div class="intel-card">
               <h3>TACTICAL BUTTONS &amp; BEAM</h3>
-              <p><strong>LIGHT:</strong> Toggle flashlight • <strong>STD/HIGH/STLT:</strong> Tap top-right beam chip • <strong>BOLT:</strong> Lure Stalkers • <strong>SONAR:</strong> Ping foes through walls • <strong>HOTBAR:</strong> Tap bottom slots to use gadgets.</p>
+              <p><strong>LIGHT:</strong> Toggle flashlight • <strong>STD/HIGH/STLT:</strong> Tap top-right beam chip • <strong>BOLT:</strong> Lure Stalkers • <strong>SONAR:</strong> Long-range 6s pulse reveals hidden monsters, disguised Lurkers, traps &amp; loot through walls • <strong>HOTBAR:</strong> Tap bottom slots to use gadgets.</p>
             </div>
           </div>
         </div>
@@ -647,7 +662,7 @@
       <div class="settings-head">
         <div>
           <h2>Settings</h2>
-          <p class="settings-sub">Controls, audio mix, and display</p>
+          <p class="settings-sub">Controls, audio, display, save backup &amp; privacy</p>
         </div>
         <button id="btnCloseSettingsTop" class="settings-x" type="button" aria-label="Close Settings">✕</button>
       </div>
@@ -656,6 +671,7 @@
         <button id="tabSetControls" class="settings-tab active" type="button" role="tab" aria-selected="true">Controls</button>
         <button id="tabSetAudio" class="settings-tab" type="button" role="tab" aria-selected="false">Audio</button>
         <button id="tabSetDisplay" class="settings-tab" type="button" role="tab" aria-selected="false">Display</button>
+        <button id="tabSetPrivacy" class="settings-tab" type="button" role="tab" aria-selected="false">Save &amp; Privacy</button>
       </div>
 
       <div class="settings-body">
@@ -704,9 +720,46 @@
               <span class="hw-switch-lbl">ON</span>
             </button>
           </div>
+
+          <div class="set-item set-item-stack">
+            <div class="set-copy">
+              <strong>Bluetooth / USB Gamepad</strong>
+              <small class="controller-hint">LS Move · RS Aim · A Interact · B Sneak · X Bolt · Y Light · LB Sonar · RB/RT Sprint · LT Beam · D-Pad Gadgets · Start Pause</small>
+            </div>
+          </div>
         </div>
 
         <div id="settingsAudioPane" class="settings-pane hidden" role="tabpanel">
+          <div class="spectrum-deck" data-testid="audio-spectrum-visualizer">
+            <div class="spectrum-head">
+              <div class="spectrum-title-wrap">
+                <strong>Acoustic Spectrum Monitor</strong>
+                <span id="vizStatusBadge" class="spectrum-badge">QUIET</span>
+              </div>
+              <div class="spectrum-controls">
+                <div class="seg-control seg-control-xs" role="group" aria-label="Spectrum Input Source">
+                  <button id="btnVizAmbient" type="button" class="seg-opt active" aria-pressed="true">AMBIENT</button>
+                  <button id="btnVizMic" type="button" class="seg-opt" aria-pressed="false">MIC</button>
+                </div>
+                <button id="btnVizMode" type="button" class="spectrum-mini-btn" title="Switch Bars / Wave">WAVE</button>
+                <button id="btnVizPing" type="button" class="spectrum-mini-btn spectrum-ping-btn" title="Emit Test Sonar Ping">PING</button>
+              </div>
+            </div>
+            <div id="audioSpectrumChart" class="spectrum-chart" aria-label="Interactive frequency spectrum"></div>
+            <div class="spectrum-foot">
+              <div class="spectrum-metrics">
+                <span id="vizDbReadout" class="spectrum-metric-val">-42.0 dB RMS</span>
+                <span id="vizPeakReadout" class="spectrum-metric-muted">PEAK 180 Hz</span>
+              </div>
+              <div class="spectrum-gain-wrap">
+                <label for="vizGainSlider" class="spectrum-gain-lbl">GAIN</label>
+                <input id="vizGainSlider" class="hw-range spectrum-gain-range" type="range" min="50" max="250" value="100" aria-label="Spectrum Sensitivity Gain" />
+                <span id="vizGainVal" class="spectrum-metric-muted">1.0×</span>
+              </div>
+            </div>
+            <div id="vizSourceNote" class="spectrum-note">AMBIENT MIX — Live Web Audio FFT + facility hum floor. Hover bands to inspect.</div>
+          </div>
+
           <div class="set-item set-item-slider">
             <div class="set-copy">
               <strong>Sound Effects</strong>
@@ -783,6 +836,38 @@
               <small>Erase unlocked operators, upgrades, and sector progress</small>
             </div>
             <button id="btnResetSave" class="btn-danger-outline" type="button">Reset Save</button>
+          </div>
+        </div>
+
+        <div id="settingsPrivacyPane" class="settings-pane hidden" role="tabpanel">
+          <div class="set-item set-item-stack">
+            <div class="set-copy">
+              <strong>Portable Save Backup (Offline Transfer)</strong>
+              <small>Export a backup code to move your operators, credits, and upgrades to a new Android device.</small>
+            </div>
+            <div class="backup-actions-row">
+              <button id="btnExportSave" class="btn-secondary backup-btn" type="button">Generate Backup Code</button>
+              <button id="btnCopySaveCode" class="btn-secondary backup-btn" type="button">Copy Code</button>
+            </div>
+            <textarea id="saveBackupInput" class="backup-textarea" rows="3" placeholder="Tap Generate Backup Code to export, or paste a BKS1:... backup code here to restore." spellcheck="false" autocomplete="off" aria-label="Save Backup Code"></textarea>
+            <div class="backup-actions-row">
+              <button id="btnImportSave" class="btn-accent backup-btn" type="button">Restore From Code</button>
+              <span id="saveBackupStatus" class="backup-status" aria-live="polite"></span>
+            </div>
+          </div>
+
+          <div class="set-item set-item-stack">
+            <div class="privacy-card">
+              <div class="privacy-head">
+                <strong>Offline Privacy Guarantee</strong>
+                <span class="version-chip">v1.1.0</span>
+              </div>
+              <p>BLACKOUT SHIFT runs 100% offline on your device. No personal data, analytics, telemetry, location, or advertising IDs are collected or transmitted. Progress is saved solely in local device storage.</p>
+              <div class="privacy-links">
+                <a class="privacy-link" href="./privacy-policy.html">Read Full Privacy Policy</a>
+                <span class="privacy-pkg">com.blackoutshift.game</span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -902,6 +987,7 @@
     <div class="shutter shutter-bot"></div>
   </div>
 
+  <script src="./assets/vendor/d3.min.js" defer></script>
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>

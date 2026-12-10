@@ -1,3 +1,5 @@
+import { pollGamepadInput } from './gamepad.js';
+
 export function createInputManager({
   touchEnabled = true,
   isTouchEnabled = null,
@@ -25,6 +27,7 @@ export function createInputManager({
   const getTouchActive = () =>
     typeof isTouchEnabled === 'function' ? Boolean(isTouchEnabled()) : Boolean(touchEnabled);
   let lastTouchEventTs = 0;
+  let prevGamepadPressed = {};
   const keys = new Set();
   const mouse = {
     x: window.innerWidth * 0.65,
@@ -67,6 +70,7 @@ export function createInputManager({
     touchState.lastManualAim = null;
     touchState.crouchToggle = false;
     touchState.sprintHold = false;
+    prevGamepadPressed = {};
   }
 
   function closePackDrawer() {
@@ -109,6 +113,22 @@ export function createInputManager({
     return false;
   }
 
+  function readActiveGamepad() {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+      return null;
+    }
+    try {
+      const pads = navigator.getGamepads();
+      if (!pads) return null;
+      for (let i = 0; i < pads.length; i++) {
+        if (pads[i] && pads[i].connected) return pads[i];
+      }
+    } catch {
+      // Ignore blocked gamepad access
+    }
+    return null;
+  }
+
   function computeSimulationInput(runState, dt) {
     let mx = 0;
     let my = 0;
@@ -120,6 +140,50 @@ export function createInputManager({
     if (Math.abs(touchState.moveDx) > 0.08 || Math.abs(touchState.moveDy) > 0.08) {
       mx = touchState.moveDx;
       my = touchState.moveDy;
+    }
+
+    let gpAimAngle = null;
+    let gpSprint = false;
+    const pad = readActiveGamepad();
+    if (pad) {
+      const gp = pollGamepadInput(pad, prevGamepadPressed);
+      prevGamepadPressed = gp.nextPressed;
+      if (gp.active) {
+        actions.unlockAudio();
+        if (Math.abs(gp.mx) > 0.01 || Math.abs(gp.my) > 0.01) {
+          mx = gp.mx;
+          my = gp.my;
+        }
+        gpAimAngle = gp.aimAngle;
+        gpSprint = gp.sprint;
+        if (gp.edges.pause) {
+          actions.onEscape();
+        } else if (!runState.paused) {
+          if (gp.edges.interact) actions.performInteract(runState);
+          if (gp.edges.crouchToggle) {
+            if (!touchState.crouchToggle && runState.player.sneakExhausted) {
+              actions.showToast('Winded! Wait for stamina to recover before sneaking.', 1.6);
+            } else {
+              touchState.crouchToggle = !touchState.crouchToggle;
+              actions.playToggle(touchState.crouchToggle);
+            }
+          }
+          if (gp.edges.bolt) actions.throwDecoyBolt(runState);
+          if (gp.edges.light) actions.triggerFlashlight(runState);
+          if (gp.edges.sonar) actions.triggerSonar(runState);
+          if (gp.edges.beamMode) actions.cycleBeamMode(runState);
+          if (gp.edges.minimap) actions.toggleMinimap();
+          if (gp.edges.quickFlip && typeof actions.quickFlipAim === 'function') {
+            actions.quickFlipAim(runState);
+          }
+          if (gp.edges.gadget) {
+            highlightHotbarSlot(document.querySelector(`.q-slot[data-use="${gp.edges.gadget}"]`));
+            actions.useConsumable(runState, gp.edges.gadget);
+          }
+        }
+      }
+    } else if (Object.keys(prevGamepadPressed).length > 0) {
+      prevGamepadPressed = {};
     }
 
     if (touchState.aimHoldTimer > 0) {
@@ -136,7 +200,10 @@ export function createInputManager({
     const save = getSave();
     const autoAimWalk = save?.settings?.autoAimWalk !== false;
 
-    if (autoAimWalk) {
+    if (gpAimAngle !== null) {
+      aimAngle = smoothAim(gpAimAngle, 16);
+      mouse.active = false;
+    } else if (autoAimWalk) {
       if (touchState.aimId !== null && touchState.aimAngle !== null) {
         aimAngle = smoothAim(touchState.aimAngle, 16);
       } else if (moveMag > 0.1) {
@@ -170,7 +237,7 @@ export function createInputManager({
         keys.has('ControlRight') ||
         keys.has('KeyC') ||
         touchState.crouchToggle,
-      sprint: keys.has('ShiftLeft') || keys.has('ShiftRight') || touchState.sprintHold,
+      sprint: keys.has('ShiftLeft') || keys.has('ShiftRight') || touchState.sprintHold || gpSprint,
     };
   }
 

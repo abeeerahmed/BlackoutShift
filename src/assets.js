@@ -287,7 +287,7 @@ export async function loadGameAssets({ suitId = 'scavenger', biomeId = 'bunker' 
     fxSheet,
     activeSuit,
   ] = await Promise.all([
-    loadImage('./assets/title_bg.webp'),
+    loadImage('./assets/title_bg_v2.webp'),
     loadImage('./assets/props_sheet.png'),
     loadImage('./assets/items_sheet.png'),
     loadImage('./assets/stalker_sheet.png'),
