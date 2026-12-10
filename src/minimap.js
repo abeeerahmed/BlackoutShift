@@ -45,6 +45,7 @@ export function collectMinimapMonsterBlips(monsters, player, options = {}) {
     ? options.chaseRadiusTiles
     : MINIMAP_CHASE_RADIUS_TILES;
   const cctvActive = (options.cctvRevealTimer || 0) > 0;
+  const radarJammed = Boolean(options.radarJammed);
   const ptx = player.x / TILE;
   const pty = player.y / TILE;
   const blips = [];
@@ -63,11 +64,11 @@ export function collectMinimapMonsterBlips(monsters, player, options = {}) {
     const effectiveRadius = isDisguisedLurker ? Math.min(radarRadius, 2.0) : radarRadius;
 
     let source = null;
-    if (distTiles <= effectiveRadius) {
+    if (!radarJammed && distTiles <= effectiveRadius) {
       source = isChasing ? 'chase' : 'proximity';
-    } else if (isChasing && distTiles <= chaseRadius) {
+    } else if (!radarJammed && isChasing && distTiles <= chaseRadius) {
       source = 'chase';
-    } else if (isBoss && distTiles <= MINIMAP_BOSS_RADIUS_TILES) {
+    } else if (!radarJammed && isBoss && distTiles <= MINIMAP_BOSS_RADIUS_TILES) {
       source = isChasing ? 'chase' : 'boss';
     } else if (hasSonarPing) {
       source = 'sonar';
@@ -438,8 +439,11 @@ export function createMinimapOverlay({
 
     const blips = collectMinimapMonsterBlips(state.monsters, state.player, {
       cctvRevealTimer: state.cctvRevealTimer || 0,
+      radarJammed: Boolean(state.radarJammed),
     });
     const summary = summarizeMinimapThreats(blips);
+    const displayStatus =
+      state.radarJammed && summary.dangerLevel === 'clear' ? 'JAMMED' : summary.statusText;
 
     if (container) {
       if (summary.nearbyCount !== lastNearbyCount) {
@@ -451,9 +455,9 @@ export function createMinimapOverlay({
         lastDangerLevel = summary.dangerLevel;
       }
     }
-    if (statusEl && summary.statusText !== lastStatusText) {
-      statusEl.textContent = summary.statusText;
-      lastStatusText = summary.statusText;
+    if (statusEl && displayStatus !== lastStatusText) {
+      statusEl.textContent = displayStatus;
+      lastStatusText = displayStatus;
     }
 
     // Update sector exploration percentage readout (throttled lightly to ~6Hz)

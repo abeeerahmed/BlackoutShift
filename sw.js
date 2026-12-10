@@ -1,4 +1,4 @@
-const CACHE_NAME = 'blackout-shift-v42';
+const CACHE_NAME = 'blackout-shift-v45';
 
 const PRECACHE_URLS = [
   './',
@@ -8,6 +8,8 @@ const PRECACHE_URLS = [
   './privacy-policy.html',
   './src/androidBack.js',
   './src/animator.js',
+  './src/armoryIcons.js',
+  './src/armoryTalentTree.js',
   './src/assets.js',
   './src/audio.js',
   './src/audioSpectrum.js',
@@ -33,6 +35,7 @@ const PRECACHE_URLS = [
   './src/minimap.js',
   './src/missionsManager.js',
   './src/performanceMonitor.js',
+  './src/progressionSystems.js',
   './src/raycast.js',
   './src/renderPerf.js',
   './src/renderer.js',
@@ -45,6 +48,7 @@ const PRECACHE_URLS = [
   './src/spriteEngine.js',
   './src/textures.js',
   './src/upgrades.js',
+  './src/weeklyMastery.js',
   './src/worldObjectsGuide.js',
   './src/worldObjectsManager.js',
   './assets/icon.png',
@@ -80,6 +84,21 @@ const PRECACHE_URLS = [
   './assets/gadget_adrenaline.png',
   './assets/gadget_sensor.png',
   './assets/gadget_smoke.png',
+  './assets/rig_lens.jpg',
+  './assets/rig_boots.jpg',
+  './assets/rig_exo.jpg',
+  './assets/rig_belt.jpg',
+  './assets/rig_decoys.jpg',
+  './assets/rig_sonar.jpg',
+  './assets/relic_omega_blackbox.jpg',
+  './assets/relic_null_prism.jpg',
+  './assets/relic_cryo_resonator.jpg',
+  './assets/relic_warden_cipher.jpg',
+  './assets/relic_aegis_prototype.jpg',
+  './assets/relic_site09_ledger.jpg',
+  './assets/market_scrap_lot.jpg',
+  './assets/market_insurance.jpg',
+  './assets/market_bounty.jpg',
 ];
 
 const OPTIONAL_WARM_URLS = [
@@ -153,7 +172,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   const isStaticMedia =
-    url.pathname.includes('/assets/') && /\.(png|webp|ogg)$/i.test(url.pathname);
+    url.pathname.includes('/assets/') && /\.(png|webp|jpg|ogg)$/i.test(url.pathname);
   if (isStaticMedia) {
     event.respondWith(
       caches.match(req).then(

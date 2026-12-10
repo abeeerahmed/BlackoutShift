@@ -355,16 +355,24 @@ export function createHudManager({
       reactor: 'REACTOR',
     };
     const biomeShort = shortBiomeMap[cfg.biome.id] || cfg.biome.name.split(' ')[0];
-    elements.hudSectorChip.textContent = `${secTag} · ${biomeShort}`;
+    const hudTags = [`${secTag} · ${biomeShort}`];
+    if ((cfg.threatTier || 1) > 1) hudTags.push(`T${cfg.threatTier}`);
+    if ((cfg.deepFloor || 1) > 1) hudTags.push(`DS F${cfg.deepFloor}`);
+    if (Array.isArray(cfg.directives) && cfg.directives.length > 0) {
+      hudTags.push(`${cfg.directives.length} DIR`);
+    }
+    elements.hudSectorChip.textContent = hudTags.join(' · ');
     elements.hudBag.textContent = `$${p.bagValue}`;
     const oq = runState.map?.isTutorial
-      ? { tier: 0, id: 'none', bonusCores: 0 }
+      ? { tier: 0, id: 'none', bonusCores: 0, bonusScrap: 0 }
       : getOverQuotaTier(p.bagValue, cfg.quota);
+    const coresAllowed =
+      cfg.sector >= 3 || (cfg.threatTier || 1) >= 2 || (cfg.deepFloor || 1) >= 3 || Boolean(cfg.isBossSector);
     elements.hudQuota.textContent =
       oq.tier === 3
-        ? `$${cfg.quota} · 200% +2◆`
+        ? `$${cfg.quota} · 200% ${coresAllowed ? '+2◆' : `+${oq.bonusScrap || 12}⚙`}`
         : oq.tier === 2
-          ? `$${cfg.quota} · 150% +1◆`
+          ? `$${cfg.quota} · 150% ${coresAllowed ? '+1◆' : `+${oq.bonusScrap || 6}⚙`}`
           : `$${cfg.quota}`;
     const quotaPct = Math.min(100, Math.round((p.bagValue / Math.max(1, cfg.quota)) * 100));
     const quotaState = getQuotaHudState(p.bagValue, cfg.quota);

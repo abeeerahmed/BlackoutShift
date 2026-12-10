@@ -12,9 +12,26 @@ import {
 } from './dailyQuests.js';
 import { getDailyDateKey } from './rng.js';
 import { writeSave } from './upgrades.js';
+import {
+  MASTERY_CONTRACT_DEFS,
+  WEEKLY_OP_BY_ID,
+  WEEKLY_SWEEP_BONUS,
+  canClaimWeeklySweep,
+  countClaimableWeeklyAndMastery,
+  formatTimeUntilNextUtcWeek,
+  getIsoWeekKey,
+  getNextClaimableMasteryStage,
+  recordMasteryProgress,
+  recordWeeklyOpsProgress,
+  syncWeeklyOpsState,
+  tryClaimMasteryStage,
+  tryClaimWeeklyOp,
+  tryClaimWeeklySweep,
+} from './weeklyMastery.js';
 
 export function createMissionsManager({ els, audio, createEl, getSave, showToast }) {
   let missionsTimerId = null;
+  let activeOpsTab = 'daily';
 
   function ensureDailyMissions() {
     const save = getSave();
@@ -23,7 +40,13 @@ export function createMissionsManager({ els, audio, createEl, getSave, showToast
     const prevIds = Array.isArray(save.missions?.questIds) ? save.missions.questIds.join(',') : '';
     const synced = syncDailyMissionState(save.missions, today);
     save.missions = synced;
-    if (prevKey !== today || prevIds !== synced.questIds.join(',')) {
+
+    const weekKey = getIsoWeekKey();
+    const prevWeekKey = save.weeklyOps?.weekKey;
+    const syncedWeekly = syncWeeklyOpsState(save.weeklyOps, weekKey);
+    save.weeklyOps = syncedWeekly;
+
+    if (prevKey !== today || prevIds !== synced.questIds.join(',') || prevWeekKey !== weekKey) {
       writeSave(save);
     }
     return synced;
@@ -38,7 +61,7 @@ export function createMissionsManager({ els, audio, createEl, getSave, showToast
     if (res.newlyCompleted.length > 0) {
       for (const q of res.newlyCompleted) {
         const rewardTxt = q.coreReward > 0 ? `+$${q.reward} & +${q.coreReward}◆` : `+$${q.reward}`;
-        showToast(`DAILY QUEST COMPLETE: ${q.name} (${rewardTxt}) — Claim in Missions!`, 3.8);
+        showToast(`DAILY QUEST COMPLETE: ${q.name} (${rewardTxt}) — Claim in Operations!`, 3.8);
       }
       audio.playPickup('keycard');
     }
@@ -47,9 +70,62 @@ export function createMissionsManager({ els, audio, createEl, getSave, showToast
     }
   }
 
+  function advanceWeeklyAndMastery({ weekly = {}, mastery = {} } = {}) {
+    const save = getSave();
+    ensureDailyMissions();
+    let changed = false;
+
+    for (const [metric, amt] of Object.entries(weekly || {})) {
+      if (!amt || amt <= 0) continue;
+      const done = recordWeeklyOpsProgress(save.weeklyOps, metric, amt);
+      changed = true;
+      for (const op of done) {
+        showToast(`WEEKLY OP COMPLETE: ${op.title} (+$${op.rewardCash}, +${op.rewardScrap}⚙, +${op.rewardCores}◆)!`, 4.0);
+        audio.playPickup('keycard');
+      }
+    }
+
+    for (const [metric, amt] of Object.entries(mastery || {})) {
+      if (!amt || amt <= 0) continue;
+      const ready = recordMasteryProgress(save.masteryContracts, metric, amt);
+      changed = true;
+      for (const { def, stage } of ready) {
+        showToast(`MASTERY READY: ${def.name} STAGE ${stage.label} — Claim in Operations!`, 4.0);
+        audio.playPickup('keycard');
+      }
+    }
+
+    if (changed) {
+      writeSave(save);
+      if (els.missionsOverlay && !els.missionsOverlay.classList.contains('hidden')) {
+        renderMissionsModal();
+      }
+    }
+  }
+
   function getClaimableMissionCount() {
     ensureDailyMissions();
-    return getClaimableDailyCount(getSave().missions, getDailyDateKey());
+    const save = getSave();
+    const dailyCount = getClaimableDailyCount(save.missions, getDailyDateKey());
+    const longTermCount = countClaimableWeeklyAndMastery(save);
+    return dailyCount + longTermCount;
+  }
+
+  function switchOpsTab(tab = 'daily') {
+    activeOpsTab = tab;
+    const tabs = [
+      ['daily', els.tabOpsDaily, els.opsDailyPane],
+      ['weekly', els.tabOpsWeekly, els.opsWeeklyPane],
+      ['mastery', els.tabOpsMastery, els.opsMasteryPane],
+    ];
+    for (const [key, btn, pane] of tabs) {
+      const isAct = key === tab;
+      if (btn) {
+        btn.classList.toggle('active', isAct);
+        btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+      }
+      if (pane) pane.classList.toggle('hidden', !isAct);
+    }
   }
 
   function stopMissionsCountdown() {
@@ -62,13 +138,17 @@ export function createMissionsManager({ els, audio, createEl, getSave, showToast
   function updateMissionsCountdown() {
     const save = getSave();
     const today = getDailyDateKey();
-    if (save.missions?.dateKey !== today) {
+    const weekKey = getIsoWeekKey();
+    if (save.missions?.dateKey !== today || save.weeklyOps?.weekKey !== weekKey) {
       ensureDailyMissions();
       renderMissionsModal();
       return;
     }
     if (els.missionsCountdown) {
       els.missionsCountdown.textContent = `RESETS IN ${formatTimeUntilNextUtcDay()}`;
+    }
+    if (els.weeklyCountdown) {
+      els.weeklyCountdown.textContent = `WEEKLY RESET IN ${formatTimeUntilNextUtcWeek()}`;
     }
   }
 
@@ -92,11 +172,236 @@ export function createMissionsManager({ els, audio, createEl, getSave, showToast
     renderMissionsModal();
   }
 
+  function claimWeeklySweep() {
+    const save = getSave();
+    audio.unlock();
+    const res = tryClaimWeeklySweep(save);
+    if (!res.ok) return;
+    writeSave(save);
+    audio.playExtractSuccess();
+    showToast(
+      `WEEKLY SWEEP CLAIMED: +$${res.cash}, +${res.scrap}⚙ Scrap & +${res.cores}◆ Relic Cores!`,
+      3.8
+    );
+    renderMissionsModal();
+  }
+
+  function renderWeeklyPane(save) {
+    const wk = save.weeklyOps;
+    if (!wk) return;
+    if (els.weeklyWeekTag) els.weeklyWeekTag.textContent = `WEEK • ${wk.weekKey}`;
+    if (els.weeklyCountdown) els.weeklyCountdown.textContent = `WEEKLY RESET IN ${formatTimeUntilNextUtcWeek()}`;
+
+    if (els.weeklyOpsGrid) {
+      els.weeklyOpsGrid.replaceChildren();
+      let claimedCount = 0;
+
+      for (const id of wk.opIds || []) {
+        const op = WEEKLY_OP_BY_ID[id];
+        if (!op) continue;
+        const val = Math.min(op.target, wk.progress?.[id] || 0);
+        const done = val >= op.target;
+        const claimed = Boolean(wk.claimed?.[id]);
+        if (claimed) claimedCount += 1;
+        const ready = done && !claimed;
+        const pct = Math.round((val / op.target) * 100);
+
+        const card = createEl('div', `mission-card${ready ? ' ready' : claimed ? ' claimed' : ''}`);
+        const rewardLabel = `+$${op.rewardCash} · +${op.rewardScrap}⚙ · +${op.rewardCores}◆`;
+
+        const body = createEl('div');
+        const tierRow = createEl('div', 'quest-tier-row');
+        tierRow.append(
+          createEl('span', 'quest-tier-tag tier-hard', 'WEEKLY OP'),
+          createEl('span', 'upgrade-lvl', rewardLabel)
+        );
+        const top = createEl('div', 'upgrade-top');
+        top.appendChild(createEl('span', 'upgrade-title', op.title));
+        const prefix = op.metric === 'cash_hauled' ? '$' : '';
+        const desc = createEl('p', 'upgrade-desc', `${op.desc} (${prefix}${val}/${prefix}${op.target})`);
+        const track = createEl('div', 'mission-prog-track');
+        const fill = createEl('div', 'mission-prog-fill');
+        fill.style.width = `${pct}%`;
+        track.appendChild(fill);
+        body.append(tierRow, top, desc, track);
+        card.appendChild(body);
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `upgrade-btn${ready ? ' btn-core' : ''}`;
+        if (claimed) {
+          btn.textContent = 'CLAIMED ✓';
+          btn.disabled = true;
+        } else if (ready) {
+          btn.textContent = `CLAIM +$${op.rewardCash} · +${op.rewardScrap}⚙ · +${op.rewardCores}◆`;
+          btn.addEventListener('click', () => {
+            audio.unlock();
+            const res = tryClaimWeeklyOp(save, id);
+            if (!res.ok) return;
+            writeSave(save);
+            audio.playExtractSuccess();
+            showToast(`Weekly Op Claimed: +$${res.rewardCash}, +${res.rewardScrap}⚙ & +${res.rewardCores}◆!`, 3.2);
+            renderMissionsModal();
+          });
+        } else {
+          btn.textContent = `IN PROGRESS (${prefix}${val}/${prefix}${op.target})`;
+          btn.disabled = true;
+        }
+        card.appendChild(btn);
+        els.weeklyOpsGrid.appendChild(card);
+      }
+
+      const sweepReady = canClaimWeeklySweep(wk);
+      const sweepClaimed = Boolean(wk.sweepClaimed);
+      if (els.weeklySweepBanner) {
+        els.weeklySweepBanner.classList.toggle('ready', sweepReady);
+        els.weeklySweepBanner.classList.toggle('claimed', sweepClaimed);
+      }
+      if (els.weeklySweepProgressText) {
+        els.weeklySweepProgressText.textContent = `${claimedCount} / ${(wk.opIds || []).length} CLAIMED`;
+      }
+      if (els.weeklySweepBar) {
+        const pct = Math.round((claimedCount / Math.max(1, (wk.opIds || []).length)) * 100);
+        els.weeklySweepBar.style.width = `${pct}%`;
+      }
+      if (els.btnClaimWeeklySweep) {
+        if (sweepClaimed) {
+          els.btnClaimWeeklySweep.textContent = 'WEEKLY SWEEP CLAIMED ✓';
+          els.btnClaimWeeklySweep.disabled = true;
+        } else if (sweepReady) {
+          els.btnClaimWeeklySweep.textContent = `CLAIM +$${WEEKLY_SWEEP_BONUS.cash} · +${WEEKLY_SWEEP_BONUS.scrap}⚙ · +${WEEKLY_SWEEP_BONUS.cores}◆`;
+          els.btnClaimWeeklySweep.disabled = false;
+        } else {
+          els.btnClaimWeeklySweep.textContent = `CLAIM ALL 3 (${claimedCount}/3)`;
+          els.btnClaimWeeklySweep.disabled = true;
+        }
+      }
+    }
+  }
+
+  function renderMasteryPane(save) {
+    if (!els.masteryGrid) return;
+    els.masteryGrid.replaceChildren();
+    const mc = save.masteryContracts;
+    if (!mc) return;
+
+    for (const def of MASTERY_CONTRACT_DEFS) {
+      const claimedStage = mc.claimedStage?.[def.id] || 0;
+      const progress = mc.progress?.[def.id] || 0;
+      const nextInfo = getNextClaimableMasteryStage(mc, def.id);
+      const allDone = !nextInfo;
+      const ready = Boolean(nextInfo?.claimable);
+
+      const card = createEl(
+        'div',
+        `mission-card mastery-card${ready ? ' ready' : allDone ? ' claimed' : ''}`
+      );
+      const body = createEl('div');
+      const headRow = createEl('div', 'quest-tier-row');
+      const stagePips = createEl('div', 'mastery-stage-pips');
+      for (const st of def.stages) {
+        stagePips.appendChild(
+          createEl(
+            'span',
+            `mastery-pip${st.stage <= claimedStage ? ' filled' : nextInfo && st.stage === nextInfo.stageDef.stage && ready ? ' ready' : ''}`,
+            st.label
+          )
+        );
+      }
+      headRow.append(createEl('span', 'upgrade-title', def.name), stagePips);
+
+      const target = nextInfo ? nextInfo.stageDef.target : def.stages[def.stages.length - 1].target;
+      const pct = Math.min(100, Math.round((progress / Math.max(1, target)) * 100));
+      const stageLabel = allDone
+        ? `MASTERED (${progress}/${target})`
+        : `STAGE ${nextInfo.stageDef.label}: ${Math.min(progress, target)}/${target} · Reward +$${nextInfo.stageDef.cash}, +${nextInfo.stageDef.scrap}⚙, +${nextInfo.stageDef.cores}◆`;
+
+      const track = createEl('div', 'mission-prog-track');
+      const fill = createEl('div', 'mission-prog-fill');
+      fill.style.width = `${pct}%`;
+      track.appendChild(fill);
+
+      const capstoneEl = createEl(
+        'div',
+        `mastery-capstone${allDone ? ' unlocked' : ''}`,
+        `${allDone ? 'ACTIVE ✓ · ' : ''}${def.capstoneDesc}`
+      );
+
+      body.append(
+        headRow,
+        createEl('p', 'upgrade-desc', `${def.desc} ${stageLabel}`),
+        track,
+        capstoneEl
+      );
+      card.appendChild(body);
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `upgrade-btn${ready ? ' btn-core' : ''}`;
+      if (allDone) {
+        btn.textContent = 'STAGE IV MASTERED ✓';
+        btn.disabled = true;
+      } else if (ready) {
+        const sd = nextInfo.stageDef;
+        btn.textContent = `CLAIM STAGE ${sd.label} — +$${sd.cash} · +${sd.scrap}⚙ · +${sd.cores}◆`;
+        btn.addEventListener('click', () => {
+          audio.unlock();
+          const res = tryClaimMasteryStage(save, def.id);
+          if (!res.ok) return;
+          writeSave(save);
+          audio.playExtractSuccess();
+          showToast(
+            `${def.name} Stage ${res.stageDef.label} Claimed: +$${res.rewardCash}, +${res.rewardScrap}⚙, +${res.rewardCores}◆!`,
+            3.4
+          );
+          renderMissionsModal();
+        });
+      } else {
+        btn.textContent = `STAGE ${nextInfo.stageDef.label} (${progress}/${nextInfo.stageDef.target})`;
+        btn.disabled = true;
+      }
+      card.appendChild(btn);
+      els.masteryGrid.appendChild(card);
+    }
+  }
+
   function renderMissionsModal() {
     const save = getSave();
     ensureDailyMissions();
     els.missionsBank.textContent = `$${save.bankedCash}`;
+    if (els.missionsScrap) els.missionsScrap.textContent = `${save.salvageScrap || 0}⚙`;
     if (els.missionsCores) els.missionsCores.textContent = `${save.relicCores || 0}◆`;
+
+    // Update tab labels with claimable counts
+    const dailyClaimable = getClaimableDailyCount(save.missions, getDailyDateKey());
+    let weeklyClaimable = 0;
+    if (save.weeklyOps?.opIds) {
+      for (const id of save.weeklyOps.opIds) {
+        const def = WEEKLY_OP_BY_ID[id];
+        if (def && !save.weeklyOps.claimed?.[id] && (save.weeklyOps.progress?.[id] || 0) >= def.target) {
+          weeklyClaimable += 1;
+        }
+      }
+      if (canClaimWeeklySweep(save.weeklyOps)) weeklyClaimable += 1;
+    }
+    let masteryClaimable = 0;
+    if (save.masteryContracts) {
+      for (const def of MASTERY_CONTRACT_DEFS) {
+        if (getNextClaimableMasteryStage(save.masteryContracts, def.id)?.claimable) {
+          masteryClaimable += 1;
+        }
+      }
+    }
+    if (els.tabOpsDaily) {
+      els.tabOpsDaily.textContent = dailyClaimable > 0 ? `DAILY QUESTS (${dailyClaimable})` : 'DAILY QUESTS';
+    }
+    if (els.tabOpsWeekly) {
+      els.tabOpsWeekly.textContent = weeklyClaimable > 0 ? `WEEKLY OPS (${weeklyClaimable})` : 'WEEKLY OPS';
+    }
+    if (els.tabOpsMastery) {
+      els.tabOpsMastery.textContent = masteryClaimable > 0 ? `MASTERY (${masteryClaimable})` : 'MASTERY CONTRACTS';
+    }
+
     if (els.missionsDateTag) els.missionsDateTag.textContent = `ROTATION • ${save.missions.dateKey}`;
     if (els.missionsCountdown) els.missionsCountdown.textContent = `RESETS IN ${formatTimeUntilNextUtcDay()}`;
     const rerollsLeft = save.missions.rerollsLeft || 0;
@@ -222,15 +527,22 @@ export function createMissionsManager({ els, audio, createEl, getSave, showToast
         els.btnClaimDailySweep.disabled = true;
       }
     }
+
+    renderWeeklyPane(save);
+    renderMasteryPane(save);
+    switchOpsTab(activeOpsTab);
   }
 
   return {
     ensureDailyMissions,
     advanceMissions,
+    advanceWeeklyAndMastery,
     getClaimableMissionCount,
+    switchOpsTab,
     stopMissionsCountdown,
     startMissionsCountdown,
     claimDailySweep,
+    claimWeeklySweep,
     renderMissionsModal,
   };
 }

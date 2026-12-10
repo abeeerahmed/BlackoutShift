@@ -1,3 +1,8 @@
+import {
+  RELIC_ART_MAP,
+  createIconEl,
+  createTriCostRow,
+} from './armoryIcons.js';
 import { assets, loadOperatorSuitAsset } from './assets.js';
 import {
   CUSTOMIZATION_CATEGORIES,
@@ -6,12 +11,19 @@ import {
   isCustomizationUnlocked,
   tryUnlockCustomization,
 } from './customization.js';
+import { RELIC_AUGMENT_DEFS, getMaxEquippedRelics } from './progressionSystems.js';
 import {
   HIDDEN_DOCUMENT_CATALOG,
   RARE_RELIC_CATALOG,
   RARE_VARIANT_LIST,
 } from './secretsEncounters.js';
-import { STORY_CHAPTER_DEFS, SUIT_DEFS, writeSave } from './upgrades.js';
+import {
+  STORY_CHAPTER_DEFS,
+  SUIT_DEFS,
+  tryAttuneRelic,
+  tryToggleEquipRelic,
+  writeSave,
+} from './upgrades.js';
 
 const STANDARD_SPECIMENS = [
   {
@@ -50,6 +62,25 @@ const STANDARD_SPECIMENS = [
     counter: 'Locks the Extraction Lift until a Containment Pylon is charged and discharged against it (6.5s stun).',
   },
 ];
+
+const RELIC_RARITY_META = {
+  omega_blackbox: { label: 'LEGENDARY', key: 'legendary' },
+  null_prism: { label: 'EPIC', key: 'epic' },
+  cryo_resonator: { label: 'EPIC', key: 'epic' },
+  warden_cipher: { label: 'APEX', key: 'apex' },
+  aegis_prototype: { label: 'EPIC', key: 'epic' },
+  site09_ledger: { label: 'LEGENDARY', key: 'legendary' },
+};
+
+function makeImg(src, alt, cls) {
+  const img = document.createElement('img');
+  img.src = src;
+  img.alt = alt;
+  img.className = cls;
+  img.draggable = false;
+  img.referrerPolicy = 'no-referrer';
+  return img;
+}
 
 export function createSafeRoomManager({
   els,
@@ -277,48 +308,246 @@ export function createSafeRoomManager({
     previewRafId = requestAnimationFrame(drawCustomizationPreview);
   }
 
+  // =========================================================================
+  // TAB 1: RELIC AUGMENTS VAULT (Painted Relic Art + Physical Socket Bay)
+  // =========================================================================
   function renderVaultTab(save) {
+    const recovered = save.recoveredRelics || {};
+    const attuned = save.attunedRelics || {};
+    const equipped = Array.isArray(save.equippedRelics) ? save.equippedRelics : [];
+    const maxSlots = getMaxEquippedRelics(save.threatTierUnlocked || 1);
+
+    if (els.relicAugmentSlotsBar) {
+      els.relicAugmentSlotsBar.replaceChildren();
+      const head = createEl('div', 'bay-panel-head');
+      const titleGrp = createEl('div');
+      titleGrp.append(
+        createEl('span', 'arm-kicker', 'ACTIVE RIG AUGMENT SOCKETS'),
+        createEl('strong', 'bay-panel-title', `${equipped.length} / ${maxSlots} Sockets Equipped`)
+      );
+      const hint = createEl(
+        'span',
+        'armory-section-meta',
+        maxSlots >= 2
+          ? 'Threat Tier II+ Unlocked: 2 Relic Augments active simultaneously on every shift.'
+          : 'Attune recovered Relics with Scrap & Cores. Ascend to Threat Tier II to unlock Socket 02.'
+      );
+      head.append(titleGrp, hint);
+
+      const socketsRow = createEl('div', 'sr-sockets-grid');
+      for (let i = 0; i < 2; i++) {
+        const isLockedSlot = i >= maxSlots;
+        const rid = !isLockedSlot ? equipped[i] : null;
+        const relicMeta = rid ? RARE_RELIC_CATALOG.find((r) => r.id === rid) : null;
+        const augDef = rid ? RELIC_AUGMENT_DEFS[rid] : null;
+
+        if (isLockedSlot) {
+          const lockedSlot = createEl('div', 'sr-socket-card is-locked');
+          lockedSlot.append(
+            createIconEl('lock', 'sr-socket-ico'),
+            (() => {
+              const info = createEl('div', 'sr-socket-info');
+              info.append(
+                createEl('span', 'arm-kicker', `SOCKET 0${i + 1} · LOCKED`),
+                createEl('strong', '', 'Ascend to Threat Tier II'),
+                createEl('small', '', 'Unlocks a 2nd simultaneous Relic Augment slot')
+              );
+              return info;
+            })()
+          );
+          socketsRow.appendChild(lockedSlot);
+        } else if (rid && relicMeta && augDef) {
+          const filledSlot = document.createElement('button');
+          filledSlot.type = 'button';
+          filledSlot.className = 'sr-socket-card is-filled';
+          filledSlot.style.setProperty('--relic-accent', relicMeta.color);
+          filledSlot.title = `Click to unequip ${relicMeta.name}`;
+          filledSlot.append(
+            makeImg(RELIC_ART_MAP[rid], relicMeta.name, 'sr-socket-thumb'),
+            (() => {
+              const info = createEl('div', 'sr-socket-info');
+              info.append(
+                createEl('span', 'arm-kicker', `SOCKET 0${i + 1} · ACTIVE`),
+                createEl('strong', '', relicMeta.name),
+                createEl('small', '', `${augDef.perkTitle} — Tap to Unequip`)
+              );
+              return info;
+            })()
+          );
+          filledSlot.addEventListener('click', () => {
+            audio.unlock();
+            const res = tryToggleEquipRelic(save, rid);
+            if (!res.ok) return;
+            writeSave(save);
+            audio.playClick(false);
+            showToast(`Unequipped ${relicMeta.name}.`, 1.8);
+            renderSafeRoom();
+          });
+          socketsRow.appendChild(filledSlot);
+        } else {
+          const emptySlot = createEl('div', 'sr-socket-card is-empty');
+          emptySlot.append(
+            createEl('span', 'sr-socket-num', `0${i + 1}`),
+            (() => {
+              const info = createEl('div', 'sr-socket-info');
+              info.append(
+                createEl('span', 'arm-kicker', `SOCKET 0${i + 1} · OPEN`),
+                createEl('strong', '', 'Empty Augment Socket'),
+                createEl('small', '', 'Equip any attuned Relic below to activate its passive')
+              );
+              return info;
+            })()
+          );
+          socketsRow.appendChild(emptySlot);
+        }
+      }
+
+      els.relicAugmentSlotsBar.append(head, socketsRow);
+    }
+
     const grid = els.safeVaultGrid;
     if (!grid) return;
     grid.replaceChildren();
-    const recovered = save.recoveredRelics || {};
 
     RARE_RELIC_CATALOG.forEach((relic, idx) => {
       const count = recovered[relic.id] || 0;
       const found = count > 0;
+      const isAttuned = Boolean(attuned[relic.id]);
+      const isEquipped = equipped.includes(relic.id);
+      const aug = RELIC_AUGMENT_DEFS[relic.id];
+      const rarity = RELIC_RARITY_META[relic.id] || { label: 'EPIC', key: 'epic' };
       const code = `RELIC-0${idx + 1}`;
-      const card = createEl('article', `saferoom-card${found ? '' : ' is-concealed'}`);
 
-      const head = createEl('div', 'saferoom-card-head');
-      const swatch = createEl('span', 'saferoom-swatch');
-      swatch.style.backgroundColor = found ? relic.color : '#334155';
-      if (found) swatch.style.boxShadow = `0 0 10px ${relic.color}66`;
+      const card = createEl(
+        'article',
+        `sr-relic-card rarity-${rarity.key}${found ? '' : ' is-concealed'}${isEquipped ? ' is-equipped' : ''}`
+      );
+      card.style.setProperty('--relic-accent', relic.color);
 
-      const titleWrap = createEl('div', 'saferoom-card-titlewrap');
-      titleWrap.append(
-        createEl('strong', 'saferoom-card-title', found ? `${code} — ${relic.name}` : `${code} — UNRECOVERED SPECIMEN`),
+      // Painted Relic Art Stage
+      const artStage = createEl('div', 'sr-relic-art-stage');
+      const artImg = makeImg(
+        RELIC_ART_MAP[relic.id],
+        found ? relic.name : 'Unrecovered Relic Silhouette',
+        `sr-relic-art-img${found ? '' : ' is-masked'}`
+      );
+      const rarBadge = createEl('span', `arm-card-rarity arm-rarity-text is-${rarity.key}`, rarity.label);
+      const stateBadge = createEl(
+        'span',
+        `arm-card-tier${isEquipped ? ' is-live' : ''}`,
+        !found ? 'UNRECOVERED' : isEquipped ? 'EQUIPPED' : isAttuned ? 'ATTUNED' : `×${count} FOUND`
+      );
+      artStage.append(artImg, rarBadge, stateBadge);
+      if (!found) {
+        const lockOverlay = createEl('span', 'sr-relic-lock-mark');
+        lockOverlay.appendChild(createIconEl('lock'));
+        artStage.appendChild(lockOverlay);
+      }
+
+      const body = createEl('div', 'sr-relic-body');
+      body.append(
         createEl(
-          'div',
-          'saferoom-meta-line',
+          'span',
+          'arm-kicker',
+          found ? `${code} · ${relic.sectorHint} · ×${count}` : `${code} · ${relic.sectorHint} · EST. $${relic.value}+`
+        ),
+        createEl('strong', 'arm-card-title', found ? relic.name : 'Unrecovered Artifact'),
+        createEl(
+          'p',
+          'arm-card-desc',
           found
-            ? `RECOVERED x${count} · BASE $${relic.value} · ${relic.sectorHint}`
-            : `LOCATE IN: ${relic.sectorHint} · EST. $${relic.value}+`
+            ? relic.lore
+            : 'Breach cracked secret bulkheads or complete deep prototype objectives and extract safely to log this artifact.'
         )
       );
-      head.append(swatch, titleWrap);
 
-      const desc = createEl(
-        'p',
-        'saferoom-card-desc',
-        found
-          ? relic.lore
-          : 'Breach cracked secret bulkheads or complete deep prototype runs and extract safely to log this artifact.'
-      );
-      card.append(head, desc);
+      if (aug) {
+        const augBox = createEl('div', `sr-augment-callout${isEquipped ? ' is-active' : ''}`);
+        augBox.append(
+          createEl('span', 'arm-kicker', 'PASSIVE AUGMENT'),
+          createEl('strong', '', aug.perkTitle),
+          createEl('small', '', aug.perkDesc)
+        );
+        body.appendChild(augBox);
+
+        const foot = createEl('div', 'sr-relic-foot');
+        if (found && !isAttuned) {
+          const costLine = createEl('div', 'sr-relic-cost-line');
+          costLine.append(
+            createEl('span', 'arm-kicker', 'ATTUNE COST'),
+            createTriCostRow(0, aug.attuneScrap, aug.attuneCores, 'is-compact')
+          );
+          foot.appendChild(costLine);
+        }
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'arm-card-cta';
+        if (!found) {
+          btn.append(createIconEl('lock', 'arm-btn-ico'), document.createTextNode('Recover Relic to Attune'));
+          btn.disabled = true;
+        } else if (!isAttuned) {
+          const scrapShort = Math.max(0, aug.attuneScrap - (save.salvageScrap || 0));
+          const coreShort = Math.max(0, aug.attuneCores - (save.relicCores || 0));
+          btn.classList.add('is-core');
+          if (scrapShort > 0 || coreShort > 0) {
+            const parts = [];
+            if (scrapShort > 0) parts.push(`${scrapShort} Scrap`);
+            if (coreShort > 0) parts.push(`${coreShort} Cores`);
+            btn.textContent = `Need ${parts.join(' · ')}`;
+            btn.disabled = true;
+          } else {
+            btn.textContent = 'Attune Relic Augment';
+            btn.addEventListener('click', () => {
+              audio.unlock();
+              const res = tryAttuneRelic(save, relic.id);
+              if (!res.ok) return;
+              writeSave(save);
+              audio.playExtractSuccess();
+              showToast(`${relic.name} Attuned${res.autoEquipped ? ' & Equipped!' : '!'}`, 2.8);
+              renderSafeRoom();
+            });
+          }
+        } else if (isEquipped) {
+          btn.classList.add('is-pack');
+          btn.append(createIconEl('check', 'arm-btn-ico'), document.createTextNode('Equipped — Tap to Unequip'));
+          btn.addEventListener('click', () => {
+            audio.unlock();
+            const res = tryToggleEquipRelic(save, relic.id);
+            if (!res.ok) return;
+            writeSave(save);
+            audio.playClick(false);
+            showToast(`Unequipped ${relic.name}.`, 1.8);
+            renderSafeRoom();
+          });
+        } else if (equipped.length >= maxSlots) {
+          btn.textContent = `Augment Sockets Full (${equipped.length}/${maxSlots})`;
+          btn.disabled = true;
+        } else {
+          btn.textContent = 'Equip Augment';
+          btn.addEventListener('click', () => {
+            audio.unlock();
+            const res = tryToggleEquipRelic(save, relic.id);
+            if (!res.ok) return;
+            writeSave(save);
+            audio.playPickup(false);
+            showToast(`Equipped Relic Augment: ${aug.perkTitle}!`, 2.4);
+            renderSafeRoom();
+          });
+        }
+
+        foot.appendChild(btn);
+        body.appendChild(foot);
+      }
+
+      card.append(artStage, body);
       grid.appendChild(card);
     });
   }
 
+  // =========================================================================
+  // TAB 2: INTEL DESK (Decrypted Field Dossiers & Story Clearances)
+  // =========================================================================
   function renderIntelTab(save) {
     const grid = els.safeIntelGrid;
     if (grid) {
@@ -326,26 +555,27 @@ export function createSafeRoomManager({
       const collected = save.recoveredDocuments || {};
       for (const doc of HIDDEN_DOCUMENT_CATALOG) {
         const found = Boolean(collected[doc.id]);
-        const card = createEl('article', `saferoom-card${found ? '' : ' is-concealed'}`);
-        const head = createEl('div', 'saferoom-card-head');
-        const titleWrap = createEl('div', 'saferoom-card-titlewrap');
-        titleWrap.append(
-          createEl('strong', 'saferoom-card-title', found ? `${doc.code} — ${doc.title}` : `${doc.code} — [SIGNAL ENCRYPTED]`),
+        const card = createEl('article', `sr-intel-card${found ? ' is-decrypted' : ' is-concealed'}`);
+        const head = createEl('div', 'sr-intel-head');
+        head.append(
+          createEl('span', `arm-rarity-text ${found ? 'is-legendary' : 'is-common'}`, doc.code),
           createEl(
-            'div',
-            'saferoom-meta-line',
-            found ? `DECRYPTED · FIELD BONUS +$${doc.cashBonus} · ${doc.sectorHint}` : `FOUND IN ${doc.sectorHint} · +$${doc.cashBonus} BONUS`
+            'span',
+            'sr-intel-status',
+            found ? `DECRYPTED · +$${doc.cashBonus}` : `${doc.sectorHint} · +$${doc.cashBonus}`
           )
         );
-        head.appendChild(titleWrap);
-        const desc = createEl(
-          'p',
-          'saferoom-card-desc',
-          found
-            ? doc.excerpt
-            : 'Scan glowing amber field folders inside sector rooms to decrypt this Site-09 dossier.'
+        card.append(
+          head,
+          createEl('strong', 'arm-card-title', found ? doc.title : '[SIGNAL ENCRYPTED]'),
+          createEl(
+            'p',
+            'arm-card-desc',
+            found
+              ? doc.excerpt
+              : 'Scan glowing amber field folders inside sector rooms to decrypt this Site-09 dossier.'
+          )
         );
-        card.append(head, desc);
         grid.appendChild(card);
       }
     }
@@ -355,16 +585,19 @@ export function createSafeRoomManager({
       const cleared = save.clearedSectors || {};
       for (const ch of STORY_CHAPTER_DEFS) {
         const unlocked = Boolean(cleared[String(ch.reqSector)] || (save.bestSector || 1) > ch.reqSector);
-        const item = createEl('div', `saferoom-story-chip${unlocked ? ' is-unlocked' : ''}`);
+        const item = createEl('div', `sr-story-card${unlocked ? ' is-unlocked' : ''}`);
         item.append(
-          createEl('strong', '', `${ch.code} · S0${ch.reqSector}`),
-          createEl('span', '', unlocked ? ch.title : 'LOCKED')
+          createEl('span', 'arm-kicker', `${ch.code} · SECTOR 0${ch.reqSector}`),
+          createEl('strong', '', unlocked ? ch.title : 'Clear Sector to Decrypt')
         );
         els.safeStoryStrip.appendChild(item);
       }
     }
   }
 
+  // =========================================================================
+  // TAB 3: SPECIMEN WALL (Rare Anomalies & Standard Bestiary)
+  // =========================================================================
   function renderSpecimensTab(save) {
     if (els.safeAnomaliesGrid) {
       els.safeAnomaliesGrid.replaceChildren();
@@ -372,31 +605,26 @@ export function createSafeRoomManager({
       for (const variant of RARE_VARIANT_LIST) {
         const rec = enc[variant.variantId] || { seen: 0, survived: 0 };
         const discovered = rec.seen > 0;
-        const card = createEl('article', `saferoom-card${discovered ? '' : ' is-concealed'}`);
-        const head = createEl('div', 'saferoom-card-head');
-        const swatch = createEl('span', 'saferoom-swatch');
-        swatch.style.backgroundColor = discovered ? variant.tint : '#334155';
-        if (discovered) swatch.style.boxShadow = `0 0 10px ${variant.tint}77`;
+        const card = createEl('article', `sr-anomaly-card${discovered ? ' is-logged' : ' is-concealed'}`);
+        card.style.setProperty('--anom-accent', discovered ? variant.tint : '#475569');
 
-        const titleWrap = createEl('div', 'saferoom-card-titlewrap');
-        titleWrap.append(
-          createEl('strong', 'saferoom-card-title', discovered ? variant.name : `UNLOGGED ${variant.baseType.toUpperCase()} MUTATION`),
+        const head = createEl('div', 'sr-intel-head');
+        head.append(
+          createEl('span', 'arm-kicker', `${variant.baseType.toUpperCase()} MUTATION`),
           createEl(
-            'div',
-            'saferoom-meta-line',
-            discovered
-              ? `SEEN ${rec.seen} · SURVIVED ${rec.survived} · BOUNTY +$${variant.bounty}`
-              : `SURVIVAL BOUNTY +$${variant.bounty} · RARE SECTOR SPAWN`
+            'span',
+            'sr-intel-status',
+            discovered ? `SEEN ${rec.seen} · SURVIVED ${rec.survived}` : `BOUNTY +$${variant.bounty}`
           )
         );
-        head.append(swatch, titleWrap);
         card.append(
           head,
+          createEl('strong', 'arm-card-title', discovered ? variant.name : `Unlogged ${variant.baseType} Strain`),
           createEl(
             'p',
-            'saferoom-card-desc',
+            'arm-card-desc',
             discovered
-              ? variant.desc
+              ? `${variant.desc} Survival Bounty: +$${variant.bounty}.`
               : 'Unusual mutated specimen spotted in deeper shifts. Encounter and extract to bank its anomaly bounty.'
           )
         );
@@ -408,22 +636,27 @@ export function createSafeRoomManager({
       els.safeBestiaryGrid.replaceChildren();
       for (const s of STANDARD_SPECIMENS) {
         const rec = save.bestiary?.[s.id] || { seen: 0, deaths: 0 };
-        const card = createEl('div', 'codex-card');
-        const img = createEl('img', 'codex-thumb');
-        img.src = s.thumb;
-        img.alt = s.name;
-        const body = createEl('div', 'codex-body');
-        body.append(
-          createEl('div', 'codex-title', s.name),
-          createEl('div', 'codex-meta', `${s.role} · SEEN ${rec.seen} · KIA ${rec.deaths}`),
-          createEl('p', 'upgrade-desc', s.counter)
+        const card = createEl('article', 'sr-specimen-card');
+        card.append(
+          makeImg(s.thumb, s.name, 'sr-specimen-thumb'),
+          (() => {
+            const body = createEl('div', 'sr-specimen-body');
+            body.append(
+              createEl('span', 'arm-kicker', `${s.role} · SEEN ${rec.seen} · KIA ${rec.deaths}`),
+              createEl('strong', 'arm-card-title', s.name),
+              createEl('p', 'arm-card-desc', s.counter)
+            );
+            return body;
+          })()
         );
-        card.append(img, body);
         els.safeBestiaryGrid.appendChild(card);
       }
     }
   }
 
+  // =========================================================================
+  // TAB 4: RIG SKINS & CUSTOMIZATION (Live Canvas Preview + Tiered Cosmetics)
+  // =========================================================================
   function renderCustomizeTab(save) {
     const visuals = getCustomizationVisuals(save.customization);
     const activeOp = SUIT_DEFS.find((s) => s.id === save.equippedSuit) || SUIT_DEFS[0];
@@ -438,34 +671,39 @@ export function createSafeRoomManager({
     container.replaceChildren();
 
     for (const [catKey, cat] of Object.entries(CUSTOMIZATION_CATEGORIES)) {
-      const block = createEl('div', 'saferoom-cat-block');
-      block.appendChild(createEl('h3', 'section-lbl', cat.label));
-      const optGrid = createEl('div', 'saferoom-opt-grid');
+      const block = createEl('section', 'armory-catalog-block');
+      const head = createEl('div', 'armory-section-head');
+      head.appendChild(createEl('h3', 'armory-section-title', cat.label));
+      const optGrid = createEl('div', 'sr-cosmetic-grid');
 
       for (const def of cat.defs) {
         const unlocked = isCustomizationUnlocked(save, catKey, def.id);
         const equipped = save.customization?.[catKey] === def.id;
+        const swatchHex = def.previewHex || def.badgeHex || def.trimColor || '#94a3b8';
+
         const card = createEl(
-          'div',
-          `saferoom-opt-card${equipped ? ' equipped' : unlocked ? '' : ' locked'}`
+          'article',
+          `sr-cosmetic-card${equipped ? ' is-equipped' : unlocked ? '' : ' is-locked'}`
         );
+        card.style.setProperty('--cos-accent', swatchHex);
 
-        const top = createEl('div', 'saferoom-opt-top');
-        const swatch = createEl('span', 'saferoom-swatch-sm');
-        swatch.style.backgroundColor = def.previewHex || def.badgeHex || def.trimColor || '#94a3b8';
-        top.append(swatch, createEl('strong', 'saferoom-opt-name', def.name));
+        const top = createEl('div', 'sr-cosmetic-top');
+        const swatch = createEl('span', 'sr-cosmetic-swatch');
+        swatch.style.backgroundColor = swatchHex;
+        top.append(swatch, createEl('strong', 'sr-cosmetic-name', def.name));
 
-        const desc = createEl('p', 'saferoom-opt-desc', def.desc);
+        const desc = createEl('p', 'arm-card-desc', def.desc);
 
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'upgrade-btn saferoom-opt-btn';
+        btn.className = 'arm-card-cta';
 
         if (equipped) {
-          btn.textContent = 'EQUIPPED ✓';
+          btn.classList.add('is-pack');
+          btn.append(createIconEl('check', 'arm-btn-ico'), document.createTextNode('Equipped'));
           btn.disabled = true;
         } else if (unlocked) {
-          btn.textContent = 'EQUIP';
+          btn.textContent = 'Equip Skin';
           btn.addEventListener('click', () => {
             audio.unlock();
             equipCustomization(save, catKey, def.id);
@@ -478,16 +716,12 @@ export function createSafeRoomManager({
         } else {
           const needCash = Math.max(0, (def.cost || 0) - (save.bankedCash || 0));
           const needCores = Math.max(0, (def.coreCost || 0) - (save.relicCores || 0));
-          const costParts = [];
-          if (def.cost > 0) costParts.push(`$${def.cost}`);
-          if (def.coreCost > 0) costParts.push(`${def.coreCost}◆`);
-          const costLabel = costParts.join(' + ');
-          btn.textContent =
-            needCash > 0 || needCores > 0
-              ? `LOCKED (${costLabel})`
-              : `UNLOCK ${costLabel}`;
+          if (def.coreCost > 0) btn.classList.add('is-core');
+          btn.append(
+            document.createTextNode(needCash > 0 || needCores > 0 ? 'Locked · ' : 'Unlock '),
+            createTriCostRow(def.cost || 0, 0, def.coreCost || 0, 'is-compact')
+          );
           btn.disabled = needCash > 0 || needCores > 0;
-          if (def.coreCost > 0) btn.classList.add('btn-core');
           btn.addEventListener('click', () => {
             audio.unlock();
             const res = tryUnlockCustomization(save, catKey, def.id);
@@ -504,7 +738,7 @@ export function createSafeRoomManager({
         optGrid.appendChild(card);
       }
 
-      block.appendChild(optGrid);
+      block.append(head, optGrid);
       container.appendChild(block);
     }
   }
@@ -536,8 +770,9 @@ export function createSafeRoomManager({
 
   function renderSafeRoom() {
     const save = getSave();
-    if (els.safeRoomBank) els.safeRoomBank.textContent = `$${save.bankedCash || 0}`;
-    if (els.safeRoomCores) els.safeRoomCores.textContent = `${save.relicCores || 0}◆`;
+    if (els.safeRoomBank) els.safeRoomBank.textContent = `$${(save.bankedCash || 0).toLocaleString('en-US')}`;
+    if (els.safeRoomScrap) els.safeRoomScrap.textContent = `${(save.salvageScrap || 0).toLocaleString('en-US')}`;
+    if (els.safeRoomCores) els.safeRoomCores.textContent = `${(save.relicCores || 0).toLocaleString('en-US')}`;
 
     const relicFound = RARE_RELIC_CATALOG.filter((r) => (save.recoveredRelics?.[r.id] || 0) > 0).length;
     const docFound = HIDDEN_DOCUMENT_CATALOG.filter((d) => Boolean(save.recoveredDocuments?.[d.id])).length;

@@ -19,6 +19,7 @@ import { advanceFacilityObjective } from './facilityObjectives.js';
 import { maybeMutateMonsterVariant, RARE_RELIC_CATALOG } from './secretsEncounters.js';
 import { revealFogOfWar } from './fogOfWar.js';
 import { getOverQuotaTier } from './upgrades.js';
+import { computeDirectiveModifiers } from './progressionSystems.js';
 
 function lerpAngle(a, b, t) {
   let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -58,9 +59,13 @@ export function getBeamParams(state) {
 }
 
 export function createRunState(map, sectorConfig, stats, inventory = {}, rng = Math.random) {
+  const dirMods = computeDirectiveModifiers(sectorConfig.directives || []);
   const effectiveStats = { ...stats };
   if (sectorConfig.contract?.id === 'fog') {
     effectiveStats.beamRange = Math.round(stats.beamRange * 0.85);
+  }
+  if (dirMods.batteryDrainMult && dirMods.batteryDrainMult !== 1) {
+    effectiveStats.batteryDrainRate = (effectiveStats.batteryDrainRate || 1.65) * dirMods.batteryDrainMult;
   }
   // Face player toward the most open cardinal direction at spawn so the flashlight doesn't shine into a wall
   let initialAim = 0;
@@ -134,15 +139,25 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
     noiseMeter: 0,
     wetTimer: 0,
     adrenalineTimer: 0,
+    freeBeamTimer: 0,
     interactBufferTimer: 0,
     channel: null,
+    // Free Operator shift bonus charges are consumed FIRST before touching paid Active Belt stock!
+    shiftBonus: {
+      flare: !map.isTutorial && stats.bonusItem === 'flare' ? Math.max(1, stats.bonusItemQty || 1) : 0,
+      emp: !map.isTutorial && stats.bonusItem === 'emp' ? Math.max(1, stats.bonusItemQty || 1) : 0,
+      cell: !map.isTutorial && stats.bonusItem === 'cell' ? Math.max(1, stats.bonusItemQty || 1) : 0,
+      adrenaline: !map.isTutorial && stats.bonusItem === 'adrenaline' ? Math.max(1, stats.bonusItemQty || 1) : 0,
+      sensor: !map.isTutorial && stats.bonusItem === 'sensor' ? Math.max(1, stats.bonusItemQty || 1) : 0,
+      smoke: !map.isTutorial && stats.bonusItem === 'smoke' ? Math.max(1, stats.bonusItemQty || 1) : 0,
+    },
     inventory: {
-      flare: (inventory.flare || 0) + (!map.isTutorial && stats.bonusItem === 'flare' ? 1 : 0),
-      emp: (inventory.emp || 0) + (!map.isTutorial && stats.bonusItem === 'emp' ? 1 : 0),
-      cell: (inventory.cell || 0) + (!map.isTutorial && stats.bonusItem === 'cell' ? 1 : 0),
-      adrenaline: (inventory.adrenaline || 0) + (!map.isTutorial && stats.bonusItem === 'adrenaline' ? 1 : 0),
-      sensor: (inventory.sensor || 0) + (!map.isTutorial && stats.bonusItem === 'sensor' ? 1 : 0),
-      smoke: (inventory.smoke || 0) + (!map.isTutorial && stats.bonusItem === 'smoke' ? 1 : 0),
+      flare: (inventory.flare || 0) + (!map.isTutorial && stats.bonusItem === 'flare' ? Math.max(1, stats.bonusItemQty || 1) : 0),
+      emp: (inventory.emp || 0) + (!map.isTutorial && stats.bonusItem === 'emp' ? Math.max(1, stats.bonusItemQty || 1) : 0),
+      cell: (inventory.cell || 0) + (!map.isTutorial && stats.bonusItem === 'cell' ? Math.max(1, stats.bonusItemQty || 1) : 0),
+      adrenaline: (inventory.adrenaline || 0) + (!map.isTutorial && stats.bonusItem === 'adrenaline' ? Math.max(1, stats.bonusItemQty || 1) : 0),
+      sensor: (inventory.sensor || 0) + (!map.isTutorial && stats.bonusItem === 'sensor' ? Math.max(1, stats.bonusItemQty || 1) : 0),
+      smoke: (inventory.smoke || 0) + (!map.isTutorial && stats.bonusItem === 'smoke' ? Math.max(1, stats.bonusItemQty || 1) : 0),
     },
   };
 
@@ -233,6 +248,12 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
 
   const sectorNum = Math.max(0, sectorConfig.sector || 0);
   const diffScale = Math.min(1, Math.max(0, sectorNum - 1) / 6);
+  const aiSpeedMult = Math.max(0.85, Number(sectorConfig.aiSpeedMult) || 1);
+  const aiHearingMult = Math.max(0.85, Number(sectorConfig.hearingMult) || 1);
+  const aiSearchMult = Math.max(0.85, Number(sectorConfig.searchDurationMult) || 1);
+  const aiDoorBashMult = Math.max(0.85, Number(sectorConfig.doorBashMult) || 1);
+  const gazeScale = 1 + Math.max(0, aiHearingMult - 1) * 0.45;
+  const bonusSearchPts = aiSearchMult >= 1.25 ? 1 : 0;
   const makeAiMemory = (sp, type) => {
     const searchBaseByType = {
       warden: 6.2,
@@ -254,8 +275,8 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
       roarTimer: 0,
       lungeTimer: 0,
       alertCueTimer: 0,
-      gazeRange: 280,
-      gazeHalfAngle: 0.58,
+      gazeRange: Math.round(280 * gazeScale),
+      gazeHalfAngle: Math.min(0.72, 0.58 + Math.max(0, aiSpeedMult - 1) * 0.25),
       dazzled: false,
       patrolScanTimer: 0,
       reDisguiseCooldown: 0,
@@ -263,14 +284,15 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
       lastKnownX: sp.x,
       lastKnownY: sp.y,
       searchWaypoints: [],
-      searchDurationBase: (searchBaseByType[type] || 4.2) + diffScale * 1.6,
-      searchMaxPoints: searchPtsByType[type] || 3,
+      searchDurationBase: ((searchBaseByType[type] || 4.2) + diffScale * 1.6) * aiSearchMult,
+      searchMaxPoints: (searchPtsByType[type] || 3) + bonusSearchPts,
       searchPauseTimer: 0,
       searchBaseAngle: 0,
       stuckTimer: 0,
       lastProgressX: sp.x,
       lastProgressY: sp.y,
-      hearingMult: 1 + diffScale * 0.2,
+      hearingMult: (1 + diffScale * 0.2) * aiHearingMult,
+      doorBashMult: aiDoorBashMult,
     };
   };
 
@@ -294,7 +316,7 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
       investigateSpeed: 128 + Math.min(24, sectorNum * 3.0),
       searchSpeed: 98 + Math.min(20, sectorNum * 2.4),
       chaseSpeed: 170 + Math.min(24, sectorNum * 3.2),
-      roarCooldown: 6.5,
+      roarCooldown: Math.max(4.0, 6.5 / aiSpeedMult),
       stateTimer: 0,
       stepTimer: 0,
       pathTimer: 0,
@@ -462,6 +484,16 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
     });
   }
 
+  // Apply Threat Tier & Directive speed scaling across spawned hostiles
+  if (!map.isTutorial && aiSpeedMult !== 1) {
+    for (const m of monsters) {
+      m.patrolSpeed = Math.round(m.patrolSpeed * aiSpeedMult);
+      m.investigateSpeed = Math.round(m.investigateSpeed * aiSpeedMult);
+      m.searchSpeed = Math.round(m.searchSpeed * aiSpeedMult);
+      m.chaseSpeed = Math.round(m.chaseSpeed * aiSpeedMult);
+    }
+  }
+
   // Roll at most one unusual/rare anomaly variant on non-tutorial sectors
   let mutatedAny = false;
   for (let i = 0; i < monsters.length; i++) {
@@ -472,6 +504,9 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
   }
 
   const hasBossPylons = Boolean(sectorConfig.isBossSector && (map.bossPylons?.length || 0) > 0);
+  const reqPylons = hasBossPylons
+    ? Math.min(map.bossPylons.length, Math.max(1, Number(sectorConfig.requiredPylons) || 1))
+    : 1;
 
   // Reveal initial Extraction Lift room and immediate corridor view on frame 0
   revealFogOfWar(map, player, {
@@ -484,6 +519,9 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
   return {
     phase: 'PLAYING', // PLAYING, DYING, EXTRACTED, DEAD
     paused: false,
+    leftLiftBay: false,
+    radarJammed: Boolean(dirMods.radarJammed),
+    blackoutDirective: Boolean(dirMods.blackoutGrid),
     rng,
     suitId: stats.suitId || 'scavenger',
     customization: stats.customization || null,
@@ -496,12 +534,12 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
       phase: 1,
       lockdownActive: hasBossPylons,
       pylonsDischarged: 0,
-      requiredPylons: 1,
+      requiredPylons: reqPylons,
     },
     bossLockdown: {
       active: hasBossPylons,
       pylonsDischarged: 0,
-      requiredPylons: 1,
+      requiredPylons: reqPylons,
       phase: 1,
     },
     facilityObjective: map.facilityObjective ? { ...map.facilityObjective } : null,
@@ -919,13 +957,23 @@ export function triggerSonar(state) {
       scannedLoot++;
     }
   }
+  let secretsPinged = 0;
+  if (state.stats?.revealSecretsOnSonar && Array.isArray(state.map?.secretWalls)) {
+    for (const sw of state.map.secretWalls) {
+      if (!sw.breached && Math.hypot(sw.x - p.x, sw.y - p.y) <= scanRange) {
+        state.threatPings.push({ x: sw.x, y: sw.y, color: '#fb923c', life: 6.0, maxLife: 6.0 });
+        secretsPinged++;
+      }
+    }
+  }
   state.events.push({ type: 'sonar' });
+  const secretSuffix = secretsPinged > 0 ? ` · ${secretsPinged} SECRET WALL` : '';
   state.events.push({
     type: 'toast',
     text:
       scannedHostiles > 0
-        ? `SONAR SCAN: ${scannedHostiles} HOSTILE${scannedHostiles > 1 ? 'S' : ''} · ${scannedLoot} LOOT MARKED (6s)`
-        : `SONAR SCAN: CLEAR IN RANGE · ${scannedLoot} LOOT MARKED (6s)`,
+        ? `SONAR SCAN: ${scannedHostiles} HOSTILE${scannedHostiles > 1 ? 'S' : ''} · ${scannedLoot} LOOT${secretSuffix} (6s)`
+        : `SONAR SCAN: CLEAR · ${scannedLoot} LOOT${secretSuffix} (6s)`,
   });
 }
 
@@ -974,8 +1022,21 @@ function emitItemSoundRipple(state, itemId) {
   });
 }
 
+function spendGadgetCharge(state, id) {
+  const p = state.player;
+  p.inventory[id] = Math.max(0, (p.inventory[id] || 0) - 1);
+  // Consume Operator's free shift bonus FIRST before deducting from paid Active Belt stock!
+  if (p.shiftBonus && (p.shiftBonus[id] || 0) > 0) {
+    p.shiftBonus[id] -= 1;
+    return 'bonus';
+  }
+  state.events.push({ type: 'consume_item', id });
+  return 'belt';
+}
+
 export function useConsumable(state, id) {
   const p = state.player;
+  const st = state.stats || {};
   if ((p.inventory[id] || 0) <= 0) {
     state.events.push({ type: 'toast', text: `Out of ${id.toUpperCase()} charges!` });
     return false;
@@ -986,30 +1047,36 @@ export function useConsumable(state, id) {
       state.events.push({ type: 'toast', text: 'Exit locker before dropping a Flare.' });
       return false;
     }
-    p.inventory.flare -= 1;
+    spendGadgetCharge(state, 'flare');
+    const flareLife = st.flareDuration || 18;
+    const flareRad = st.flareRadius || 155;
     state.flares.push({
       x: p.x,
       y: p.y,
-      life: 18,
-      maxLife: 18,
-      radius: 155,
+      life: flareLife,
+      maxLife: flareLife,
+      radius: flareRad,
     });
     spawnParticles(state, p.x, p.y, '#fb923c', 12);
     emitItemSoundRipple(state, 'flare');
     state.events.push({ type: 'flare' });
-    state.events.push({ type: 'consume_item', id: 'flare' });
     return true;
   }
 
   if (id === 'emp') {
-    p.inventory.emp -= 1;
-    state.empRings.push({ x: p.x, y: p.y, radius: 10, maxRadius: 220, alpha: 1 });
+    spendGadgetCharge(state, 'emp');
+    const empRad = st.empRadius || 220;
+    const empDur = st.empDuration || 4.5;
+    state.empRings.push({ x: p.x, y: p.y, radius: 10, maxRadius: empRad, alpha: 1 });
     emitItemSoundRipple(state, 'emp');
     let stunned = 0;
     for (const m of state.monsters) {
-      if (Math.hypot(m.x - p.x, m.y - p.y) <= 220) {
-        m.stunTimer = 4.5;
+      if (Math.hypot(m.x - p.x, m.y - p.y) <= empRad) {
+        m.stunTimer = Math.max(m.stunTimer || 0, empDur);
         m.state = 'PATROL';
+        if (m.type === 'warden' && empDur >= 5.8) {
+          m.overdrive = false;
+        }
         spawnParticles(state, m.x, m.y, '#38bdf8', 12);
         stunned++;
       }
@@ -1017,10 +1084,12 @@ export function useConsumable(state, id) {
     state.shake = Math.max(state.shake, 6);
     addFloater(state, p.x, p.y, stunned > 0 ? `EMP STUN x${stunned}` : 'EMP PULSE', '#38bdf8');
     state.events.push({ type: 'emp' });
-    state.events.push({ type: 'consume_item', id: 'emp' });
     state.events.push({
       type: 'toast',
-      text: stunned > 0 ? `EMP stunned ${stunned} entity for 4.5s!` : 'EMP discharged (no targets in 220px).',
+      text:
+        stunned > 0
+          ? `EMP stunned ${stunned} entity for ${empDur.toFixed(1)}s!`
+          : `EMP discharged (no targets in ${empRad}px).`,
     });
     return true;
   }
@@ -1030,23 +1099,33 @@ export function useConsumable(state, id) {
       state.events.push({ type: 'toast', text: 'Battery is already full.' });
       return false;
     }
-    p.inventory.cell -= 1;
-    p.battery = Math.min(100, p.battery + 65);
+    spendGadgetCharge(state, 'cell');
+    const restore = st.cellRestore || 65;
+    p.battery = Math.min(100, p.battery + restore);
+    if ((st.cellFreeBeamSec || 0) > 0) {
+      p.freeBeamTimer = Math.max(p.freeBeamTimer || 0, st.cellFreeBeamSec);
+    }
     emitItemSoundRipple(state, 'cell');
     state.events.push({ type: 'pickup', isBattery: true, itemKind: 'battery' });
-    state.events.push({ type: 'consume_item', id: 'cell' });
-    state.events.push({ type: 'toast', text: 'Spare Cell loaded (+65% beam battery).' });
+    state.events.push({
+      type: 'toast',
+      text:
+        st.cellFreeBeamSec > 0
+          ? `Spare Cell loaded (+${restore}% battery & ${st.cellFreeBeamSec}s zero drain).`
+          : `Spare Cell loaded (+${restore}% beam battery).`,
+    });
     return true;
   }
 
   if (id === 'adrenaline') {
-    p.inventory.adrenaline -= 1;
-    p.adrenalineTimer = 6.0;
+    spendGadgetCharge(state, 'adrenaline');
+    const dur = st.adrenalineDuration || 6.0;
+    p.adrenalineTimer = Math.max(p.adrenalineTimer || 0, dur);
     p.stamina = p.maxStamina;
+    if (st.blueprints?.adrenaline) p.slowTimer = 0;
     emitItemSoundRipple(state, 'adrenaline');
     state.events.push({ type: 'pickup', isBattery: false, itemKind: 'adrenaline' });
-    state.events.push({ type: 'consume_item', id: 'adrenaline' });
-    state.events.push({ type: 'toast', text: 'ADRENALINE: 6s infinite stamina + speed!' });
+    state.events.push({ type: 'toast', text: `ADRENALINE: ${dur.toFixed(1)}s infinite stamina + speed!` });
     return true;
   }
 
@@ -1055,13 +1134,14 @@ export function useConsumable(state, id) {
       state.events.push({ type: 'toast', text: 'Exit locker before placing a Motion Sensor.' });
       return false;
     }
-    p.inventory.sensor -= 1;
-    state.sensors.push({ x: p.x, y: p.y, life: 45, maxLife: 45, cooldown: 0 });
+    spendGadgetCharge(state, 'sensor');
+    const dur = st.sensorDuration || 45;
+    const rad = st.sensorRadius || 120;
+    state.sensors.push({ x: p.x, y: p.y, life: dur, maxLife: dur, radius: rad, cooldown: 0 });
     spawnParticles(state, p.x, p.y, '#38bdf8', 8);
     emitItemSoundRipple(state, 'sensor');
     state.events.push({ type: 'click', on: true });
-    state.events.push({ type: 'consume_item', id: 'sensor' });
-    state.events.push({ type: 'toast', text: 'Motion Sensor armed (45s) — pings intruders within 120px.' });
+    state.events.push({ type: 'toast', text: `Motion Sensor armed (${dur}s) — pings within ${rad}px.` });
     return true;
   }
 
@@ -1070,13 +1150,14 @@ export function useConsumable(state, id) {
       state.events.push({ type: 'toast', text: 'Exit locker before tossing Smoke Canister.' });
       return false;
     }
-    p.inventory.smoke -= 1;
-    state.smokes.push({ x: p.x, y: p.y, radius: 115, life: 9.0, maxLife: 9.0 });
+    spendGadgetCharge(state, 'smoke');
+    const dur = st.smokeDuration || 9.0;
+    const rad = st.smokeRadius || 115;
+    state.smokes.push({ x: p.x, y: p.y, radius: rad, life: dur, maxLife: dur });
     spawnParticles(state, p.x, p.y, '#cbd5e1', 14);
     emitItemSoundRipple(state, 'smoke');
     state.events.push({ type: 'smoke_hiss' });
-    state.events.push({ type: 'consume_item', id: 'smoke' });
-    state.events.push({ type: 'toast', text: 'SMOKE DEPLOYED: Blocks Watcher sight & Husk aggro!' });
+    state.events.push({ type: 'toast', text: `SMOKE DEPLOYED (${dur}s): Blocks Watcher sight & Husk aggro!` });
     return true;
   }
 
@@ -1945,6 +2026,7 @@ export function stepSimulation(state, input, dt) {
 
   if (p.sonarCooldown > 0) p.sonarCooldown = Math.max(0, p.sonarCooldown - dt);
   if (p.adrenalineTimer > 0) p.adrenalineTimer = Math.max(0, p.adrenalineTimer - dt);
+  if (p.freeBeamTimer > 0) p.freeBeamTimer = Math.max(0, p.freeBeamTimer - dt);
   if (p.wetTimer > 0) p.wetTimer = Math.max(0, p.wetTimer - dt);
   if (p.slowTimer > 0) p.slowTimer = Math.max(0, p.slowTimer - dt);
   if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
@@ -1953,6 +2035,14 @@ export function stepSimulation(state, input, dt) {
   if (state.sonarRevealTimer > 0) state.sonarRevealTimer = Math.max(0, state.sonarRevealTimer - dt);
   p.noiseMeter = Math.max(0, p.noiseMeter - dt * 1.4);
   state.shake = Math.max(0, state.shake - dt * 18);
+
+  // Track once the operator commits past the Lift Bay (locks in abandonment stakes on Pause -> Abort)
+  if (!state.leftLiftBay && state.map?.lift) {
+    const distFromLift = Math.hypot(p.x - state.map.lift.x, p.y - state.map.lift.y);
+    if (distFromLift > (state.map.lift.halfSize || 64) + 46 || p.bagItems.length > 0 || state.stalkerAlerts > 0) {
+      state.leftLiftBay = true;
+    }
+  }
 
   // Over-Quota Push-Your-Luck escalation (150% Overdrive / 200% Apex Haul)
   const overQuota = state.map?.isTutorial
@@ -2042,7 +2132,7 @@ export function stepSimulation(state, input, dt) {
   }
   const activeEnvKind = state.envEvent?.kind || null;
   if (state.map.ceilingLights) {
-    const blackout = state.sectorConfig.contract?.id === 'blackout';
+    const blackout = state.sectorConfig.contract?.id === 'blackout' || Boolean(state.blackoutDirective);
     for (const cl of state.map.ceilingLights) {
       if (state.powerRestored) {
         cl.lit = 0.72 + 0.08 * Math.sin(state.time * 4 + cl.phase);
@@ -2085,8 +2175,8 @@ export function stepSimulation(state, input, dt) {
 
   const beamParams = getBeamParams(state);
 
-  // Flashlight battery drain
-  if (p.flashlightOn && !p.hidingLocker) {
+  // Flashlight battery drain (paused while Cell Mk.II / Supercharged zero-drain timer is active)
+  if (p.flashlightOn && !p.hidingLocker && (p.freeBeamTimer || 0) <= 0) {
     p.battery = Math.max(0, p.battery - beamParams.drainRate * dt);
     if (p.battery <= 0) {
       p.flashlightOn = false;
@@ -2145,7 +2235,7 @@ export function stepSimulation(state, input, dt) {
   }
 
   const weightSlow = Math.max(0.62, 1 - p.carryWeight * stats.weightPenaltyScale);
-  const adrenBoost = p.adrenalineTimer > 0 ? 1.25 : 1;
+  const adrenBoost = p.adrenalineTimer > 0 ? (stats.adrenalineSpeedMult || 1.25) : 1;
   const trapSlow = p.slowTimer > 0 ? 0.55 : 1;
   let moveSpeed = stats.walkSpeed;
   if (p.crouching) moveSpeed = stats.crouchSpeed;
@@ -2177,8 +2267,11 @@ export function stepSimulation(state, input, dt) {
       if (state.map.hazards) {
         for (const h of state.map.hazards) {
           if (Math.hypot(p.x - h.x, p.y - h.y) <= h.r + p.radius * 0.4) {
+            if (h.type === 'electric' && stats.shockRecharge) {
+              p.battery = Math.min(100, p.battery + 12 * dt);
+            }
             if (h.type === 'water' || h.type === 'electric') p.wetTimer = 5.5;
-            if (!p.crouching && h.cooldown <= 0) {
+            if (!p.crouching && !stats.hazardImmune && h.cooldown <= 0) {
               h.cooldown = 1.1;
               const hRad = (inActiveSteam ? 110 : 265) * stats.noiseScale;
               emitRipple(
@@ -2466,12 +2559,13 @@ export function stepSimulation(state, input, dt) {
       s.life -= dt;
       if (s.cooldown > 0) s.cooldown = Math.max(0, s.cooldown - dt);
       if (s.cooldown <= 0) {
-        const triggered = state.monsters.filter((m) => Math.hypot(m.x - s.x, m.y - s.y) <= 120);
+        const sRad = s.radius || 120;
+        const triggered = state.monsters.filter((m) => Math.hypot(m.x - s.x, m.y - s.y) <= sRad);
         if (triggered.length > 0) {
           s.cooldown = 3.2;
           for (const tm of triggered) tm.pingTimer = Math.max(tm.pingTimer, 6.0);
           state.threatPings.push({ x: s.x, y: s.y, color: '#38bdf8', life: 2.0, maxLife: 2.0 });
-          emitRipple(state, s.x, s.y, 145, '#38bdf8', 'decoy', false, { subKind: 'cctv' });
+          emitRipple(state, s.x, s.y, Math.max(145, sRad + 25), '#38bdf8', 'decoy', false, { subKind: 'cctv' });
           const sp = computeSpatial(p.x, p.y, s.x, s.y, 620, activeSegs);
           state.events.push({ type: 'sensor_ping', ...sp });
         }
@@ -3037,7 +3131,7 @@ export function stepSimulation(state, input, dt) {
       m.vy = 0;
       m.angle = Math.atan2(bashingDoor.y - m.y, bashingDoor.x - m.x);
       m.visualAngle = lerpAngle(m.visualAngle ?? m.angle, m.angle, 1 - Math.exp(-14 * dt));
-      m.bashTimer -= dt;
+      m.bashTimer -= dt * (m.doorBashMult || 1);
       if (m.bashTimer <= 0) {
         m.bashTimer = m.type === 'warden' ? 0.65 : 0.9;
         bashingDoor.hp -= m.type === 'warden' ? 2 : 1;
@@ -3304,9 +3398,14 @@ export function stepSimulation(state, input, dt) {
       if ((p.hp ?? 2) > 1) {
         p.hp = (p.hp ?? 2) - 1;
         p.invulnTimer = 1.85;
-        p.adrenalineTimer = Math.max(p.adrenalineTimer, 2.5);
+        p.adrenalineTimer = Math.max(p.adrenalineTimer, 2.5 + ((stats.adrenalineDuration || 6) > 6 ? 0.8 : 0));
         p.stamina = p.maxStamina;
-        m.stunTimer = 2.4;
+        if ((stats.shieldBatteryRestore || 0) > 0) {
+          p.battery = Math.min(100, p.battery + stats.shieldBatteryRestore);
+        }
+        const shieldStun = 2.4 + (stats.shieldStunBonus || 0);
+        const shieldBlastRad = 105 + (stats.shieldRadiusBonus || 0);
+        m.stunTimer = Math.max(m.stunTimer || 0, shieldStun);
         m.frozen = true;
         m.lungeTimer = 0;
         m.vx = 0;
@@ -3327,8 +3426,8 @@ export function stepSimulation(state, input, dt) {
         };
         pushBack(m, 44);
         for (const other of state.monsters) {
-          if (other !== m && Math.hypot(other.x - p.x, other.y - p.y) < 105) {
-            other.stunTimer = Math.max(other.stunTimer, 1.8);
+          if (other !== m && Math.hypot(other.x - p.x, other.y - p.y) < shieldBlastRad) {
+            other.stunTimer = Math.max(other.stunTimer, Math.max(1.8, shieldStun - 0.5));
             other.frozen = true;
             other.lungeTimer = 0;
             other.vx = 0;
@@ -3339,7 +3438,7 @@ export function stepSimulation(state, input, dt) {
         }
         state.hitstopTimer = 0.075;
         state.shieldFlashTimer = 0.48;
-        state.empRings.push({ x: p.x, y: p.y, radius: 12, maxRadius: 138, alpha: 1 });
+        state.empRings.push({ x: p.x, y: p.y, radius: 12, maxRadius: Math.max(138, shieldBlastRad + 33), alpha: 1 });
         spawnParticles(state, p.x, p.y, '#ef4444', 18);
         spawnParticles(state, p.x, p.y, '#38bdf8', 12);
         addFloater(state, p.x, p.y, 'RIG SHIELD BLOWN!', '#ef4444');
@@ -3502,6 +3601,10 @@ export function serializeRunState(state) {
     v: 1,
     sector: state.sectorConfig.sector,
     isDaily: state.sectorConfig.isDaily,
+    threatTier: state.sectorConfig.threatTier || 1,
+    directives: state.sectorConfig.directives || [],
+    deepFloor: state.sectorConfig.deepFloor || 1,
+    leftLiftBay: Boolean(state.leftLiftBay),
     suitId: state.suitId || 'scavenger',
     contractId: state.sectorConfig.contract?.id || 'standard',
     map: {
@@ -3530,6 +3633,8 @@ export function serializeRunState(state) {
       bagValue: state.player.bagValue,
       scrapValue: state.player.scrapValue || 0,
       carryWeight: state.player.carryWeight,
+      shiftBonus: state.player.shiftBonus ? { ...state.player.shiftBonus } : null,
+      freeBeamTimer: state.player.freeBeamTimer || 0,
     },
     extraction: {
       active: Boolean(state.extraction.active),
@@ -3611,6 +3716,16 @@ export function hydrateRunState(snap, stats, sectorConfig, inventory = {}, rng =
     ? sp.bagItems.map((bi) => (bi && lootMap.has(bi.id) ? lootMap.get(bi.id) : null)).filter(Boolean)
     : [];
   st.player.scrapValue = Math.max(0, Math.floor(numOr(sp.scrapValue, 0)));
+  st.leftLiftBay = Boolean(snap.leftLiftBay);
+  if (sp.shiftBonus && typeof sp.shiftBonus === 'object') {
+    for (const k of ['flare', 'emp', 'cell', 'adrenaline', 'sensor', 'smoke']) {
+      const savedBonus = Math.max(0, Math.min(5, Math.floor(numOr(sp.shiftBonus[k], 0))));
+      const baseBelt = Math.max(0, Math.floor(numOr(inventory?.[k], 0)));
+      st.player.shiftBonus[k] = savedBonus;
+      st.player.inventory[k] = baseBelt + savedBonus;
+    }
+  }
+  st.player.freeBeamTimer = Math.max(0, numOr(sp.freeBeamTimer, 0));
   syncBagTotals(st.player);
 
   if (snap.extraction && typeof snap.extraction === 'object') {

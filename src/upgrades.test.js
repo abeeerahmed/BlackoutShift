@@ -35,18 +35,28 @@ import {
   evaluateHighStakesContract,
 } from './blackMarket.js';
 
-test('sector biome mapping assigns S04 to subway vault and rewards include Warden bounty & tightened Cores', () => {
+test('sector biome mapping assigns S04 to subway vault and rewards include Warden bounty & sector-gated Cores', () => {
   assert.equal(getBiomeForSector(4), BIOMES.subway);
   assert.equal(getBiomeForSector(5), BIOMES.subway);
   assert.equal(getBiomeForSector(6), BIOMES.reactor);
 
-  // Plain S01 extraction without vault/objective/over-quota yields 0 Relic Cores
-  const plainS01 = calculateExtractionRewards({
+  // First-ever S01 clear grants a one-time +1◆ First-Clear Core; repeat S01 clears yield 0◆ (Salvage Scrap instead)
+  const firstS01 = calculateExtractionRewards({
     baseBag: 200,
     sectorConfig: { sector: 1, quota: 180, isBossSector: false, contract: SHIFT_CONTRACTS.standard },
   });
-  assert.equal(plainS01.coresEarned, 0);
-  assert.equal(plainS01.overQuotaTier, 1);
+  assert.equal(firstS01.coresEarned, 1);
+  assert.equal(firstS01.firstClearCoreAwarded, true);
+  assert.equal(firstS01.overQuotaTier, 1);
+
+  const repeatS01 = calculateExtractionRewards({
+    baseBag: 200,
+    sectorConfig: { sector: 1, quota: 180, isBossSector: false, contract: SHIFT_CONTRACTS.standard },
+    firstClearCores: { '1': true },
+  });
+  assert.equal(repeatS01.coresEarned, 0);
+  assert.equal(repeatS01.firstClearCoreAwarded, false);
+  assert.ok(repeatS01.scrapEarned >= 9);
 
   // Boss S04 with vault & lockdown broken earns Vault (+1) + Boss (+2) = 3 Cores
   const bossRewards = calculateExtractionRewards({
@@ -78,7 +88,7 @@ test('sector biome mapping assigns S04 to subway vault and rewards include Warde
   assert.equal(bossRewards.coresEarned, 3); // vault (+1) + boss lockdown (+2)
 });
 
-test('Over-Quota Push-Your-Luck tiers award +35%/+1◆ at 150% and +75%/+2◆ at 200% with threat multipliers', () => {
+test('Over-Quota Push-Your-Luck tiers award +35%/+1◆ at 150% and +75%/+2◆ at 200% on S03+ (and bonus Scrap on S01-S02 T1)', () => {
   const t150 = getOverQuotaTier(270, 180);
   assert.equal(t150.tier, 2);
   assert.equal(t150.bonusCores, 1);
@@ -89,9 +99,10 @@ test('Over-Quota Push-Your-Luck tiers award +35%/+1◆ at 150% and +75%/+2◆ at
   assert.equal(t200.bonusCores, 2);
   assert.equal(t200.threatSpeedMult, 1.18);
 
+  // Sector 03+ grants repeatable Over-Quota Relic Cores
   const rew150 = calculateExtractionRewards({
     baseBag: 270,
-    sectorConfig: { sector: 1, quota: 180, isBossSector: false, contract: SHIFT_CONTRACTS.standard },
+    sectorConfig: { sector: 3, quota: 180, isBossSector: false, contract: SHIFT_CONTRACTS.standard },
   });
   assert.equal(rew150.overQuotaTier, 2);
   assert.equal(rew150.surplusBonus, Math.round(270 * 0.35));
@@ -99,11 +110,20 @@ test('Over-Quota Push-Your-Luck tiers award +35%/+1◆ at 150% and +75%/+2◆ at
 
   const rew200 = calculateExtractionRewards({
     baseBag: 360,
-    sectorConfig: { sector: 1, quota: 180, isBossSector: false, contract: SHIFT_CONTRACTS.standard },
+    sectorConfig: { sector: 3, quota: 180, isBossSector: false, contract: SHIFT_CONTRACTS.standard },
   });
   assert.equal(rew200.overQuotaTier, 3);
   assert.equal(rew200.surplusBonus, Math.round(360 * 0.75));
   assert.equal(rew200.coresEarned, 2);
+
+  // Repeat Sector 01 Threat I converts over-quota Core slots into Salvage Scrap instead of Core farming
+  const rew200S01Repeat = calculateExtractionRewards({
+    baseBag: 360,
+    sectorConfig: { sector: 1, quota: 180, isBossSector: false, contract: SHIFT_CONTRACTS.standard },
+    firstClearCores: { '1': true },
+  });
+  assert.equal(rew200S01Repeat.coresEarned, 0);
+  assert.ok(rew200S01Repeat.scrapEarned >= 22);
 });
 
 test('silent protocol contract awards +$150 only with 0 stalker alerts and streak bonus caps at $120', () => {
@@ -125,10 +145,10 @@ test('silent protocol contract awards +$150 only with 0 stalker alerts and strea
   assert.equal(alerted.contractBonus, 0);
 });
 
-test('5-tier Sector-gated upgrades enforce Credits for Tiers 1-3 and Sector + Credits + Cores for Tiers 4-5', () => {
-  const save = sanitizeSave({ bankedCash: 15000, relicCores: 20, clearedSectors: {} });
+test('5-tier Sector & Threat-gated upgrades enforce Credits, Salvage Scrap, and Relic Cores across Tiers 1-5', () => {
+  const save = sanitizeSave({ bankedCash: 15000, salvageScrap: 500, relicCores: 20, clearedSectors: {} });
 
-  // Tiers 1 & 2 succeed with Credits alone
+  // Tier 1 requires Credits; Tier 2 requires Credits + Salvage Scrap
   assert.equal(tryPurchaseUpgrade(save, 'boots').ok, true);
   assert.equal(tryPurchaseUpgrade(save, 'boots').ok, true);
   assert.equal(save.upgrades.boots, 2);
@@ -149,7 +169,7 @@ test('5-tier Sector-gated upgrades enforce Credits for Tiers 1-3 and Sector + Cr
   assert.equal(t4Locked.reason, 'sector_locked');
   assert.equal(t4Locked.reqClearedSector, 4);
 
-  // Unlock S04 -> Tier 4 consumes both Credits AND Cores
+  // Unlock S04 -> Tier 4 consumes Credits, Scrap, AND Cores
   save.clearedSectors['4'] = true;
   const coresBeforeT4 = save.relicCores;
   const t4Ok = tryPurchaseUpgrade(save, 'boots');
@@ -157,20 +177,25 @@ test('5-tier Sector-gated upgrades enforce Credits for Tiers 1-3 and Sector + Cr
   assert.equal(save.upgrades.boots, 4);
   assert.equal(save.relicCores, coresBeforeT4 - 3);
 
-  // Tier 5 Apex blocked until Sector 06 cleared
+  // Tier 5 Apex blocked until Sector 06 cleared AND Threat Tier II unlocked
   const t5Locked = tryPurchaseUpgrade(save, 'boots');
   assert.equal(t5Locked.ok, false);
   assert.equal(t5Locked.reason, 'sector_locked');
 
   save.clearedSectors['6'] = true;
+  const t5ThreatLocked = tryPurchaseUpgrade(save, 'boots');
+  assert.equal(t5ThreatLocked.ok, false);
+  assert.equal(t5ThreatLocked.reason, 'threat_locked');
+
+  save.threatTierUnlocked = 2;
   const t5Ok = tryPurchaseUpgrade(save, 'boots');
   assert.equal(t5Ok.ok, true);
   assert.equal(save.upgrades.boots, 5);
   assert.equal(tryPurchaseUpgrade(save, 'boots').reason, 'maxed');
 });
 
-test('Operator recruitment enforces Sector Clearance + dual Credits and Relic Cores', () => {
-  const save = sanitizeSave({ bankedCash: 5000, relicCores: 30, clearedSectors: {} });
+test('Operator recruitment enforces Sector Clearance + Credits, Salvage Scrap, and Relic Cores', () => {
+  const save = sanitizeSave({ bankedCash: 5000, salvageScrap: 200, relicCores: 30, clearedSectors: {} });
 
   // Engineer requires Sector 01 clear
   const locked = tryPurchaseSuit(save, 'engineer');
@@ -178,25 +203,28 @@ test('Operator recruitment enforces Sector Clearance + dual Credits and Relic Co
   assert.equal(locked.reason, 'sector_locked');
 
   save.clearedSectors['1'] = true;
-  const lowCores = sanitizeSave({ bankedCash: 2000, relicCores: 1, clearedSectors: { '1': true } });
+  const lowScrap = sanitizeSave({ bankedCash: 2000, salvageScrap: 0, relicCores: 10, clearedSectors: { '1': true } });
+  assert.equal(tryPurchaseSuit(lowScrap, 'engineer').reason, 'insufficient_scrap');
+
+  const lowCores = sanitizeSave({ bankedCash: 2000, salvageScrap: 100, relicCores: 1, clearedSectors: { '1': true } });
   assert.equal(tryPurchaseSuit(lowCores, 'engineer').reason, 'insufficient_cores');
 
   const ok = tryPurchaseSuit(save, 'engineer');
   assert.equal(ok.ok, true);
   assert.equal(save.ownedSuits.engineer, true);
   assert.equal(save.equippedSuit, 'engineer');
-  assert.equal(save.bankedCash, 5000 - 1100);
+  assert.equal(save.bankedCash, 5000 - 1150);
   assert.equal(save.relicCores, 30 - 4);
 });
 
-test('Tactical Rig Belt enforces loadout capacity, pro-rates Supply Crates, and resolves KIA stakes', () => {
+test('Tactical Rig Belt enforces loadout capacity, pro-rates belt crates, and supports Stash delivery', () => {
   // Fresh save starts with 1 flare + 1 cell = 2 used out of BASE_BELT_CAPACITY (3)
-  const save = sanitizeSave({ bankedCash: 2000 });
+  const save = sanitizeSave({ bankedCash: 2000, salvageScrap: 100 });
   assert.equal(getBeltCapacity(save), BASE_BELT_CAPACITY);
   assert.equal(getBeltUsed(save), 2);
   assert.equal(getBeltRemaining(save), 1);
 
-  // Buying 1 flare fills the 3rd slot; buying another is blocked by belt_full
+  // Buying 1 flare fills the 3rd slot; buying another direct-to-belt is blocked by belt_full
   assert.equal(tryPurchaseConsumable(save, 'flare').ok, true);
   assert.equal(getBeltUsed(save), 3);
   assert.equal(tryPurchaseConsumable(save, 'emp').reason, 'belt_full');
@@ -208,16 +236,21 @@ test('Tactical Rig Belt enforces loadout capacity, pro-rates Supply Crates, and 
   assert.equal(save.bankedCash, cashBeforeSell + Math.round(95 * 0.5));
   assert.equal(getBeltRemaining(save), 1);
 
-  // Pro-rated Supply Crate with only 1 belt slot open charges ONLY for 1 fitting item at 20% off!
-  const quote = getBundleQuote(save, 'tactical_crate');
+  // Explicit belt-targeted Supply Crate with 1 belt slot open pro-rates to 1 item at 20% off
+  const quote = getBundleQuote(save, 'tactical_crate', { target: 'belt' });
   assert.equal(quote.reason, 'ok');
   assert.equal(quote.isPartial, true);
   assert.equal(quote.totalCount, 1);
   assert.equal(quote.cost, Math.round(quote.retailTotal * 0.8));
 
-  const boughtCrate = tryPurchaseBundle(save, 'tactical_crate');
+  const boughtCrate = tryPurchaseBundle(save, 'tactical_crate', { target: 'belt' });
   assert.equal(boughtCrate.ok, true);
   assert.equal(getBeltUsed(save), 3);
+
+  // Default Supply Crate delivers to Safe Room Stash (works even when Belt is full!)
+  const stashCrate = tryPurchaseBundle(save, 'tactical_crate');
+  assert.equal(stashCrate.ok, true);
+  assert.equal(stashCrate.target, 'stash');
 
   // Upgrading Tactical Rig Belt expands capacity to 4
   assert.equal(tryPurchaseUpgrade(save, 'belt').ok, true);
@@ -225,27 +258,37 @@ test('Tactical Rig Belt enforces loadout capacity, pro-rates Supply Crates, and 
   assert.equal(getBeltRemaining(save), 1);
 });
 
-test('Black Market contraband, Insurance, High-Stakes Bounty Wagers, Reroll, and KIA stakes work deterministically', () => {
-  const save = sanitizeSave({ bankedCash: 1000, inventory: { flare: 1, cell: 0, emp: 0, adrenaline: 0, sensor: 0, smoke: 0 } });
-  const initialOffers = getBlackMarketOffers(save.blackMarket);
+test('Black Market contraband, proportional Insurance, Bounty Wagers, escalating Rerolls, and KIA stakes work deterministically', () => {
+  const save = sanitizeSave({
+    bankedCash: 1200,
+    inventory: { flare: 2, cell: 1, emp: 0, adrenaline: 0, sensor: 0, smoke: 0 },
+  });
+  const initialOffers = getBlackMarketOffers(save.blackMarket, save.inventory);
   assert.ok(initialOffers.contraband.cost < initialOffers.contraband.originalCost);
 
-  // Contraband buy succeeds once then marks sold_out
+  // Contraband buy succeeds once (delivered to Safe Room Stash) then marks sold_out
   const buyDeal = tryPurchaseBlackMarketGear(save);
   assert.equal(buyDeal.ok, true);
   assert.equal(tryPurchaseBlackMarketGear(save).reason, 'sold_out');
 
-  // Reroll rotates stock once per shift
-  const reroll = tryRerollBlackMarket(save);
-  assert.equal(reroll.ok, true);
-  assert.equal(save.blackMarket.rerolled, true);
+  // Escalating Rerolls ($45 -> $90 -> $150 -> maxed)
+  const r1 = tryRerollBlackMarket(save);
+  assert.equal(r1.ok, true);
+  assert.equal(r1.cost, 45);
+  assert.equal(save.blackMarket.rerollCount, 1);
+  const r2 = tryRerollBlackMarket(save);
+  assert.equal(r2.ok, true);
+  assert.equal(r2.cost, 90);
+  const r3 = tryRerollBlackMarket(save);
+  assert.equal(r3.ok, true);
+  assert.equal(r3.cost, 150);
   assert.equal(tryRerollBlackMarket(save).reason, 'already_rerolled');
-  assert.equal(MARKET_REROLL_COST, 90);
+  assert.equal(MARKET_REROLL_COST, 45);
 
-  // Insurance buy + KIA recovery
+  // Proportional Insurance buy (30% of Belt retail, min $40) + KIA recovery
   const ins = tryPurchaseInsurance(save);
   assert.equal(ins.ok, true);
-  assert.equal(ins.cost, INSURANCE_COST);
+  assert.ok(ins.cost >= 40);
   assert.equal(save.rigInsured, true);
 
   // Accept Bounty Wager
@@ -253,13 +296,13 @@ test('Black Market contraband, Insurance, High-Stakes Bounty Wagers, Reroll, and
   assert.equal(wager.ok, true);
   assert.ok(save.activeBountyContract);
 
-  // Evaluate wager success helper across all 5 contract rules
-  assert.equal(evaluateHighStakesContract('bounty_ghost', { extracted: true, stalkerAlerts: 0 }).won, true);
-  assert.equal(evaluateHighStakesContract('bounty_ghost', { extracted: true, stalkerAlerts: 1 }).won, false);
-  assert.equal(evaluateHighStakesContract('bounty_overquota', { extracted: true, overQuotaTier: 2 }).won, true);
-  assert.equal(evaluateHighStakesContract('bounty_untouched', { extracted: true, hp: 2, maxHp: 2 }).won, true);
-  assert.equal(evaluateHighStakesContract('bounty_vault', { extracted: true, usedVault: true }).won, true);
-  assert.equal(evaluateHighStakesContract('bounty_objective', { extracted: true, objectiveCompleted: true }).won, true);
+  // Evaluate wager success helper across all 5 contract rules (S03+ Core eligibility)
+  assert.equal(evaluateHighStakesContract('bounty_ghost', { extracted: true, stalkerAlerts: 0, sector: 3 }).won, true);
+  assert.equal(evaluateHighStakesContract('bounty_ghost', { extracted: true, stalkerAlerts: 1, sector: 3 }).won, false);
+  assert.equal(evaluateHighStakesContract('bounty_overquota', { extracted: true, overQuotaTier: 2, sector: 3 }).won, true);
+  assert.equal(evaluateHighStakesContract('bounty_untouched', { extracted: true, hp: 2, maxHp: 2, sector: 3 }).won, true);
+  assert.equal(evaluateHighStakesContract('bounty_vault', { extracted: true, usedVault: true, sector: 3 }).won, true);
+  assert.equal(evaluateHighStakesContract('bounty_objective', { extracted: true, objectiveCompleted: true, sector: 3 }).won, true);
 
   // KIA with Insurance: belt items preserved, policy consumed, wager forfeited
   const usedBeforeKia = getBeltUsed(save);
@@ -272,17 +315,21 @@ test('Black Market contraband, Insurance, High-Stakes Bounty Wagers, Reroll, and
   assert.equal(save.activeBountyContract, null);
   assert.equal(getBeltUsed(save), usedBeforeKia);
 
-  // KIA without Insurance: belt wiped!
+  // KIA without Insurance: belt wiped, Stash untouched, small pity Scrap granted!
+  const stashBeforeKia = Object.values(save.stash).reduce((a, b) => a + b, 0);
+  assert.ok(stashBeforeKia >= 1);
   const kiaUninsured = resolveDeathLoadoutStakes(save, false);
   assert.equal(kiaUninsured.insuredSaved, false);
   assert.equal(kiaUninsured.lostCount, usedBeforeKia);
   assert.equal(getBeltUsed(save), 0);
+  assert.equal(Object.values(save.stash).reduce((a, b) => a + b, 0), stashBeforeKia);
+  assert.ok(kiaUninsured.pityScrap >= 3);
 
-  // Shift advance rotates Black Market and clears rerolled flag
+  // Shift advance rotates Black Market and resets rerollCount
   const prevRotation = save.blackMarket.rotation;
   advanceBlackMarketAfterShift(save);
   assert.equal(save.blackMarket.rotation, prevRotation + 1);
-  assert.equal(save.blackMarket.rerolled, false);
+  assert.equal(save.blackMarket.rerollCount, 0);
 });
 
 test('save migration backfills clearedSectors from legacy bestSector while preserving progression', () => {

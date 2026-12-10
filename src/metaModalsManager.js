@@ -1,8 +1,18 @@
+import {
+  HAZARD_DIRECTIVE_DEFS,
+  THREAT_TIER_DEFS,
+  computeDirectiveModifiers,
+  getThreatTierDef,
+} from './progressionSystems.js';
 import { getDailyDateKey } from './rng.js';
 import {
   ACHIEVEMENT_DEFS,
   SECTOR_MAP_DEFS,
   STORY_CHAPTER_DEFS,
+  hasClearedSector,
+  setSelectedThreatTier,
+  toggleHazardDirective,
+  tryAscendThreatTier,
   writeSave,
 } from './upgrades.js';
 
@@ -35,12 +45,13 @@ const MONSTER_CATALOG = [
     id: 'warden',
     name: 'THE WARDEN (BOSS)',
     role: 'Apex Containment Juggernaut (Sector 04, 08+)',
-    tip: 'Tracks both sound & light, smashes doors in 2 hits, and unleashes crimson roar shockwaves. Stun with EMP for 5.5s & extract for +$350 Bounty!',
+    tip: 'Tracks both sound & light, smashes doors in 2 hits, and unleashes crimson roar shockwaves. Charge a Floor Pylon (2 on Threat III+) to stun it & break lockdown!',
   },
 ];
 
 export function createMetaModalsManager({ els, audio, createEl, getSave, startSector, showToast }) {
   let activeStoryId = null;
+  let inspectedThreatTier = null;
 
   function getUnlockedStoryChapters() {
     const save = getSave();
@@ -50,6 +61,207 @@ export function createMetaModalsManager({ els, audio, createEl, getSave, startSe
   function getUnreadStoryCount() {
     const save = getSave();
     return getUnlockedStoryChapters().filter((ch) => !save.readStory?.[ch.id]).length;
+  }
+
+  function renderThreatTierBar(save) {
+    if (!els.threatTierBar) return;
+    els.threatTierBar.replaceChildren();
+
+    const unlockedMax = save.threatTierUnlocked || 1;
+    const selected = save.selectedThreatTier || 1;
+    const previewTier =
+      inspectedThreatTier && inspectedThreatTier >= 1 && inspectedThreatTier <= THREAT_TIER_DEFS.length
+        ? inspectedThreatTier
+        : selected;
+    const viewDef = getThreatTierDef(previewTier);
+    const isPreviewingLocked = previewTier > unlockedMax;
+
+    const head = createEl('div', 'threat-bar-head');
+    head.append(
+      createEl(
+        'strong',
+        'threat-bar-title',
+        `THREAT ASCENSION · ${viewDef.code}: ${viewDef.name}${isPreviewingLocked ? ' (LOCKED PREVIEW)' : ' (ACTIVE)'}`
+      ),
+      createEl(
+        'span',
+        'threat-bar-mods',
+        `ACTIVE: T${selected} · UNLOCKED: T1–T${unlockedMax}`
+      )
+    );
+
+    const pills = createEl('div', 'threat-tier-pills');
+    for (const def of THREAT_TIER_DEFS) {
+      const isUnlocked = def.tier <= unlockedMax;
+      const isSelected = def.tier === selected;
+      const isInspected = def.tier === previewTier;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `threat-pill${isSelected ? ' active' : ''}${isInspected && !isSelected ? ' inspecting' : ''}${isUnlocked ? '' : ' locked'}`;
+      btn.title = `${def.code} ${def.name} — ${def.summary}`;
+
+      const topSpan = createEl('span', 'threat-pill-code', isUnlocked ? def.code : `🔒 ${def.code}`);
+      const subSpan = createEl(
+        'span',
+        'threat-pill-sub',
+        `${def.gridW}×${def.gridH} · ${def.cashMult.toFixed(2)}×$`
+      );
+      btn.append(topSpan, subSpan);
+
+      btn.addEventListener('click', () => {
+        audio.unlock();
+        inspectedThreatTier = def.tier;
+        if (isUnlocked) {
+          const res = setSelectedThreatTier(save, def.tier);
+          if (!res.ok) return;
+          writeSave(save);
+          audio.playClick(true);
+        } else {
+          audio.playClick(false);
+        }
+        renderSectorMap();
+      });
+      pills.appendChild(btn);
+    }
+
+    // Ascension unlock CTA for next tier
+    if (unlockedMax < THREAT_TIER_DEFS.length) {
+      const nextDef = getThreatTierDef(unlockedMax + 1);
+      const secOk = hasClearedSector(save, nextDef.unlockReqSector);
+      const cashOk = (save.bankedCash || 0) >= nextDef.unlockCash;
+      const scrapOk = (save.salvageScrap || 0) >= nextDef.unlockScrap;
+      const coresOk = (save.relicCores || 0) >= nextDef.unlockCores;
+      const canAscend = secOk && cashOk && scrapOk && coresOk;
+
+      const ascBtn = document.createElement('button');
+      ascBtn.type = 'button';
+      ascBtn.className = 'upgrade-btn threat-ascend-btn btn-core';
+      ascBtn.disabled = !canAscend;
+      const costStr = `$${nextDef.unlockCash} + ${nextDef.unlockScrap}⚙ + ${nextDef.unlockCores}◆`;
+      ascBtn.textContent = !secOk
+        ? `ASCEND ${nextDef.code}: CLEAR S0${nextDef.unlockReqSector} (${costStr})`
+        : canAscend
+          ? `ASCEND TO ${nextDef.code} — ${costStr}`
+          : `ASCEND ${nextDef.code} (NEED ${costStr})`;
+      if (canAscend) {
+        ascBtn.addEventListener('click', () => {
+          audio.unlock();
+          const res = tryAscendThreatTier(save);
+          if (!res.ok) return;
+          inspectedThreatTier = res.tierDef.tier;
+          writeSave(save);
+          audio.playExtractSuccess();
+          showToast(`ASCENDED TO ${res.tierDef.code}: ${res.tierDef.name}!`, 3.4);
+          renderSectorMap();
+        });
+      }
+      pills.appendChild(ascBtn);
+    }
+
+    // 4-cell Threat Scaling Telemetry Strip (Map Size, AI Aggression, Loot Multipliers, Hostile Escalation)
+    const speedPct = Math.round((viewDef.aiSpeedMult - 1) * 100);
+    const hearPct = Math.round((viewDef.hearingMult - 1) * 100);
+    const persistPct = Math.round((viewDef.searchDurationMult - 1) * 100);
+    const bashPct = Math.round((viewDef.doorBashMult - 1) * 100);
+
+    const specGrid = createEl('div', 'threat-spec-grid');
+    const makeSpecCell = (lbl, val, sub, cls = '') => {
+      const cell = createEl('div', `threat-spec-cell${cls ? ` ${cls}` : ''}`);
+      cell.append(
+        createEl('span', 'threat-spec-lbl', lbl),
+        createEl('strong', 'threat-spec-val', val),
+        createEl('small', 'threat-spec-sub', sub)
+      );
+      return cell;
+    };
+
+    specGrid.append(
+      makeSpecCell(
+        'MAP DIMENSIONS',
+        `${viewDef.gridW} × ${viewDef.gridH} TILES`,
+        `${viewDef.roomMin}–${viewDef.roomMax} rooms · +${Math.round((viewDef.tier - 1) * 12)}% quota`
+      ),
+      makeSpecCell(
+        'AI AGGRESSION',
+        `+${speedPct}% SPD · +${hearPct}% HEAR`,
+        `+${persistPct}% hunt duration · +${bashPct}% door bash`,
+        viewDef.tier >= 3 ? 'is-danger' : ''
+      ),
+      makeSpecCell(
+        'LOOT MULTIPLIERS',
+        `${viewDef.cashMult.toFixed(2)}× $ · ${viewDef.scrapMult.toFixed(2)}× ⚙`,
+        viewDef.coreBonus > 0
+          ? `+${viewDef.coreBonus}◆ Bonus Cores · Early S01-S02 Cores ON`
+          : 'Baseline 1.00× · Repeatable Cores S03+ & Bosses',
+        'is-reward'
+      ),
+      makeSpecCell(
+        'HOSTILE ESCALATION',
+        viewDef.extraMonsters > 0 ? `+${viewDef.extraMonsters} EXTRA HOSTILE${viewDef.extraMonsters > 1 ? 'S' : ''}` : 'STANDARD ROSTER',
+        viewDef.requiredPylons > 1
+          ? `Boss requires ${viewDef.requiredPylons} Pylons · 2 Relic Slots`
+          : viewDef.tier >= 2
+            ? 'Unlocks 2nd Safe Room Relic Slot'
+            : '1 Boss Pylon · 1 Safe Room Relic Slot'
+      )
+    );
+
+    const summaryLine = createEl(
+      'div',
+      'threat-bar-summary',
+      isPreviewingLocked
+        ? `LOCKED TIER PREVIEW — Clear Sector 0${viewDef.unlockReqSector} and unlock sequentially ($${viewDef.unlockCash} + ${viewDef.unlockScrap}⚙ + ${viewDef.unlockCores}◆). Deploying still uses your active TIER ${selected}.`
+        : viewDef.summary
+    );
+    els.threatTierBar.append(head, pills, specGrid, summaryLine);
+  }
+
+  function renderDirectivesBar(save) {
+    if (!els.directivesBar) return;
+    els.directivesBar.replaceChildren();
+
+    const dirMods = computeDirectiveModifiers(save.activeDirectives || []);
+    const activeSet = new Set(dirMods.active);
+
+    const head = createEl('div', 'threat-bar-head');
+    head.append(
+      createEl('strong', 'threat-bar-title', `HAZARD DIRECTIVES (${dirMods.count}/${HAZARD_DIRECTIVE_DEFS.length} ACTIVE)`),
+      createEl(
+        'span',
+        'threat-bar-mods',
+        dirMods.count > 0
+          ? `BONUS: +${dirMods.cashBonusPct}% $ · +${dirMods.scrapBonusPct}% ⚙${dirMods.bonusCores > 0 ? ` · +${dirMods.bonusCores}◆ (S03+/T2+)` : ''}`
+          : 'OPT-IN RISK MODIFIERS FOR HIGHER PAYOUTS'
+      )
+    );
+
+    const grid = createEl('div', 'directives-grid');
+    for (const def of HAZARD_DIRECTIVE_DEFS) {
+      const on = activeSet.has(def.id);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `directive-chip${on ? ' active' : ''}`;
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btn.title = def.desc;
+
+      const top = createEl('div', 'directive-chip-top');
+      top.append(
+        createEl('strong', '', def.name),
+        createEl('span', 'directive-bonus', `+${def.cashBonusPct}%$ +${def.scrapBonusPct}%⚙${def.bonusCores > 0 ? ` +${def.bonusCores}◆` : ''}`)
+      );
+      btn.append(top, createEl('small', '', def.desc));
+
+      btn.addEventListener('click', () => {
+        audio.unlock();
+        toggleHazardDirective(save, def.id);
+        writeSave(save);
+        audio.playToggle(!on);
+        renderSectorMap();
+      });
+      grid.appendChild(btn);
+    }
+
+    els.directivesBar.append(head, grid);
   }
 
   function renderSectorMap() {
@@ -65,12 +277,45 @@ export function createMetaModalsManager({ els, audio, createEl, getSave, startSe
       totalStars += Math.min(3, save.sectorStars?.[String(def.sector)] || 0);
     }
     els.sectorStarsTotal.textContent = `${totalStars} / ${SECTOR_MAP_DEFS.length * 3} ★`;
+
+    renderThreatTierBar(save);
+    renderDirectivesBar(save);
+
+    const selectedTier = save.selectedThreatTier || 1;
+    const activeTierDef = getThreatTierDef(selectedTier);
+    const activeDirMods = computeDirectiveModifiers(save.activeDirectives || []);
+    const effectiveCashMult = activeTierDef.cashMult * activeDirMods.cashMult;
+    const effectiveScrapMult = activeTierDef.scrapMult * activeDirMods.scrapMult;
+
     els.sectorMapGrid.replaceChildren();
 
-    for (const def of SECTOR_MAP_DEFS) {
-      const unlocked = def.sector <= Math.max(1, save.bestSector || 1);
+    const cardsList = SECTOR_MAP_DEFS.slice();
+    if (hasClearedSector(save, 6)) {
+      const deepTarget = Math.max(7, save.bestSector || 7);
+      cardsList.push({
+        sector: deepTarget,
+        code: `S${String(deepTarget).padStart(2, '0')}+`,
+        name: 'ENDLESS ABYSS',
+        biome: deepTarget % 2 === 0 ? 'reactor' : 'subway',
+        threats: 'All Hostiles • Boss every 4th floor • High Scrap & Repeatable Relic Cores',
+        boss: deepTarget % 4 === 0,
+        endless: true,
+      });
+    }
+
+    for (const def of cardsList) {
+      const unlocked = def.endless || def.sector <= Math.max(1, save.bestSector || 1);
       const stars = Math.min(3, save.sectorStars?.[String(def.sector)] || 0);
-      const card = createEl('div', `sector-floor-card${def.boss ? ' boss' : ''}${unlocked ? '' : ' locked'}`);
+      const coreEligible = def.sector >= 3 || selectedTier >= 2 || Boolean(def.boss);
+      const firstCoreClaimed = Boolean(save.firstClearCores?.[String(def.sector)]);
+      const lowFarmWarn =
+        selectedTier === 1 && (save.bestSector || 1) >= def.sector + 2 && !def.endless;
+      const scaledQuota = Math.round((180 + (def.sector - 1) * 115) * (1 + (selectedTier - 1) * 0.12));
+
+      const card = createEl(
+        'div',
+        `sector-floor-card${def.boss ? ' boss' : ''}${def.endless ? ' endless' : ''}${unlocked ? '' : ' locked'}`
+      );
       card.style.setProperty('--sec-accent', biomeColors[def.biome] || '#f59e0b');
 
       const body = createEl('div');
@@ -81,19 +326,37 @@ export function createMetaModalsManager({ els, audio, createEl, getSave, startSe
       const title = createEl('span', 'upgrade-title', `${def.code} • ${def.name}`);
       if (def.boss) title.appendChild(createEl('span', 'boss-tag-pill', 'BOSS'));
       const starsSpan = createEl('span', 'sector-stars');
-      for (let i = 1; i <= 3; i++) {
-        if (i <= stars) starsSpan.appendChild(document.createTextNode('★'));
-        else starsSpan.appendChild(createEl('span', 'star-off', '★'));
+      if (def.endless) {
+        starsSpan.textContent = 'ENDLESS';
+      } else {
+        for (let i = 1; i <= 3; i++) {
+          if (i <= stars) starsSpan.appendChild(document.createTextNode('★'));
+          else starsSpan.appendChild(createEl('span', 'star-off', '★'));
+        }
       }
       top.append(title, starsSpan);
-      const desc = createEl('p', 'upgrade-desc', def.threats);
-      body.append(thumb, top, desc);
+
+      const scaleLine = createEl(
+        'div',
+        'sector-scale-line',
+        `${activeTierDef.gridW}×${activeTierDef.gridH} · QUOTA $${scaledQuota} · ${effectiveCashMult.toFixed(2)}×$ / ${effectiveScrapMult.toFixed(2)}×⚙`
+      );
+      const metaTag = coreEligible
+        ? `CORES: REPEATABLE ◆${activeTierDef.coreBonus > 0 ? ` (+${activeTierDef.coreBonus}◆ T${selectedTier})` : ''}`
+        : firstCoreClaimed
+          ? 'CORES: 1ST-CLEAR CLAIMED (SCRAP ⚙ ONLY)'
+          : 'CORES: 1ST-CLEAR +1◆ BONUS';
+      const econNote = lowFarmWarn ? `${metaTag} · 0.65× LOW-SECTOR $` : metaTag;
+      const desc = createEl('p', 'upgrade-desc', `${def.threats}`);
+      const econEl = createEl('div', `sector-econ-note${coreEligible ? ' is-core' : ''}`, econNote);
+      body.append(thumb, top, scaleLine, desc, econEl);
       card.appendChild(body);
+
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'upgrade-btn';
       if (unlocked) {
-        btn.textContent = `DEPLOY ${def.code}`;
+        btn.textContent = `DEPLOY ${def.code}${selectedTier > 1 ? ` · T${selectedTier}` : ''}`;
         btn.addEventListener('click', () => startSector(def.sector, false));
       } else {
         btn.textContent = `LOCKED (CLEAR S0${def.sector - 1})`;
@@ -268,8 +531,9 @@ export function createMetaModalsManager({ els, audio, createEl, getSave, startSe
 
     ctx.fillStyle = '#94a3b8';
     ctx.font = '700 13px Consolas, monospace';
+    const tierTxt = (report.threatTier || 1) > 1 ? ` · THREAT T${report.threatTier}` : '';
     ctx.fillText(
-      `${report.isDaily ? `DAILY SHIFT (${getDailyDateKey()})` : `SECTOR ${String(report.sector).padStart(2, '0')}`}  //  ${report.biome}`,
+      `${report.isDaily ? `DAILY SHIFT (${getDailyDateKey()})` : `SECTOR ${String(report.sector).padStart(2, '0')}`}${tierTxt}  //  ${report.biome}`,
       34,
       88
     );
@@ -282,7 +546,7 @@ export function createMetaModalsManager({ els, audio, createEl, getSave, startSe
     ctx.font = '700 20px Consolas, monospace';
     ctx.fillText(
       report.status === 'EXTRACTED'
-        ? `LOOT EXTRACTED: $${report.cash}`
+        ? `LOOT EXTRACTED: $${report.cash}${report.scrapEarned ? ` · +${report.scrapEarned}⚙` : ''}${report.coresEarned ? ` · +${report.coresEarned}◆` : ''}`
         : `UNEXTRACTED LOST: $${report.cash}`,
       34,
       210

@@ -36,6 +36,7 @@ import { createMetaModalsManager } from './metaModalsManager.js';
 import { createMinimapOverlay } from './minimap.js';
 import { createMissionsManager } from './missionsManager.js';
 import { createPerformanceMonitor } from './performanceMonitor.js';
+import { computeDeepShiftFloorPreview, getDeepShiftMultiplier } from './progressionSystems.js';
 import { GameRenderer } from './renderer.js';
 import { createRng, getDailyDateKey, getDailySeed } from './rng.js';
 import { createSafeRoomManager } from './safeRoomManager.js';
@@ -162,6 +163,7 @@ const btnStoryNext = document.getElementById('btnStoryNext');
 const btnStoryBackList = document.getElementById('btnStoryBackList');
 
 const titleBank = document.getElementById('titleBank');
+const titleScrap = document.getElementById('titleScrap');
 const titleCores = document.getElementById('titleCores');
 const titleBestPill = document.getElementById('titleBestPill');
 const titleRankPill = document.getElementById('titleRankPill');
@@ -169,6 +171,7 @@ const titleStreakPill = document.getElementById('titleStreakPill');
 const titleStats = document.getElementById('titleStats');
 const btnTitleMute = document.getElementById('btnTitleMute');
 const btnResumeRun = document.getElementById('btnResumeRun');
+const btnStartRun = document.getElementById('btnStartRun');
 const btnOpenSafeRoom = document.getElementById('btnOpenSafeRoom');
 const btnDailyRun = document.getElementById('btnDailyRun');
 const btnOpenCodex = document.getElementById('btnOpenCodex');
@@ -176,6 +179,7 @@ const btnOpenSettings = document.getElementById('btnOpenSettings');
 const btnTutorialRun = document.getElementById('btnTutorialRun');
 const safeRoomOverlay = document.getElementById('safeRoomOverlay');
 const safeRoomBank = document.getElementById('safeRoomBank');
+const safeRoomScrap = document.getElementById('safeRoomScrap');
 const safeRoomCores = document.getElementById('safeRoomCores');
 const safeRoomSubtitle = document.getElementById('safeRoomSubtitle');
 const safeRoomScrollBody = document.getElementById('safeRoomScrollBody');
@@ -187,6 +191,7 @@ const safeVaultPane = document.getElementById('safeVaultPane');
 const safeIntelPane = document.getElementById('safeIntelPane');
 const safeSpecimensPane = document.getElementById('safeSpecimensPane');
 const safeCustomizePane = document.getElementById('safeCustomizePane');
+const relicAugmentSlotsBar = document.getElementById('relicAugmentSlotsBar');
 const safeVaultGrid = document.getElementById('safeVaultGrid');
 const safeIntelGrid = document.getElementById('safeIntelGrid');
 const safeStoryStrip = document.getElementById('safeStoryStrip');
@@ -210,7 +215,14 @@ const btnOpenMissions = document.getElementById('btnOpenMissions');
 const missionBadge = document.getElementById('missionBadge');
 const missionsOverlay = document.getElementById('missionsOverlay');
 const missionsBank = document.getElementById('missionsBank');
+const missionsScrap = document.getElementById('missionsScrap');
 const missionsCores = document.getElementById('missionsCores');
+const tabOpsDaily = document.getElementById('tabOpsDaily');
+const tabOpsWeekly = document.getElementById('tabOpsWeekly');
+const tabOpsMastery = document.getElementById('tabOpsMastery');
+const opsDailyPane = document.getElementById('opsDailyPane');
+const opsWeeklyPane = document.getElementById('opsWeeklyPane');
+const opsMasteryPane = document.getElementById('opsMasteryPane');
 const missionsDateTag = document.getElementById('missionsDateTag');
 const missionsCountdown = document.getElementById('missionsCountdown');
 const missionsRerollChip = document.getElementById('missionsRerollChip');
@@ -219,30 +231,69 @@ const dailySweepBanner = document.getElementById('dailySweepBanner');
 const dailySweepProgressText = document.getElementById('dailySweepProgressText');
 const dailySweepBar = document.getElementById('dailySweepBar');
 const btnClaimDailySweep = document.getElementById('btnClaimDailySweep');
+const weeklyWeekTag = document.getElementById('weeklyWeekTag');
+const weeklyCountdown = document.getElementById('weeklyCountdown');
+const weeklyOpsGrid = document.getElementById('weeklyOpsGrid');
+const weeklySweepBanner = document.getElementById('weeklySweepBanner');
+const weeklySweepProgressText = document.getElementById('weeklySweepProgressText');
+const weeklySweepBar = document.getElementById('weeklySweepBar');
+const btnClaimWeeklySweep = document.getElementById('btnClaimWeeklySweep');
+const masteryGrid = document.getElementById('masteryGrid');
 const btnCloseMissions = document.getElementById('btnCloseMissions');
 const btnOpenSectorMap = document.getElementById('btnOpenSectorMap');
 const sectorMapOverlay = document.getElementById('sectorMapOverlay');
 const sectorStarsTotal = document.getElementById('sectorStarsTotal');
+const threatTierBar = document.getElementById('threatTierBar');
+const directivesBar = document.getElementById('directivesBar');
 const sectorMapGrid = document.getElementById('sectorMapGrid');
 const btnCloseSectorMap = document.getElementById('btnCloseSectorMap');
+
+const deepShiftOverlay = document.getElementById('deepShiftOverlay');
+const deepShiftTag = document.getElementById('deepShiftTag');
+const deepShiftRigChip = document.getElementById('deepShiftRigChip');
+const deepShiftTitle = document.getElementById('deepShiftTitle');
+const deepShiftSubtitle = document.getElementById('deepShiftSubtitle');
+const deepShiftPotGrid = document.getElementById('deepShiftPotGrid');
+const deepShiftNextCard = document.getElementById('deepShiftNextCard');
+const btnDeepBankExtract = document.getElementById('btnDeepBankExtract');
+const btnDeepDescend = document.getElementById('btnDeepDescend');
 
 const shopHeadline = document.getElementById('shopHeadline');
 const shopSubhead = document.getElementById('shopSubhead');
 const shopBank = document.getElementById('shopBank');
+const shopScrap = document.getElementById('shopScrap');
 const shopCores = document.getElementById('shopCores');
 const shopSummary = document.getElementById('shopSummary');
+const armoryDebriefStrip = document.getElementById('armoryDebriefStrip');
+const tabShopFeatured = document.getElementById('tabShopFeatured');
 const tabShopSuits = document.getElementById('tabShopSuits');
+const tabShopTalents = document.getElementById('tabShopTalents');
 const tabShopUpgrades = document.getElementById('tabShopUpgrades');
 const tabShopGear = document.getElementById('tabShopGear');
+const shopFeaturedPane = document.getElementById('shopFeaturedPane');
 const shopSuitsPane = document.getElementById('shopSuitsPane');
+const shopTalentsPane = document.getElementById('shopTalentsPane');
 const shopUpgradesPane = document.getElementById('shopUpgradesPane');
 const shopGearPane = document.getElementById('shopGearPane');
+const armoryFeaturedRoot = document.getElementById('armoryFeaturedRoot');
+const armoryTalentRoot = document.getElementById('armoryTalentRoot');
+const armoryRigsToolbar = document.getElementById('armoryRigsToolbar');
+const rigsSectionBlock = document.getElementById('rigsSectionBlock');
+const blueprintsSectionBlock = document.getElementById('blueprintsSectionBlock');
+const armoryUpgradeInspector = document.getElementById('armoryUpgradeInspector');
+const armoryMarketToolbar = document.getElementById('armoryMarketToolbar');
+const marketBlackSection = document.getElementById('marketBlackSection');
+const marketBundlesSection = document.getElementById('marketBundlesSection');
+const marketGearSection = document.getElementById('marketGearSection');
+const armoryGearSubfilters = document.getElementById('armoryGearSubfilters');
 const shopBeltBar = document.getElementById('shopBeltBar');
+const shopStashDeck = document.getElementById('shopStashDeck');
 const btnRerollMarket = document.getElementById('btnRerollMarket');
 const blackMarketGrid = document.getElementById('blackMarketGrid');
 const btnQuickRestock = document.getElementById('btnQuickRestock');
 const suitGrid = document.getElementById('suitGrid');
 const upgradeGrid = document.getElementById('upgradeGrid');
+const blueprintGrid = document.getElementById('blueprintGrid');
 const bundleGrid = document.getElementById('bundleGrid');
 const consumableGrid = document.getElementById('consumableGrid');
 const btnNextSector = document.getElementById('btnNextSector');
@@ -366,6 +417,8 @@ let currentSector = 1;
 let isDailyMode = false;
 let runState = null;
 let lastReport = null;
+let deepShiftState = null;
+let abortConfirmPending = false;
 let lastTs = performance.now();
 let autosaveTimer = 0;
 let settingsReturnTo = 'title';
@@ -678,6 +731,7 @@ function hideAllOverlays() {
   missionsOverlay.classList.add('hidden');
   stopMissionsCountdown();
   sectorMapOverlay.classList.add('hidden');
+  if (deepShiftOverlay) deepShiftOverlay.classList.add('hidden');
   if (storyOverlay) storyOverlay.classList.add('hidden');
   deathOverlay.classList.add('hidden');
   pauseOverlay.classList.add('hidden');
@@ -720,6 +774,23 @@ function syncBodyState() {
   document.body.dataset.state = stateName;
 }
 
+function isShiftAbandonRisky() {
+  if (!runState || currentSector <= 0) return false;
+  return Boolean(runState.leftLiftBay || (deepShiftState && deepShiftState.floors.length > 0));
+}
+
+function syncPauseAbortButton() {
+  abortConfirmPending = false;
+  if (!btnAbortRun) return;
+  const risky = isShiftAbandonRisky();
+  btnAbortRun.classList.toggle('is-risky-abort', risky);
+  btnAbortRun.textContent = risky
+    ? 'ABANDON SHIFT (LOSES BELT & STREAK)'
+    : currentSector === 0
+      ? 'EXIT TUTORIAL TO LOBBY'
+      : 'ABORT TO LOBBY (SAFE — LIFT BAY)';
+}
+
 function togglePause(forceState = null) {
   if (!runState || runState.phase !== 'PLAYING') return;
   runState.paused = forceState !== null ? forceState : !runState.paused;
@@ -727,6 +798,7 @@ function togglePause(forceState = null) {
   audio.setAmbient(!runState.paused);
   if (runState.paused) {
     audio.updateFlashlightStatic(null, 0.016);
+    syncPauseAbortButton();
   }
   if (runState.paused && currentSector > 0) {
     saveMidRun(serializeRunState(runState));
@@ -761,7 +833,14 @@ const missionsManager = createMissionsManager({
   els: {
     missionsOverlay,
     missionsBank,
+    missionsScrap,
     missionsCores,
+    tabOpsDaily,
+    tabOpsWeekly,
+    tabOpsMastery,
+    opsDailyPane,
+    opsWeeklyPane,
+    opsMasteryPane,
     missionsDateTag,
     missionsCountdown,
     missionsRerollChip,
@@ -770,6 +849,14 @@ const missionsManager = createMissionsManager({
     dailySweepProgressText,
     dailySweepBar,
     btnClaimDailySweep,
+    weeklyWeekTag,
+    weeklyCountdown,
+    weeklyOpsGrid,
+    weeklySweepBanner,
+    weeklySweepProgressText,
+    weeklySweepBar,
+    btnClaimWeeklySweep,
+    masteryGrid,
   },
   audio,
   createEl,
@@ -781,24 +868,43 @@ const shopManager = createShopManager({
   els: {
     shopOverlay,
     shopBank,
+    shopScrap,
     shopCores,
     btnShareExtract,
     shopHeadline,
     shopSubhead,
     shopSummary,
+    armoryDebriefStrip,
     btnNextSector,
+    tabShopFeatured,
     tabShopSuits,
+    tabShopTalents,
     tabShopUpgrades,
     tabShopGear,
+    shopFeaturedPane,
     shopSuitsPane,
+    shopTalentsPane,
     shopUpgradesPane,
     shopGearPane,
+    armoryFeaturedRoot,
+    armoryTalentRoot,
+    armoryRigsToolbar,
+    rigsSectionBlock,
+    blueprintsSectionBlock,
+    armoryUpgradeInspector,
+    armoryMarketToolbar,
+    marketBlackSection,
+    marketBundlesSection,
+    marketGearSection,
+    armoryGearSubfilters,
     shopBeltBar,
+    shopStashDeck,
     btnRerollMarket,
     blackMarketGrid,
     btnQuickRestock,
     suitGrid,
     upgradeGrid,
+    blueprintGrid,
     bundleGrid,
     consumableGrid,
   },
@@ -815,6 +921,8 @@ const shopManager = createShopManager({
 const metaModalsManager = createMetaModalsManager({
   els: {
     sectorStarsTotal,
+    threatTierBar,
+    directivesBar,
     sectorMapGrid,
     tabBestiary,
     tabAchievements,
@@ -867,6 +975,7 @@ const safeRoomManager = createSafeRoomManager({
   els: {
     safeRoomOverlay,
     safeRoomBank,
+    safeRoomScrap,
     safeRoomCores,
     safeRoomSubtitle,
     safeRoomScrollBody,
@@ -878,6 +987,7 @@ const safeRoomManager = createSafeRoomManager({
     safeIntelPane,
     safeSpecimensPane,
     safeCustomizePane,
+    relicAugmentSlotsBar,
     safeVaultGrid,
     safeIntelGrid,
     safeStoryStrip,
@@ -928,10 +1038,21 @@ const openGuideModal = (returnTo) => worldObjectsManager.openGuideModal(returnTo
 function refreshTitleUI() {
   ensureDailyMissions();
   titleBank.textContent = `$${save.bankedCash}`;
+  if (titleScrap) titleScrap.textContent = `${save.salvageScrap || 0}⚙`;
   if (titleCores) titleCores.textContent = `${save.relicCores || 0}◆`;
   setLabeledStrong(titleBestPill, 'BEST', `S${String(save.bestSector).padStart(2, '0')}`);
   setLabeledStrong(titleRankPill, 'RANK', getCareerRank(save.totalExtracts));
   setLabeledStrong(titleStreakPill, 'STREAK', String(save.streak || 0));
+
+  // Update Play CTA with active Threat Tier / Directives if configured
+  if (btnStartRun) {
+    const tTier = save.selectedThreatTier || 1;
+    const dirCount = Array.isArray(save.activeDirectives) ? save.activeDirectives.length : 0;
+    const mods = [];
+    if (tTier > 1) mods.push(`T${tTier}`);
+    if (dirCount > 0) mods.push(`${dirCount} DIR`);
+    btnStartRun.textContent = mods.length > 0 ? `PLAY SECTOR 01 · ${mods.join(' · ')}` : 'PLAY SECTOR 01';
+  }
 
   // Update Lobby Operator Showcase Card + Level & XP bar + Male/Female Instant Switcher
   const activeOp = SUIT_DEFS.find((s) => s.id === save.equippedSuit) || SUIT_DEFS[0];
@@ -950,7 +1071,7 @@ function refreshTitleUI() {
     btnTutorialRun.classList.toggle('dock-pulse', !save.tutorialDone);
   }
 
-  // Rotating Daily Quests claimable badge & live tile summary
+  // Operations claimable badge (Daily + Weekly + Mastery)
   const claimable = getClaimableMissionCount();
   if (missionBadge) {
     missionBadge.textContent = String(claimable);
@@ -964,7 +1085,7 @@ function refreshTitleUI() {
       sub.textContent =
         claimable > 0
           ? `${claimable} Reward${claimable > 1 ? 's' : ''} Ready to Claim!`
-          : `${doneQ}/${activeQ.length} Daily Quests • +$${DAILY_SWEEP_BONUS.reward} Bonus`;
+          : `Daily ${doneQ}/${activeQ.length} · Weekly & Mastery`;
     }
   }
 
@@ -1012,14 +1133,25 @@ function playTransition(cfg) {
   }, 900);
 }
 
-function startSector(sectorNum, daily = false) {
+function startSector(sectorNum, daily = false, options = {}) {
   audio.unlock();
   audio.setAmbient(true);
   clearMidRun();
+  if (!options.deepChain) {
+    deepShiftState = null;
+  }
   currentSector = sectorNum;
   isDailyMode = daily;
   const rng = daily ? createRng(getDailySeed()) : Math.random;
-  const cfg = getSectorConfig(currentSector, daily, rng);
+  const isStandard = sectorNum > 0 && !daily;
+  const threatTier = isStandard ? save.selectedThreatTier || 1 : 1;
+  const directives = isStandard ? save.activeDirectives || [] : [];
+  const deepFloor = options.deepChain && deepShiftState ? deepShiftState.floorIndex : 1;
+  const cfg = getSectorConfig(currentSector, daily, rng, {
+    threatTier,
+    directives,
+    deepFloor,
+  });
   cfg.collectedDocuments = save.recoveredDocuments || {};
   const stats = getPlayerStats(save);
   const suitId = save.equippedSuit || 'scavenger';
@@ -1035,6 +1167,28 @@ function startSector(sectorNum, daily = false) {
       : save.inventory;
   runState = createRunState(map, cfg, stats, startInv, rng);
   runState.suitId = suitId;
+
+  // Carry over Deep Shift continuity (partial Rig Shield & Battery restoration, no duplicated shiftBonus)
+  if (options.deepChain && options.carryState) {
+    const cs = options.carryState;
+    const shieldGain = stats.deepShiftFullShield ? 2 : 1;
+    const batGain = stats.deepShiftFullShield ? 50 : 35;
+    runState.player.hp = Math.min(runState.player.maxHp, Math.max(1, (cs.hp || 1) + shieldGain));
+    runState.player.battery = Math.min(100, Math.max(25, (cs.battery || 25) + batGain));
+    // Replace freshly-granted shiftBonus with whatever remained from previous floor so chaining can't farm free items
+    if (cs.shiftBonus) {
+      const prevBonus = cs.shiftBonus;
+      const newBonus = runState.player.shiftBonus || {};
+      for (const id of Object.keys(newBonus)) {
+        const diff = (newBonus[id] || 0) - (prevBonus[id] || 0);
+        if (diff > 0) {
+          runState.player.inventory[id] = Math.max(0, (runState.player.inventory[id] || 0) - diff);
+        }
+      }
+      runState.player.shiftBonus = { ...prevBonus };
+    }
+  }
+
   resetRenderInterpolation(runState);
   simLoop.reset();
   autosaveTimer = 0;
@@ -1050,18 +1204,23 @@ function startSector(sectorNum, daily = false) {
   });
   syncSettingsLabels();
   syncBodyState();
-  pauseContractLine.textContent = `${cfg.sector === 0 ? 'TUTORIAL' : `S${String(cfg.sector).padStart(2, '0')}`} • ${cfg.contract.name}`;
+  const tierPart = threatTier > 1 ? ` · T${threatTier}` : '';
+  const chainPart = deepFloor > 1 ? ` · DS F${deepFloor}` : '';
+  pauseContractLine.textContent = `${cfg.sector === 0 ? 'TUTORIAL' : `S${String(cfg.sector).padStart(2, '0')}`}${tierPart}${chainPart} • ${cfg.contract.name}`;
   audio.playElevatorDescent();
   playTransition(cfg);
 
   if (currentSector !== 0) {
     const cTag = cfg.contract.id !== 'standard' ? ` • ${cfg.contract.name}` : '';
+    const dTag = deepFloor > 1 ? ` • DEEP SHIFT F${deepFloor} (${getDeepShiftMultiplier(deepFloor).toFixed(2)}×)` : '';
     showToast(
-      `${cfg.isDaily ? 'DAILY SHIFT' : `SECTOR ${String(currentSector).padStart(2, '0')}`} (${cfg.biome.name}) — Quota $${cfg.quota}${cTag}`,
+      `${cfg.isDaily ? 'DAILY SHIFT' : `SECTOR ${String(currentSector).padStart(2, '0')}`} (${cfg.biome.name}) — Quota $${cfg.quota}${cTag}${dTag}`,
       3.4
     );
     if (cfg.isBossSector) {
       showRadioCallout('HQ: CRITICAL — APEX WARDEN DETECTED ON THIS FLOOR!', 4.8, 'vo_boss');
+    } else if (deepFloor > 1) {
+      showRadioCallout(`HQ: DEEP SHIFT FLOOR ${deepFloor} — UNBANKED POT AT RISK!`, 4.2, 'vo_deploy');
     } else {
       showRadioCallout('HQ: OPERATOR DEPLOYED — MEET SALVAGE QUOTA & STAY QUIET.', 4.0, 'vo_deploy');
     }
@@ -1074,9 +1233,14 @@ function resumeSavedShift() {
   if (!snap) return;
   audio.unlock();
   audio.setAmbient(true);
+  deepShiftState = null;
   currentSector = snap.sector || 1;
   isDailyMode = Boolean(snap.isDaily);
-  const cfg = getSectorConfig(currentSector, isDailyMode);
+  const cfg = getSectorConfig(currentSector, isDailyMode, Math.random, {
+    threatTier: snap.threatTier || 1,
+    directives: snap.directives || [],
+    deepFloor: snap.deepFloor || 1,
+  });
   if (snap.contractId && SHIFT_CONTRACTS[snap.contractId]) {
     cfg.contract = SHIFT_CONTRACTS[snap.contractId];
   }
@@ -1137,17 +1301,17 @@ function evaluateAchievements(earned, prevSector) {
   const newlyUnlocked = [];
   const checks = {
     first_extract: save.totalExtracts >= 1,
-    ghost_shift: prevSector > 0 && runState.stalkerAlerts === 0,
-    vault_breaker: Boolean(runState.player.usedVault),
-    close_shave: (runState.closeCalls || 0) >= 3,
+    ghost_shift: prevSector > 0 && (runState?.stalkerAlerts ?? 1) === 0,
+    vault_breaker: Boolean(runState?.player?.usedVault),
+    close_shave: (runState?.closeCalls || 0) >= 3,
     trap_master: (save.stats.trapsDisarmed || 0) >= 3,
     deep_diver: currentSector >= 6 || save.bestSector >= 6,
-    rich_haul: runState.player.bagValue >= 420 || earned >= 420,
+    rich_haul: (runState?.player?.bagValue || 0) >= 420 || earned >= 420,
     daily_survivor: isDailyMode || Boolean(save.dailyBest?.extracted),
     husk_tamer: prevSector >= 2,
     streak_3: (save.bestStreak || 0) >= 3,
     cctv_hacker: (save.stats.terminalsHacked || 0) >= 2,
-    keycard_pro: Boolean(runState.player.usedKeycardVault),
+    keycard_pro: Boolean(runState?.player?.usedKeycardVault),
   };
   for (const a of ACHIEVEMENT_DEFS) {
     if (!save.achievements[a.id] && checks[a.id]) {
@@ -1184,7 +1348,10 @@ function handleEvents(events) {
     else if (ev.type === 'door_bang') audio.playDoorBang(ev.pan, ev.distFactor, ev.occluded);
     else if (ev.type === 'breaker') {
       audio.playBreaker();
-      if (currentSector > 0) advanceMissions({ vaults: 1 });
+      if (currentSector > 0) {
+        advanceMissions({ vaults: 1 });
+        missionsManager.advanceWeeklyAndMastery({ weekly: { vault: 1 } });
+      }
     }
     else if (ev.type === 'emp') {
       audio.playEmp();
@@ -1198,7 +1365,10 @@ function handleEvents(events) {
       audio.playCctvHack();
       markWorldObjectDiscovered('cctv_terminal');
       if (runState) renderer.addFloatingText(runState.player.x, runState.player.y, 'CCTV HACKED!', '#38bdf8');
-      if (currentSector > 0) advanceMissions({ tech: 1 });
+      if (currentSector > 0) {
+        advanceMissions({ tech: 1 });
+        missionsManager.advanceWeeklyAndMastery({ mastery: { tech_actions: 1 } });
+      }
     }
     else if (ev.type === 'trap_snap') {
       audio.playTrapSnap(ev.pan, ev.distFactor);
@@ -1209,7 +1379,10 @@ function handleEvents(events) {
       markWorldObjectDiscovered('shock_trap');
       vibrate(15);
       if (runState) renderer.addFloatingText(runState.player.x, runState.player.y, `+$${runState.stats?.trapScrapBonus || 45} SCRAP`, '#4ade80');
-      if (currentSector > 0) advanceMissions({ tech: 1 });
+      if (currentSector > 0) {
+        advanceMissions({ tech: 1 });
+        missionsManager.advanceWeeklyAndMastery({ weekly: { disarm: 1 }, mastery: { tech_actions: 1 } });
+      }
     } else if (ev.type === 'smoke_hiss') {
       audio.playSmokeHiss();
       if (runState) renderer.addFloatingText(runState.player.x, runState.player.y, 'SMOKE SCREEN', '#cbd5e1');
@@ -1220,7 +1393,10 @@ function handleEvents(events) {
       audio.playKeycardBeep();
       markWorldObjectDiscovered('keycard_vault');
       if (runState) renderer.addFloatingText(runState.player.x, runState.player.y, 'KEYCARD!', '#fbbf24');
-      if (ev.vaultUnlock && currentSector > 0) advanceMissions({ vaults: 1 });
+      if (ev.vaultUnlock && currentSector > 0) {
+        advanceMissions({ vaults: 1 });
+        missionsManager.advanceWeeklyAndMastery({ weekly: { vault: 1 } });
+      }
     }
     else if (ev.type === 'beam_mode') audio.playBeamMode(ev.mode);
     else if (ev.type === 'watcher_static') audio.playWatcherStatic(ev.intensity);
@@ -1373,6 +1549,9 @@ function handleEvents(events) {
     } else if (ev.type === 'secret_breached') {
       audio.playDoorBang(0, 0.9, false);
       vibrate([35, 25, 45]);
+      if (currentSector > 0) {
+        missionsManager.advanceWeeklyAndMastery({ mastery: { tech_actions: 1 } });
+      }
       if (runState) {
         renderer.addFloatingText(runState.player.x, runState.player.y - 10, 'SECRET BREACHED!', '#fbbf24');
       }
@@ -1435,7 +1614,6 @@ function handleEvents(events) {
     } else if (ev.type === 'extracted') {
       audio.playExtractSuccess();
       setTimeout(() => audio.playVoiceover('vo_extract'), 450);
-      audio.setLobbyMusic(true);
       vibrate([40, 40, 90]);
       clearMidRun();
       const prevSector = currentSector;
@@ -1451,6 +1629,7 @@ function handleEvents(events) {
         rareEncounterBounty += Number(entry?.bounty ?? spec?.bounty ?? 0);
       }
       const obj = runState.facilityObjective;
+      const effectiveFloor = deepShiftState ? deepShiftState.floorIndex : 1;
       const rewards = calculateExtractionRewards({
         baseBag: runState.player.bagValue,
         sectorConfig: cfg,
@@ -1459,170 +1638,94 @@ function handleEvents(events) {
         usedVault: Boolean(runState.player.usedVault),
         hp: runState.player.hp ?? 2,
         maxHp: runState.player.maxHp ?? 2,
-        prevStreak: save.streak || 0,
+        prevStreak: (save.streak || 0) + (deepShiftState ? deepShiftState.floors.length : 0),
         objectiveCompleted: Boolean(obj?.completed),
         objectiveRewardCash: obj?.rewardCash || 0,
         objectiveRewardCores: obj?.rewardCores || 0,
         rareEncounterBounty,
         bossLockdownBroken: Boolean(cfg.isBossSector && !runState.bossLockdown?.active),
-        activeBountyContract: prevSector > 0 ? save.activeBountyContract : null,
+        activeBountyContract: prevSector > 0 && effectiveFloor === 1 ? save.activeBountyContract : null,
+        disarmCount: runState.player.disarmCount || 0,
+        hackCount: runState.player.hackCount || 0,
+        secretsBreached: runState.secretsBreached || 0,
+        threatTier: cfg.threatTier || 1,
+        activeDirectives: cfg.directives || [],
+        deepFloor: effectiveFloor,
+        bestSector: save.bestSector || 1,
+        firstClearCores: save.firstClearCores || {},
+        playerStats: runState.stats,
       });
-      const {
-        baseBag,
-        surplus,
-        surplusBonus,
-        overQuotaTier,
-        overQuotaLabel,
-        contractBonus,
-        contractName,
-        wagerResult,
-        wagerBonusCash,
-        streakBonus,
-        closeCallBonus,
-        objectiveBonus,
-        rareBonus,
-        bossBounty,
-        totalCash: earned,
-        earnedStars,
-        coresEarned,
-        xpGain,
-      } = rewards;
-      if (prevSector > 0) {
-        save.streak = rewards.newStreak;
-        save.bestStreak = Math.max(save.bestStreak || 0, save.streak);
-        const prevStars = save.sectorStars?.[String(prevSector)] || 0;
-        if (!save.sectorStars) save.sectorStars = {};
-        save.sectorStars[String(prevSector)] = Math.max(prevStars, earnedStars);
 
-        // Unlock matching Sector Story Chapter on first clear!
-        if (!save.clearedSectors) save.clearedSectors = {};
-        const wasCleared = Boolean(save.clearedSectors[String(prevSector)]);
-        save.clearedSectors[String(prevSector)] = true;
-        if (!wasCleared) {
-          const unlockedCh = STORY_CHAPTER_DEFS.find((c) => c.reqSector === prevSector);
-          if (unlockedCh) {
-            showToast(`NEW STORY FILE UNLOCKED: ${unlockedCh.code} — ${unlockedCh.title}!`, 4.6);
-          }
-        }
-
-        // Resolve active High-Stakes Bounty Wager & rotate Black Market stock for next shift
-        if (wagerResult?.active) {
-          if (wagerResult.won) {
-            showToast(
-              `BOUNTY WAGER WON! +$${wagerResult.cashWon} & +${wagerResult.coresWon}◆`,
-              4.2
-            );
-          } else {
-            showToast(
-              `Bounty Wager missed (${wagerResult.contract?.shortRule || 'condition not met'}).`,
-              3.4
-            );
-          }
-        }
-        save.activeBountyContract = null;
-        advanceBlackMarketAfterShift(save);
-      }
-      save.relicCores = (save.relicCores || 0) + coresEarned;
-
-      // Persist Safe Room collections: Rare Relics, Field Documents, Rare Encounters & Career Counters
-      if (!save.recoveredRelics) save.recoveredRelics = {};
-      for (const relicId of runState.collectedRelics || []) {
-        save.recoveredRelics[relicId] = (save.recoveredRelics[relicId] || 0) + 1;
-      }
-      if (!save.recoveredDocuments) save.recoveredDocuments = {};
-      for (const docId of runState.collectedDocuments || []) {
-        save.recoveredDocuments[docId] = true;
-      }
-      if (!save.rareEncounters) save.rareEncounters = {};
-      for (const vid of encounteredRareIds) {
-        if (!save.rareEncounters[vid]) save.rareEncounters[vid] = { seen: 0, survived: 0 };
-        save.rareEncounters[vid].seen += 1;
-        save.rareEncounters[vid].survived += 1;
-      }
-      if (obj?.completed) {
-        save.stats.objectivesCompleted = (save.stats.objectivesCompleted || 0) + 1;
-      }
-      save.stats.secretsFound = (save.stats.secretsFound || 0) + (runState.secretsBreached || 0);
-      save.stats.bossPylonsUsed = (save.stats.bossPylonsUsed || 0) + (runState.pylonsDischargedCount || 0);
-
-      const suitKey = runState.suitId || save.equippedSuit || 'scavenger';
-      if (!save.operatorXp) save.operatorXp = {};
-      const oldLv = getOperatorLevelInfo(save.operatorXp[suitKey] || 0).level;
-      save.operatorXp[suitKey] = (save.operatorXp[suitKey] || 0) + xpGain;
-      const newLv = getOperatorLevelInfo(save.operatorXp[suitKey]).level;
-      if (newLv > oldLv) {
-        showToast(`OPERATOR LEVEL UP! LV.${newLv} (+Speed, Stealth & Battery)`, 4.2);
-      }
-
-      lastReport = {
-        status: 'EXTRACTED',
-        sector: prevSector,
-        biome: cfg.biome.name,
-        contractName,
-        baseBag,
-        surplusBonus,
-        overQuotaTier,
-        overQuotaLabel,
-        contractBonus,
-        wagerResult,
-        wagerBonusCash,
-        streakBonus,
-        closeCallBonus,
-        objectiveBonus,
-        rareBonus,
-        bossBounty,
-        coresEarned,
-        earnedStars,
-        xpGain,
+      const floorRecord = {
+        prevSector,
+        cfg,
+        rewards,
         isDaily: isDailyMode,
-        cash: earned,
-        closeCalls: runState.closeCalls,
+        suitKey: runState.suitId || save.equippedSuit || 'scavenger',
+        stalkerAlerts: runState.stalkerAlerts || 0,
+        closeCalls: runState.closeCalls || 0,
+        usedVault: Boolean(runState.player.usedVault),
+        usedKeycardVault: Boolean(runState.player.usedKeycardVault),
+        hp: runState.player.hp ?? 2,
+        maxHp: runState.player.maxHp ?? 2,
+        objectiveCompleted: Boolean(obj?.completed),
+        disarmCount: runState.player.disarmCount || 0,
+        hackCount: runState.player.hackCount || 0,
+        secretsBreached: runState.secretsBreached || 0,
+        pylonsDischargedCount: runState.pylonsDischargedCount || 0,
+        collectedRelics: Array.from(runState.collectedRelics || []),
+        collectedDocuments: Array.from(runState.collectedDocuments || []),
+        encounteredRareIds,
       };
-      save.bankedCash += earned;
-      save.totalExtracts += 1;
-      save.stats.trapsDisarmed = (save.stats.trapsDisarmed || 0) + (runState.player.disarmCount || 0);
-      save.stats.terminalsHacked = (save.stats.terminalsHacked || 0) + (runState.player.hackCount || 0);
-      if (runState.player.usedVault) {
-        save.stats.vaultsOpened = (save.stats.vaultsOpened || 0) + 1;
-        markWorldObjectDiscovered('keycard_vault');
-      }
-      save.stats.closeCalls = (save.stats.closeCalls || 0) + (runState.closeCalls || 0);
-      if (prevSector > 0) {
-        advanceMissions({
-          extracts: 1,
-          bagValue: baseBag,
-          ghostExtracts: runState.stalkerAlerts === 0 ? 1 : 0,
-          flawlessExtracts: (runState.player.hp ?? 2) >= (runState.player.maxHp ?? 2) ? 1 : 0,
-          overQuotaExtracts: surplus >= 100 ? 1 : 0,
-          dailyExtracts: isDailyMode ? 1 : 0,
-        });
-      }
       recordSeenBestiary();
 
-      if (prevSector === 0) {
-        save.tutorialDone = true;
-        markWorldObjectDiscovered('cctv_terminal');
-        markWorldObjectDiscovered('steam_vent_glass');
-        currentSector = 1;
-      } else if (isDailyMode) {
-        const today = getDailyDateKey();
-        if (save.dailyBest.dateKey !== today || earned > save.dailyBest.score) {
-          save.dailyBest = { dateKey: today, score: earned, extracted: true };
-        }
-        currentSector = 1;
-        isDailyMode = false;
+      if (prevSector === 0 || isDailyMode) {
+        audio.setLobbyMusic(true);
+        finalizeExtractionBatch([floorRecord]);
       } else {
-        currentSector += 1;
-        if (currentSector > save.bestSector) save.bestSector = currentSector;
+        // Multi-Floor Deep Shift Push-Your-Luck Lift Decision!
+        if (!deepShiftState) {
+          deepShiftState = {
+            floorIndex: 1,
+            floors: [],
+            unbankedCash: 0,
+            unbankedScrap: 0,
+            unbankedCores: 0,
+            carryState: null,
+          };
+        }
+        deepShiftState.floors.push(floorRecord);
+        deepShiftState.unbankedCash += rewards.totalCash;
+        deepShiftState.unbankedScrap += rewards.scrapEarned;
+        deepShiftState.unbankedCores += rewards.coresEarned;
+        deepShiftState.carryState = {
+          hp: runState.player.hp ?? 2,
+          maxHp: runState.player.maxHp ?? 2,
+          battery: runState.player.battery ?? 50,
+          shiftBonus: { ...(runState.player.shiftBonus || {}) },
+          fullShieldTalent: Boolean(runState.stats?.deepShiftFullShield),
+        };
+        openDeepShiftDecisionModal();
       }
-      evaluateAchievements(earned, prevSector);
-      writeSave(save);
-      renderShop('EXTRACTED');
-      syncBodyState();
     } else if (ev.type === 'dead') {
       clearMidRun();
+      const lostDeepPot =
+        deepShiftState && deepShiftState.floors.length > 0
+          ? {
+              floors: deepShiftState.floors.length,
+              cash: deepShiftState.unbankedCash,
+              scrap: deepShiftState.unbankedScrap,
+              cores: deepShiftState.unbankedCores,
+            }
+          : null;
+      deepShiftState = null;
+
       save.streak = 0;
-      const stakes = resolveDeathLoadoutStakes(save, currentSector === 0);
+      const stakes = resolveDeathLoadoutStakes(save, currentSector === 0, {
+        sector: currentSector,
+        threatTier: runState?.sectorConfig?.threatTier || 1,
+        abandoned: false,
+      });
       if (currentSector > 0) {
         advanceBlackMarketAfterShift(save);
       }
@@ -1644,13 +1747,21 @@ function handleEvents(events) {
         save.bestiary[killerType].deaths = (save.bestiary[killerType].deaths || 0) + 1;
       }
       const stakesNotes = [];
+      if (lostDeepPot) {
+        stakesNotes.push(
+          `Lost unbanked ${lostDeepPot.floors}-floor Deep Shift pot ($${lostDeepPot.cash}, ${lostDeepPot.scrap}⚙, ${lostDeepPot.cores}◆).`
+        );
+      }
       if (stakes.insuredSaved) {
         stakesNotes.push(`Rig Insurance drone recovered ${stakes.preservedCount} belt item(s).`);
       } else if (stakes.lostCount > 0) {
-        stakesNotes.push(`${stakes.lostCount} uninsured belt item(s) lost on KIA.`);
+        stakesNotes.push(`${stakes.lostCount} uninsured belt item(s) lost on KIA (Safe Room Stash intact).`);
       }
       if (stakes.wagerForfeited) {
         stakesNotes.push(`High-Stakes Wager (${stakes.wagerForfeited.name}) forfeited.`);
+      }
+      if (stakes.pityScrap > 0) {
+        stakesNotes.push(`Recovered +${stakes.pityScrap}⚙ Salvage Scrap from rig telemetry.`);
       }
       if (runState && stakesNotes.length > 0) {
         const baseReason =
@@ -1669,6 +1780,309 @@ function handleEvents(events) {
       showDeathScreen();
     }
   }
+}
+
+function openDeepShiftDecisionModal() {
+  if (!deepShiftState || !deepShiftOverlay) {
+    if (deepShiftState) finalizeExtractionBatch(deepShiftState.floors);
+    return;
+  }
+  audio.setAmbient(false);
+  setGameplayChromeVisible(false);
+  hideAllOverlays();
+
+  const lastFloor = deepShiftState.floors[deepShiftState.floors.length - 1];
+  const cs = deepShiftState.carryState || {};
+  const preview = computeDeepShiftFloorPreview({
+    currentFloorIndex: deepShiftState.floorIndex,
+    currentSector: lastFloor.prevSector,
+    threatTier: lastFloor.cfg.threatTier || 1,
+    unbankedCash: deepShiftState.unbankedCash,
+    unbankedScrap: deepShiftState.unbankedScrap,
+    unbankedCores: deepShiftState.unbankedCores,
+    fullShieldTalent: Boolean(cs.fullShieldTalent),
+  });
+
+  if (deepShiftTag) {
+    deepShiftTag.textContent = `FLOOR ${String(preview.currentFloorIndex).padStart(2, '0')} CLEARED · ${preview.currentMult.toFixed(2)}× CHAIN`;
+  }
+  if (deepShiftRigChip) {
+    deepShiftRigChip.textContent = `RIG ${cs.hp || 1}/${cs.maxHp || 2} · BAT ${Math.round(cs.battery || 0)}%`;
+  }
+  if (deepShiftTitle) {
+    deepShiftTitle.textContent = `SECTOR ${String(lastFloor.prevSector).padStart(2, '0')} LIFT SECURED`;
+  }
+  if (deepShiftSubtitle) {
+    deepShiftSubtitle.textContent =
+      preview.currentFloorIndex === 1
+        ? 'Bank your haul safely to the Armory, or stay in the lift and descend straight into the next sector for a 1.35× Deep Shift multiplier!'
+        : `You are ${preview.currentFloorIndex} floors deep! Bank everything now, or gamble the entire unbanked pot on Floor ${preview.nextFloorIndex} (${preview.nextMult.toFixed(2)}×).`;
+  }
+  if (deepShiftPotGrid) {
+    deepShiftPotGrid.replaceChildren(
+      createEl('div', 'deep-pot-cell', null),
+      createEl('div', 'deep-pot-cell', null),
+      createEl('div', 'deep-pot-cell', null)
+    );
+    const cells = deepShiftPotGrid.children;
+    cells[0].append(createEl('span', '', 'UNBANKED CREDITS'), createEl('strong', '', `$${preview.unbankedCash}`));
+    cells[1].append(createEl('span', '', 'UNBANKED SCRAP'), createEl('strong', 'scrap-val', `${preview.unbankedScrap}⚙`));
+    cells[2].append(createEl('span', '', 'UNBANKED CORES'), createEl('strong', 'core-val', `${preview.unbankedCores}◆`));
+  }
+  if (deepShiftNextCard) {
+    deepShiftNextCard.replaceChildren();
+    const coreTxt = preview.bonusCoreNext > 0 ? ` +${preview.bonusCoreNext}◆ Chain Core` : '';
+    deepShiftNextCard.append(
+      createEl(
+        'strong',
+        '',
+        `NEXT DESCENT: SECTOR ${String(preview.nextSector).padStart(2, '0')} · ${preview.nextMult.toFixed(2)}× PAYOUT${coreTxt}`
+      ),
+      createEl(
+        'p',
+        'upgrade-desc',
+        `Lift restores +${preview.shieldRecovery} Rig Shield & +${preview.batteryRecoveryPct}% Battery. Remaining Belt carries over. Dying forfeits the ENTIRE unbanked pot above!`
+      )
+    );
+  }
+  if (btnDeepBankExtract) {
+    btnDeepBankExtract.textContent = `BANK $${preview.unbankedCash} + ${preview.unbankedScrap}⚙ + ${preview.unbankedCores}◆ & EXTRACT`;
+  }
+  if (btnDeepDescend) {
+    btnDeepDescend.textContent = `DESCEND TO S${String(preview.nextSector).padStart(2, '0')} (${preview.nextMult.toFixed(2)}×)`;
+  }
+
+  deepShiftOverlay.classList.remove('hidden');
+  syncBodyState();
+}
+
+function finalizeExtractionBatch(floors) {
+  if (!Array.isArray(floors) || floors.length === 0) return;
+  deepShiftState = null;
+
+  let totalCash = 0;
+  let totalScrap = 0;
+  let totalCores = 0;
+  let totalBaseBag = 0;
+  let totalSurplusBonus = 0;
+  let totalContractBonus = 0;
+  let totalWagerBonusCash = 0;
+  let totalStreakBonus = 0;
+  let totalCloseCallBonus = 0;
+  let totalObjectiveBonus = 0;
+  let totalRareBonus = 0;
+  let totalBossBounty = 0;
+  let totalCloseCalls = 0;
+  let totalXp = 0;
+  let anyFirstClearCore = false;
+  let anyFarmingPenalty = false;
+  let lastWagerResult = null;
+
+  const firstFloor = floors[0];
+  const lastFloor = floors[floors.length - 1];
+  const suitKey = lastFloor.suitKey || save.equippedSuit || 'scavenger';
+  if (!save.operatorXp) save.operatorXp = {};
+  const oldLv = getOperatorLevelInfo(save.operatorXp[suitKey] || 0).level;
+
+  let weeklyGhost = 0;
+  let weeklyObjectives = 0;
+  let weeklyDirectiveExtracts = 0;
+  let masteryHighThreat = 0;
+  let masteryApexFeats = 0;
+
+  for (const fl of floors) {
+    const { prevSector, cfg, rewards } = fl;
+    totalCash += rewards.totalCash;
+    totalScrap += rewards.scrapEarned || 0;
+    totalCores += rewards.coresEarned || 0;
+    totalBaseBag += rewards.baseBag;
+    totalSurplusBonus += rewards.surplusBonus || 0;
+    totalContractBonus += rewards.contractBonus || 0;
+    totalWagerBonusCash += rewards.wagerBonusCash || 0;
+    totalStreakBonus += rewards.streakBonus || 0;
+    totalCloseCallBonus += rewards.closeCallBonus || 0;
+    totalObjectiveBonus += rewards.objectiveBonus || 0;
+    totalRareBonus += rewards.rareBonus || 0;
+    totalBossBounty += rewards.bossBounty || 0;
+    totalCloseCalls += fl.closeCalls || 0;
+    totalXp += rewards.xpGain || 0;
+    if (rewards.firstClearCoreAwarded) anyFirstClearCore = true;
+    if (rewards.farmingPenaltyApplied) anyFarmingPenalty = true;
+    if (rewards.wagerResult?.active) lastWagerResult = rewards.wagerResult;
+
+    if (prevSector > 0) {
+      save.streak = (save.streak || 0) + 1;
+      save.bestStreak = Math.max(save.bestStreak || 0, save.streak);
+      const prevStars = save.sectorStars?.[String(prevSector)] || 0;
+      if (!save.sectorStars) save.sectorStars = {};
+      save.sectorStars[String(prevSector)] = Math.max(prevStars, rewards.earnedStars);
+
+      if (!save.clearedSectors) save.clearedSectors = {};
+      const wasCleared = Boolean(save.clearedSectors[String(prevSector)]);
+      save.clearedSectors[String(prevSector)] = true;
+      if (!wasCleared) {
+        const unlockedCh = STORY_CHAPTER_DEFS.find((c) => c.reqSector === prevSector);
+        if (unlockedCh) {
+          showToast(`NEW STORY FILE UNLOCKED: ${unlockedCh.code} — ${unlockedCh.title}!`, 4.6);
+        }
+      }
+      if (rewards.firstClearCoreAwarded) {
+        if (!save.firstClearCores) save.firstClearCores = {};
+        save.firstClearCores[String(prevSector)] = true;
+      }
+
+      if (rewards.wagerResult?.active) {
+        if (rewards.wagerResult.won) {
+          const cTxt = rewards.wagerResult.coresWon > 0 ? ` & +${rewards.wagerResult.coresWon}◆` : '';
+          showToast(
+            `BOUNTY WAGER WON! +$${rewards.wagerResult.cashWon}, +${rewards.wagerResult.scrapWon}⚙${cTxt}`,
+            4.2
+          );
+        } else {
+          showToast(
+            `Bounty Wager missed (${rewards.wagerResult.contract?.shortRule || 'condition not met'}).`,
+            3.4
+          );
+        }
+      }
+    }
+
+    if (!save.recoveredRelics) save.recoveredRelics = {};
+    for (const relicId of fl.collectedRelics || []) {
+      save.recoveredRelics[relicId] = (save.recoveredRelics[relicId] || 0) + 1;
+    }
+    if (!save.recoveredDocuments) save.recoveredDocuments = {};
+    for (const docId of fl.collectedDocuments || []) {
+      save.recoveredDocuments[docId] = true;
+    }
+    if (!save.rareEncounters) save.rareEncounters = {};
+    for (const vid of fl.encounteredRareIds || []) {
+      if (!save.rareEncounters[vid]) save.rareEncounters[vid] = { seen: 0, survived: 0 };
+      save.rareEncounters[vid].seen += 1;
+      save.rareEncounters[vid].survived += 1;
+    }
+    if (fl.objectiveCompleted) {
+      save.stats.objectivesCompleted = (save.stats.objectivesCompleted || 0) + 1;
+      weeklyObjectives += 1;
+    }
+    save.stats.secretsFound = (save.stats.secretsFound || 0) + (fl.secretsBreached || 0);
+    save.stats.bossPylonsUsed = (save.stats.bossPylonsUsed || 0) + (fl.pylonsDischargedCount || 0);
+    save.stats.trapsDisarmed = (save.stats.trapsDisarmed || 0) + (fl.disarmCount || 0);
+    save.stats.terminalsHacked = (save.stats.terminalsHacked || 0) + (fl.hackCount || 0);
+    if (fl.usedVault) {
+      save.stats.vaultsOpened = (save.stats.vaultsOpened || 0) + 1;
+      markWorldObjectDiscovered('keycard_vault');
+    }
+    save.stats.closeCalls = (save.stats.closeCalls || 0) + (fl.closeCalls || 0);
+
+    if (prevSector > 0) {
+      if (fl.stalkerAlerts === 0) weeklyGhost += 1;
+      if ((cfg.directives || []).length > 0) weeklyDirectiveExtracts += 1;
+      if ((cfg.threatTier || 1) >= 2 || (cfg.directives || []).length > 0) masteryHighThreat += 1;
+      if (cfg.isBossSector || (fl.encounteredRareIds || []).length > 0 || (rewards.overQuotaTier || 0) >= 3) {
+        masteryApexFeats += 1;
+      }
+
+      advanceMissions({
+        extracts: 1,
+        bagValue: rewards.baseBag,
+        ghostExtracts: fl.stalkerAlerts === 0 ? 1 : 0,
+        flawlessExtracts: fl.hp >= fl.maxHp ? 1 : 0,
+        overQuotaExtracts: (rewards.surplus || 0) >= 100 ? 1 : 0,
+        dailyExtracts: fl.isDaily ? 1 : 0,
+      });
+    }
+  }
+
+  if (lastFloor.prevSector > 0) {
+    save.activeBountyContract = null;
+    advanceBlackMarketAfterShift(save);
+
+    if (floors.length >= 2) {
+      save.deepShiftBestChain = Math.max(save.deepShiftBestChain || 0, floors.length);
+      save.deepShiftTotalFloors = (save.deepShiftTotalFloors || 0) + floors.length;
+    }
+
+    missionsManager.advanceWeeklyAndMastery({
+      weekly: {
+        extract: floors.length,
+        deep_chain: floors.length >= 2 ? 1 : 0,
+        ghost_extract: weeklyGhost,
+        objective: weeklyObjectives,
+        directive_extract: weeklyDirectiveExtracts,
+        cash_hauled: totalBaseBag,
+      },
+      mastery: {
+        ghost_extracts: weeklyGhost,
+        deep_floors: floors.length >= 2 ? floors.length : 0,
+        high_threat_extracts: masteryHighThreat,
+        apex_feats: masteryApexFeats,
+      },
+    });
+  }
+
+  save.bankedCash += totalCash;
+  save.salvageScrap = (save.salvageScrap || 0) + totalScrap;
+  save.relicCores = (save.relicCores || 0) + totalCores;
+  save.totalExtracts += floors.length;
+
+  save.operatorXp[suitKey] = (save.operatorXp[suitKey] || 0) + totalXp;
+  const newLv = getOperatorLevelInfo(save.operatorXp[suitKey]).level;
+  if (newLv > oldLv) {
+    showToast(`OPERATOR LEVEL UP! LV.${newLv} (Check Talent Tree in Armory!)`, 4.2);
+  }
+
+  lastReport = {
+    status: 'EXTRACTED',
+    sector: lastFloor.prevSector,
+    biome: lastFloor.cfg.biome.name,
+    contractName: lastFloor.rewards.contractName,
+    baseBag: totalBaseBag,
+    surplusBonus: totalSurplusBonus,
+    overQuotaTier: lastFloor.rewards.overQuotaTier,
+    overQuotaLabel: lastFloor.rewards.overQuotaLabel,
+    contractBonus: totalContractBonus,
+    wagerResult: lastWagerResult,
+    wagerBonusCash: totalWagerBonusCash,
+    streakBonus: totalStreakBonus,
+    closeCallBonus: totalCloseCallBonus,
+    objectiveBonus: totalObjectiveBonus,
+    rareBonus: totalRareBonus,
+    bossBounty: totalBossBounty,
+    coresEarned: totalCores,
+    scrapEarned: totalScrap,
+    firstClearCoreAwarded: anyFirstClearCore,
+    farmingPenaltyApplied: anyFarmingPenalty,
+    threatTier: lastFloor.cfg.threatTier || 1,
+    deepFloorsCleared: floors.length,
+    earnedStars: lastFloor.rewards.earnedStars,
+    xpGain: totalXp,
+    isDaily: firstFloor.isDaily,
+    cash: totalCash,
+    closeCalls: totalCloseCalls,
+  };
+
+  if (lastFloor.prevSector === 0) {
+    save.tutorialDone = true;
+    markWorldObjectDiscovered('cctv_terminal');
+    markWorldObjectDiscovered('steam_vent_glass');
+    currentSector = 1;
+  } else if (firstFloor.isDaily) {
+    const today = getDailyDateKey();
+    if (save.dailyBest.dateKey !== today || totalCash > save.dailyBest.score) {
+      save.dailyBest = { dateKey: today, score: totalCash, extracted: true };
+    }
+    currentSector = 1;
+    isDailyMode = false;
+  } else {
+    currentSector = lastFloor.prevSector + 1;
+    if (currentSector > save.bestSector) save.bestSector = currentSector;
+  }
+
+  evaluateAchievements(totalCash, lastFloor.prevSector);
+  writeSave(save);
+  renderShop('EXTRACTED');
+  syncBodyState();
 }
 
 const perfMonitor = createPerformanceMonitor({ windowSize: 120, spikeThresholdMs: 25 });
@@ -1821,6 +2235,7 @@ window.addEventListener('blackout:app-pause', handleAppBackgrounded);
 window.addEventListener('blackout:app-resume', handleAppForegrounded);
 
 function getTopOpenOverlayKey() {
+  if (deepShiftOverlay && !deepShiftOverlay.classList.contains('hidden')) return 'deepShift';
   if (sectorMapOverlay && !sectorMapOverlay.classList.contains('hidden')) return 'sectorMap';
   if (missionsOverlay && !missionsOverlay.classList.contains('hidden')) return 'missions';
   if (storyOverlay && !storyOverlay.classList.contains('hidden')) {
@@ -1850,6 +2265,10 @@ function handleAndroidBackNavigation() {
 
   if (decision.action === 'close_overlay') {
     const target = decision.target;
+    if (target === 'deepShift') {
+      showToast('Choose BANK & EXTRACT or DESCEND DEEPER.', 2.2);
+      return;
+    }
     if (target === 'storyReader') {
       renderStoryArchive();
       return;
@@ -1949,8 +2368,32 @@ btnPause.addEventListener('click', () => togglePause());
 btnResume.addEventListener('click', () => togglePause(false));
 
 btnAbortRun.addEventListener('click', () => {
+  const risky = isShiftAbandonRisky();
+  if (risky && !abortConfirmPending) {
+    abortConfirmPending = true;
+    btnAbortRun.textContent = 'CONFIRM ABANDON? (FORFEITS BELT, WAGER & POT)';
+    return;
+  }
+  abortConfirmPending = false;
+  if (risky) {
+    const stakes = resolveDeathLoadoutStakes(save, false, {
+      sector: currentSector,
+      threatTier: runState?.sectorConfig?.threatTier || 1,
+      abandoned: true,
+    });
+    advanceBlackMarketAfterShift(save);
+    deepShiftState = null;
+    writeSave(save);
+    const beltMsg = stakes.insuredSaved
+      ? `Insurance saved ${stakes.preservedCount} belt item(s)`
+      : stakes.lostCount > 0
+        ? `${stakes.lostCount} uninsured belt item(s) lost`
+        : 'Empty belt';
+    showToast(`Shift abandoned: ${beltMsg}, streak reset (+${stakes.pityScrap}⚙).`, 3.4);
+  }
   if (runState) runState.paused = false;
   runState = null;
+  deepShiftState = null;
   clearMidRun();
   audio.setAmbient(false);
   setGameplayChromeVisible(false);
@@ -1959,8 +2402,31 @@ btnAbortRun.addEventListener('click', () => {
   titleOverlay.classList.remove('hidden');
 });
 
+if (btnDeepBankExtract) {
+  btnDeepBankExtract.addEventListener('click', () => {
+    audio.unlock();
+    audio.setLobbyMusic(true);
+    if (deepShiftState && deepShiftState.floors.length > 0) {
+      finalizeExtractionBatch(deepShiftState.floors);
+    }
+  });
+}
+
+if (btnDeepDescend) {
+  btnDeepDescend.addEventListener('click', () => {
+    audio.unlock();
+    if (!deepShiftState || deepShiftState.floors.length === 0) return;
+    const lastFl = deepShiftState.floors[deepShiftState.floors.length - 1];
+    deepShiftState.floorIndex += 1;
+    startSector(lastFl.prevSector + 1, false, {
+      deepChain: true,
+      carryState: deepShiftState.carryState,
+    });
+  });
+}
+
 btnResumeRun.addEventListener('click', () => resumeSavedShift());
-document.getElementById('btnStartRun').addEventListener('click', () => startSector(1, false));
+if (btnStartRun) btnStartRun.addEventListener('click', () => startSector(1, false));
 if (btnOpenSafeRoom) {
   btnOpenSafeRoom.addEventListener('click', () => {
     audio.unlock();
@@ -1990,7 +2456,7 @@ btnTutorialRun.addEventListener('click', () => startSector(0, false));
 document.getElementById('btnOpenShopFromTitle').addEventListener('click', () => {
   audio.unlock();
   currentSector = 1;
-  renderShop('PREP', 'suits');
+  renderShop('PREP', 'featured');
 });
 if (btnQuickMale) {
   btnQuickMale.addEventListener('click', () => {
@@ -2029,7 +2495,9 @@ if (btnQuickRestock) {
 if (btnRerollMarket) {
   btnRerollMarket.addEventListener('click', () => shopManager.rerollMarket());
 }
+if (tabShopFeatured) tabShopFeatured.addEventListener('click', () => switchShopTab('featured'));
 tabShopSuits.addEventListener('click', () => switchShopTab('suits'));
+if (tabShopTalents) tabShopTalents.addEventListener('click', () => switchShopTab('talents'));
 tabShopUpgrades.addEventListener('click', () => switchShopTab('upgrades'));
 tabShopGear.addEventListener('click', () => switchShopTab('gear'));
 
@@ -2045,6 +2513,12 @@ if (btnOpenMissions) {
 if (btnClaimDailySweep) {
   btnClaimDailySweep.addEventListener('click', () => missionsManager.claimDailySweep());
 }
+if (btnClaimWeeklySweep) {
+  btnClaimWeeklySweep.addEventListener('click', () => missionsManager.claimWeeklySweep());
+}
+if (tabOpsDaily) tabOpsDaily.addEventListener('click', () => missionsManager.switchOpsTab('daily'));
+if (tabOpsWeekly) tabOpsWeekly.addEventListener('click', () => missionsManager.switchOpsTab('weekly'));
+if (tabOpsMastery) tabOpsMastery.addEventListener('click', () => missionsManager.switchOpsTab('mastery'));
 if (btnCloseMissions) {
   btnCloseMissions.addEventListener('click', () => {
     hideAllOverlays();

@@ -790,8 +790,9 @@ function attachFacilityFeatures({
 }
 
 function buildMapOnce(sectorConfig, rng = Math.random) {
-  const gw = GRID_W;
-  const gh = GRID_H;
+  const gw = Math.max(GRID_W, Math.min(40, Math.floor(Number(sectorConfig?.gridW) || GRID_W)));
+  const gh = Math.max(GRID_H, Math.min(32, Math.floor(Number(sectorConfig?.gridH) || GRID_H)));
+  const areaRatio = (gw * gh) / (GRID_W * GRID_H);
   const grid = Array.from({ length: gh }, () => Array(gw).fill(1));
   const rooms = [];
   const biome = sectorConfig.biome || getBiomeForSector(sectorConfig.sector);
@@ -820,9 +821,12 @@ function buildMapOnce(sectorConfig, rng = Math.random) {
   rooms.push(liftRoom);
   carveRect(grid, liftRoom.x, liftRoom.y, liftRoom.w, liftRoom.h, gw, gh);
 
-  const targetRooms = randInt(rng, 8, 10);
+  const roomMin = Math.max(8, Math.floor(Number(sectorConfig?.roomMin) || 8));
+  const roomMax = Math.max(roomMin, Math.floor(Number(sectorConfig?.roomMax) || 10));
+  const targetRooms = randInt(rng, roomMin, roomMax);
+  const maxAttempts = Math.round(180 * Math.max(1, areaRatio * 1.15));
   let attempts = 0;
-  while (rooms.length < targetRooms && attempts < 180) {
+  while (rooms.length < targetRooms && attempts < maxAttempts) {
     attempts++;
     const archDef = ROOM_ARCHETYPES[(rooms.length - 1 + randInt(rng, 0, 1)) % ROOM_ARCHETYPES.length];
     const w = randInt(rng, archDef.minW, archDef.maxW);
@@ -1057,7 +1061,8 @@ function buildMapOnce(sectorConfig, rng = Math.random) {
     }
   }
 
-  for (let i = 0; i < shuffledCandidates.length && doors.length < 7; i++) {
+  const maxDoors = Math.round(7 * Math.min(1.6, areaRatio));
+  for (let i = 0; i < shuffledCandidates.length && doors.length < maxDoors; i++) {
     const dc = shuffledCandidates[i];
     const k = dc.ty * gw + dc.tx;
     if (occupied.has(k)) continue;
@@ -1067,7 +1072,7 @@ function buildMapOnce(sectorConfig, rng = Math.random) {
     doors.push(makeDoor(doors.length + 1, dc.tx, dc.ty, dc.horizontal, false));
   }
 
-  // Spawn Loot (Relic Core in Sector 3+ Vaults, Prototype Core in Sector 1-2 Vaults)
+  // Spawn Loot (Relic Core in Sector 3+ or Threat Tier II+ Vaults, Prototype Core in early Vaults)
   const loot = [];
   if (lockedVaultDoor) {
     const blocked = new Set([lockedVaultDoor.ty * gw + lockedVaultDoor.tx]);
@@ -1078,7 +1083,7 @@ function buildMapOnce(sectorConfig, rng = Math.random) {
     if (vaultTiles.length > 0) {
       const vt = vaultTiles[randInt(rng, 0, vaultTiles.length - 1)];
       occupied.add(vt.ty * gw + vt.tx);
-      const isRelic = sectorConfig.sector >= 3;
+      const isRelic = sectorConfig.sector >= 3 || (sectorConfig.threatTier || 1) >= 2;
       loot.push({
         id: 1,
         x: (vt.tx + 0.5) * TILE,
@@ -1155,9 +1160,9 @@ function buildMapOnce(sectorConfig, rng = Math.random) {
     });
   }
 
-  // Batteries (2-3)
+  // Batteries (scaled with map size)
   const batteries = [];
-  const batteryCount = randInt(rng, 2, 3);
+  const batteryCount = randInt(rng, Math.round(2 * Math.min(1.5, areaRatio)), Math.round(3 * Math.min(1.6, areaRatio)));
   for (let i = 0; i < batteryCount * 6 && batteries.length < batteryCount; i++) {
     const pick = lootCandidates[randInt(rng, 0, lootCandidates.length - 1)];
     if (!pick) break;
@@ -1174,7 +1179,7 @@ function buildMapOnce(sectorConfig, rng = Math.random) {
 
   // Lockers against walls
   const lockers = [];
-  const targetLockers = randInt(rng, 6, 8);
+  const targetLockers = randInt(rng, Math.round(6 * Math.min(1.5, areaRatio)), Math.round(8 * Math.min(1.5, areaRatio)));
   const lockerCandidates = walkableTiles.filter((t) => {
     if (t.d < 4 || occupied.has(t.ty * gw + t.tx)) return false;
     const up = grid[t.ty - 1][t.tx] === 1;
@@ -1211,7 +1216,7 @@ function buildMapOnce(sectorConfig, rng = Math.random) {
 
   // Sound Hazards (Broken Glass or Water Puddles depending on Biome)
   const hazards = [];
-  const targetHazards = randInt(rng, 5, 8);
+  const targetHazards = randInt(rng, Math.round(5 * Math.min(1.6, areaRatio)), Math.round(8 * Math.min(1.6, areaRatio)));
   const hazardPool = walkableTiles.filter((t) => t.d >= 5 && !occupied.has(t.ty * gw + t.tx));
   for (let i = 0; i < hazardPool.length * 2 && hazards.length < targetHazards; i++) {
     if (hazardPool.length === 0) break;
@@ -1235,7 +1240,7 @@ function buildMapOnce(sectorConfig, rng = Math.random) {
 
   // Steam Vents (mask footsteps while hissing)
   const steamVents = [];
-  const targetVents = randInt(rng, 3, 5);
+  const targetVents = randInt(rng, Math.round(3 * Math.min(1.5, areaRatio)), Math.round(5 * Math.min(1.5, areaRatio)));
   for (let i = 0; i < hazardPool.length * 2 && steamVents.length < targetVents; i++) {
     if (hazardPool.length === 0) break;
     const pick = hazardPool[randInt(rng, 0, hazardPool.length - 1)];
@@ -1272,10 +1277,10 @@ function buildMapOnce(sectorConfig, rng = Math.random) {
     rng,
   });
 
-  // Security CCTV Terminals (1-2)
+  // Security CCTV Terminals (1-3)
   const terminals = [];
   const termPool = walkableTiles.filter((t) => t.d >= 5 && stdDist[t.ty * gw + t.tx] !== -1 && !occupied.has(t.ty * gw + t.tx));
-  const targetTerms = randInt(rng, 1, 2);
+  const targetTerms = randInt(rng, 1, Math.min(3, Math.round(2 * areaRatio)));
   for (let i = 0; i < termPool.length * 2 && terminals.length < targetTerms; i++) {
     if (termPool.length === 0) break;
     const pick = termPool[randInt(rng, 0, termPool.length - 1)];
@@ -1292,7 +1297,7 @@ function buildMapOnce(sectorConfig, rng = Math.random) {
     });
   }
 
-  // Floor Shock Traps (2-4, never near monster spawns)
+  // Floor Shock Traps (2-6, never near monster spawns)
   const traps = [];
   const trapPool = walkableTiles.filter(
     (t) =>
@@ -1301,7 +1306,7 @@ function buildMapOnce(sectorConfig, rng = Math.random) {
       !occupied.has(t.ty * gw + t.tx) &&
       !monsterSpawns.some((ms) => Math.hypot(ms.tx - t.tx, ms.ty - t.ty) < 2)
   );
-  const targetTraps = randInt(rng, 2, 4);
+  const targetTraps = randInt(rng, Math.round(2 * Math.min(1.5, areaRatio)), Math.round(4 * Math.min(1.6, areaRatio)));
   for (let i = 0; i < trapPool.length * 2 && traps.length < targetTraps; i++) {
     if (trapPool.length === 0) break;
     const pick = trapPool[randInt(rng, 0, trapPool.length - 1)];
