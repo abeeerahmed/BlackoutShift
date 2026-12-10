@@ -9,6 +9,7 @@ import {
   stepSimulation,
   performInteract,
   emitRipple,
+  useConsumable,
 } from './entities.js';
 
 const IDLE_INPUT = { mx: 0, my: 0, aimAngle: 0, crouch: false, sprint: false };
@@ -169,4 +170,71 @@ test('daily challenge seed and quest lineup are deterministic within a date and 
   const map2 = generateMap(cfg2, dailyRng2);
   assert.equal(map1.lift.tx, map2.lift.tx);
   assert.equal(map1.loot.length, map2.loot.length);
+});
+
+test('running and using consumable items radiate concentric audio ripple rings from the player position', () => {
+  const cfg = getSectorConfig(1);
+  const map = generateTutorialMap(cfg);
+  const save = sanitizeSave({});
+  const stats = getPlayerStats(save);
+  const state = createRunState(map, cfg, stats, {
+    flare: 1,
+    emp: 1,
+    cell: 1,
+    adrenaline: 1,
+    sensor: 1,
+    smoke: 1,
+  });
+  state.player.battery = 40;
+  state.ripples = [];
+
+  // Running emits immediate staggered concentric sprint ripples from player's position
+  stepSimulation(state, { mx: 1, my: 0, aimAngle: 0, crouch: false, sprint: true }, 0.05);
+  const sprintRipples = state.ripples.filter((r) => r.subKind === 'sprint');
+  assert.ok(sprintRipples.length >= 1, 'sprinting should immediately radiate a sprint ripple');
+  assert.equal(sprintRipples[0].ringCount, 3);
+  assert.equal(sprintRipples[0].staggered, true);
+  assert.equal(sprintRipples[0].showPropagationBound, true);
+
+  // Every consumable item emits a concentric ripple centered on the player
+  const items = ['flare', 'emp', 'cell', 'adrenaline', 'sensor', 'smoke'];
+  for (const id of items) {
+    state.ripples = [];
+    const used = useConsumable(state, id);
+    assert.equal(used, true, `${id} should be usable`);
+    assert.equal(state.ripples.length, 1, `${id} should emit a sound ripple`);
+    const r = state.ripples[0];
+    assert.equal(r.x, state.player.x);
+    assert.equal(r.y, state.player.y);
+    assert.equal(r.subKind, `item_${id}`);
+    assert.equal(r.waveform, 'item');
+    assert.ok(r.ringCount >= 3);
+    assert.equal(r.staggered, true);
+    assert.equal(r.showPropagationBound, true);
+  }
+});
+
+test('interact input buffering fires loot pickup when player steps into range within 0.16s', () => {
+  const cfg = getSectorConfig(1);
+  const map = generateTutorialMap(cfg);
+  const save = sanitizeSave({});
+  const stats = getPlayerStats(save);
+  const state = createRunState(map, cfg, stats, {});
+  const loot = map.loot.find((item) => !item.collected && !item.inSecretRoom);
+  assert.ok(loot, 'tutorial map should have collectible loot');
+
+  // Press interact just outside grab range (65px away) -> buffers press
+  state.player.x = loot.x - 65;
+  state.player.y = loot.y;
+  performInteract(state);
+  assert.ok(state.player.interactBufferTimer > 0.1, 'missed interact press should be buffered');
+
+  // Step within range within 0.05s -> buffered interact executes automatically
+  state.player.x = loot.x - 28;
+  stepSimulation(state, IDLE_INPUT, 0.05);
+  assert.equal(state.player.interactBufferTimer, 0);
+  assert.ok(
+    loot.collected || state.player.channel?.kind === 'loot',
+    'buffered interact should immediately start or complete loot pickup'
+  );
 });

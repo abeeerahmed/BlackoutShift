@@ -10,7 +10,7 @@ import {
   resolveCircleWorldCollision,
 } from './map.js';
 import { hasLineOfSight, normalizeAngle, pointInCone } from './raycast.js';
-import { classifySoundWave } from './soundWaves.js';
+import { classifySoundWave, getItemSoundRippleSpec } from './soundWaves.js';
 import { advanceFacilityObjective } from './facilityObjectives.js';
 import { maybeMutateMonsterVariant, RARE_RELIC_CATALOG } from './secretsEncounters.js';
 import { revealFogOfWar } from './fogOfWar.js';
@@ -129,6 +129,7 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
     noiseMeter: 0,
     wetTimer: 0,
     adrenalineTimer: 0,
+    interactBufferTimer: 0,
     channel: null,
     inventory: {
       flare: (inventory.flare || 0) + (!map.isTutorial && stats.bonusItem === 'flare' ? 1 : 0),
@@ -208,7 +209,7 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
         if (usedSpawnKeys.has(k) || doorKeys.has(k)) return false;
         const wx = (t.tx + 0.5) * TILE;
         const wy = (t.ty + 0.5) * TILE;
-        return Math.hypot(wx - map.playerStart.x, wy - map.playerStart.y) >= TILE * 4.5;
+        return Math.hypot(wx - map.playerStart.x, wy - map.playerStart.y) >= TILE * 6.5;
       })
       .sort((a, b) => (b.d || 0) - (a.d || 0));
 
@@ -664,6 +665,7 @@ export function emitRipple(state, x, y, maxRadius, color, source, notifyMonsters
     radius: 6,
     maxRadius,
     color: wave.color,
+    accentColor: wave.accentColor || wave.color,
     alpha: 0.9,
     source,
     subKind: options.subKind || '',
@@ -675,6 +677,9 @@ export function emitRipple(state, x, y, maxRadius, color, source, notifyMonsters
     dash: wave.dash,
     wobbleLobes: wave.wobbleLobes,
     wobbleAmp: wave.wobbleAmp,
+    staggered: Boolean(wave.staggered),
+    showPropagationBound: Boolean(wave.showPropagationBound),
+    glowAlpha: wave.glowAlpha ?? 0.18,
   });
 
   if (!notifyMonsters) return;
@@ -949,6 +954,16 @@ export function dropHeaviestLoot(state) {
   return true;
 }
 
+function emitItemSoundRipple(state, itemId) {
+  const p = state.player;
+  const spec = getItemSoundRippleSpec(itemId, state.stats?.noiseScale ?? 1);
+  if (!p || !spec) return;
+  p.noiseMeter = Math.max(p.noiseMeter || 0, Math.min(1, spec.maxRadius / 245));
+  emitRipple(state, p.x, p.y, spec.maxRadius, spec.color, 'player', spec.notifyMonsters, {
+    subKind: spec.subKind,
+  });
+}
+
 export function useConsumable(state, id) {
   const p = state.player;
   if ((p.inventory[id] || 0) <= 0) {
@@ -970,6 +985,7 @@ export function useConsumable(state, id) {
       radius: 155,
     });
     spawnParticles(state, p.x, p.y, '#fb923c', 12);
+    emitItemSoundRipple(state, 'flare');
     state.events.push({ type: 'flare' });
     state.events.push({ type: 'consume_item', id: 'flare' });
     return true;
@@ -978,6 +994,7 @@ export function useConsumable(state, id) {
   if (id === 'emp') {
     p.inventory.emp -= 1;
     state.empRings.push({ x: p.x, y: p.y, radius: 10, maxRadius: 220, alpha: 1 });
+    emitItemSoundRipple(state, 'emp');
     let stunned = 0;
     for (const m of state.monsters) {
       if (Math.hypot(m.x - p.x, m.y - p.y) <= 220) {
@@ -1005,6 +1022,7 @@ export function useConsumable(state, id) {
     }
     p.inventory.cell -= 1;
     p.battery = Math.min(100, p.battery + 65);
+    emitItemSoundRipple(state, 'cell');
     state.events.push({ type: 'pickup', isBattery: true, itemKind: 'battery' });
     state.events.push({ type: 'consume_item', id: 'cell' });
     state.events.push({ type: 'toast', text: 'Spare Cell loaded (+65% beam battery).' });
@@ -1015,6 +1033,7 @@ export function useConsumable(state, id) {
     p.inventory.adrenaline -= 1;
     p.adrenalineTimer = 6.0;
     p.stamina = p.maxStamina;
+    emitItemSoundRipple(state, 'adrenaline');
     state.events.push({ type: 'pickup', isBattery: false, itemKind: 'adrenaline' });
     state.events.push({ type: 'consume_item', id: 'adrenaline' });
     state.events.push({ type: 'toast', text: 'ADRENALINE: 6s infinite stamina + speed!' });
@@ -1029,6 +1048,7 @@ export function useConsumable(state, id) {
     p.inventory.sensor -= 1;
     state.sensors.push({ x: p.x, y: p.y, life: 45, maxLife: 45, cooldown: 0 });
     spawnParticles(state, p.x, p.y, '#38bdf8', 8);
+    emitItemSoundRipple(state, 'sensor');
     state.events.push({ type: 'click', on: true });
     state.events.push({ type: 'consume_item', id: 'sensor' });
     state.events.push({ type: 'toast', text: 'Motion Sensor armed (45s) — pings intruders within 120px.' });
@@ -1043,7 +1063,7 @@ export function useConsumable(state, id) {
     p.inventory.smoke -= 1;
     state.smokes.push({ x: p.x, y: p.y, radius: 115, life: 9.0, maxLife: 9.0 });
     spawnParticles(state, p.x, p.y, '#cbd5e1', 14);
-    emitRipple(state, p.x, p.y, 115, '#94a3b8', 'player', false, { subKind: 'smoke_hiss' });
+    emitItemSoundRipple(state, 'smoke');
     state.events.push({ type: 'smoke_hiss' });
     state.events.push({ type: 'consume_item', id: 'smoke' });
     state.events.push({ type: 'toast', text: 'SMOKE DEPLOYED: Blocks Watcher sight & Husk aggro!' });
@@ -1555,7 +1575,13 @@ export function performInteract(state) {
     return;
   }
   const action = findNearestInteractable(state);
-  if (!action) return;
+  if (!action) {
+    if (!p.hidingLocker && !p.channel) {
+      p.interactBufferTimer = 0.16;
+    }
+    return;
+  }
+  p.interactBufferTimer = 0;
 
   if (action.kind === 'exit_locker') {
     p.hidingLocker = null;
@@ -1912,6 +1938,7 @@ export function stepSimulation(state, input, dt) {
   if (p.wetTimer > 0) p.wetTimer = Math.max(0, p.wetTimer - dt);
   if (p.slowTimer > 0) p.slowTimer = Math.max(0, p.slowTimer - dt);
   if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+  if (p.interactBufferTimer > 0) p.interactBufferTimer = Math.max(0, p.interactBufferTimer - dt);
   if (state.cctvRevealTimer > 0) state.cctvRevealTimer = Math.max(0, state.cctvRevealTimer - dt);
   if (state.sonarRevealTimer > 0) state.sonarRevealTimer = Math.max(0, state.sonarRevealTimer - dt);
   p.noiseMeter = Math.max(0, p.noiseMeter - dt * 1.4);
@@ -2049,8 +2076,12 @@ export function stepSimulation(state, input, dt) {
   const wantsSprint =
     Boolean(input.sprint) && !p.crouching && !p.hidingLocker && isMovingInput;
 
+  const wasSprinting = Boolean(p.sprinting);
   if (wantsSprint && (p.adrenalineTimer > 0 || p.stamina > 4)) {
     p.sprinting = true;
+    if (!wasSprinting) {
+      p.stepTimer = Math.max(p.stepTimer || 0, 0.23);
+    }
     if (p.adrenalineTimer <= 0) {
       p.stamina = Math.max(0, p.stamina - 30 * dt);
     }
@@ -3154,13 +3185,13 @@ export function stepSimulation(state, input, dt) {
     const postMoveDist = Math.hypot(m.x - p.x, m.y - p.y);
     const killDist = m.radius + p.radius - 2;
     const canStrikePlayer = (!p.hidingLocker || m.sawChaseLocker) && hasLineOfSight(m.x, m.y, p.x, p.y, activeSegs);
-    if (canStrikePlayer && postMoveDist < killDist + 24 && m.state === 'CHASE') {
-      m.lungeTimer = Math.min(0.28, (m.lungeTimer || 0) + dt);
+    if (canStrikePlayer && postMoveDist < killDist + 28 && m.state === 'CHASE') {
+      m.lungeTimer = Math.min(0.32, (m.lungeTimer || 0) + dt);
     } else {
-      m.lungeTimer = Math.max(0, (m.lungeTimer || 0) - dt * 2.2);
+      m.lungeTimer = Math.max(0, (m.lungeTimer || 0) - dt * 2.0);
     }
 
-    const lungeReady = m.lungeTimer >= 0.1 || postMoveDist < killDist * 0.78;
+    const lungeReady = m.lungeTimer >= 0.22 || postMoveDist < killDist * 0.62;
     if (postMoveDist < killDist && (!p.hidingLocker || m.sawChaseLocker) && lungeReady) {
       if (p.invulnTimer > 0) continue;
       if ((p.hp ?? 2) > 1) {
@@ -3343,6 +3374,18 @@ export function stepSimulation(state, input, dt) {
 
   updateTutorialHint(state);
   state.prompt = findNearestInteractable(state);
+  if (
+    p.interactBufferTimer > 0 &&
+    !p.channel &&
+    state.prompt &&
+    state.prompt.kind !== 'quota_locked' &&
+    state.prompt.kind !== 'locked_door' &&
+    state.prompt.kind !== 'boss_locked'
+  ) {
+    p.interactBufferTimer = 0;
+    performInteract(state);
+    state.prompt = findNearestInteractable(state);
+  }
   return flushEvents();
 }
 

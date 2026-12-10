@@ -645,7 +645,7 @@ export class GameRenderer {
     }
 
     // Attack lunge windup telegraph arc (brief readable strike anticipation)
-    const lungeFrac = Math.min(1, (m.lungeTimer || 0) / 0.15);
+    const lungeFrac = Math.min(1, (m.lungeTimer || 0) / 0.22);
     if (lungeFrac > 0.1 && m.stunTimer <= 0 && !m.frozen && !m.disguised) {
       ctx.save();
       ctx.translate(mx, my + 2);
@@ -2721,40 +2721,81 @@ export class GameRenderer {
     }
 
     for (const r of state.ripples) {
-      if (!isInCameraBounds(r.x, r.y, (r.maxRadius || 160) + 12, camBounds)) continue;
+      if (!isInCameraBounds(r.x, r.y, (r.maxRadius || 160) + 16, camBounds)) continue;
       const waveView = computeWaveCrests(r, this.quality);
-      if (waveView.crests.length === 0 && !waveView.epicenter) continue;
+      if (waveView.crests.length === 0 && !waveView.epicenter && !waveView.propagationRing) continue;
       ctx.save();
       ctx.strokeStyle = r.color;
       ctx.fillStyle = r.color;
       ctx.lineCap = 'round';
+
+      if (waveView.propagationRing) {
+        const pb = waveView.propagationRing;
+        ctx.save();
+        ctx.globalAlpha = pb.alpha;
+        ctx.lineWidth = 1.1;
+        ctx.setLineDash(pb.dash);
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, pb.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const tickLen = 5;
+        ctx.beginPath();
+        ctx.moveTo(r.x - pb.radius - tickLen, r.y);
+        ctx.lineTo(r.x - pb.radius + 2, r.y);
+        ctx.moveTo(r.x + pb.radius - 2, r.y);
+        ctx.lineTo(r.x + pb.radius + tickLen, r.y);
+        ctx.moveTo(r.x, r.y - pb.radius - tickLen);
+        ctx.lineTo(r.x, r.y - pb.radius + 2);
+        ctx.moveTo(r.x, r.y + pb.radius - 2);
+        ctx.lineTo(r.x, r.y + pb.radius + tickLen);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       for (const crest of waveView.crests) {
-        ctx.globalAlpha = crest.alpha;
-        ctx.lineWidth = crest.lineWidth;
         if (crest.dash) ctx.setLineDash(crest.dash);
         else ctx.setLineDash([]);
-        ctx.beginPath();
-        if (crest.wobble) {
-          const steps = 36;
-          const phase = waveView.progress * 9;
-          for (let s = 0; s <= steps; s++) {
-            const ang = (s / steps) * Math.PI * 2;
-            const mod = Math.sin(ang * crest.wobble.lobes + phase) * crest.wobble.amplitude;
-            const rr = Math.max(2, crest.radius + mod);
-            const wx = r.x + Math.cos(ang) * rr;
-            const wy = r.y + Math.sin(ang) * rr;
-            if (s === 0) ctx.moveTo(wx, wy);
-            else ctx.lineTo(wx, wy);
+
+        const traceCrestPath = () => {
+          ctx.beginPath();
+          if (crest.wobble) {
+            const steps = 36;
+            const phase = waveView.progress * 9;
+            for (let s = 0; s <= steps; s++) {
+              const ang = (s / steps) * Math.PI * 2;
+              const mod = Math.sin(ang * crest.wobble.lobes + phase) * crest.wobble.amplitude;
+              const rr = Math.max(2, crest.radius + mod);
+              const wx = r.x + Math.cos(ang) * rr;
+              const wy = r.y + Math.sin(ang) * rr;
+              if (s === 0) ctx.moveTo(wx, wy);
+              else ctx.lineTo(wx, wy);
+            }
+            ctx.closePath();
+          } else {
+            ctx.arc(r.x, r.y, crest.radius, 0, Math.PI * 2);
           }
-          ctx.closePath();
-        } else {
-          ctx.arc(r.x, r.y, crest.radius, 0, Math.PI * 2);
+        };
+
+        if (crest.glowAlpha > 0) {
+          ctx.globalAlpha = crest.glowAlpha;
+          ctx.lineWidth = crest.lineWidth * 2.8;
+          ctx.strokeStyle = r.color;
+          traceCrestPath();
+          ctx.stroke();
         }
+
+        ctx.globalAlpha = crest.alpha;
+        ctx.lineWidth = crest.lineWidth;
+        ctx.strokeStyle = crest.index === 0 && r.accentColor ? r.accentColor : r.color;
+        traceCrestPath();
         ctx.stroke();
       }
+
       if (waveView.epicenter) {
         const ep = waveView.epicenter;
         ctx.setLineDash([]);
+        ctx.strokeStyle = r.accentColor || r.color;
         ctx.globalAlpha = ep.alpha;
         ctx.lineWidth = 1.5;
         ctx.beginPath();
@@ -2773,6 +2814,30 @@ export class GameRenderer {
           ctx.lineTo(r.x, r.y + tick);
           ctx.stroke();
         }
+      }
+      ctx.restore();
+    }
+
+    // Continuous concentric acoustic cadence collar radiating from running player
+    if (
+      state.player &&
+      !state.player.hidingLocker &&
+      state.player.sprinting &&
+      Math.hypot(state.player.vx || 0, state.player.vy || 0) > 20
+    ) {
+      const px = state.player.renderX ?? state.player.x;
+      const py = state.player.renderY ?? state.player.y;
+      ctx.save();
+      ctx.strokeStyle = '#fbbf24';
+      for (let i = 0; i < 2; i++) {
+        const phase = (state.time * 2.4 + i * 0.5) % 1;
+        const eased = 1 - Math.pow(1 - phase, 1.45);
+        const rad = 14 + eased * 44;
+        ctx.globalAlpha = (1 - phase) * 0.42;
+        ctx.lineWidth = 1.75 - phase * 0.85;
+        ctx.beginPath();
+        ctx.arc(px, py, rad, 0, Math.PI * 2);
+        ctx.stroke();
       }
       ctx.restore();
     }

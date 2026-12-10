@@ -83,6 +83,15 @@ export function createInputManager({
 
   function clearKeys() {
     keys.clear();
+    touchState.moveId = null;
+    touchState.moveDx = 0;
+    touchState.moveDy = 0;
+    touchState.aimId = null;
+    touchState.aimAngle = null;
+    touchState.sprintHold = false;
+    if (elements.joyMoveKnob) {
+      elements.joyMoveKnob.style.transform = 'translate(-50%, -50%)';
+    }
   }
 
   function showJoy(el, x, y) {
@@ -243,7 +252,11 @@ export function createInputManager({
 
   function bindEvents() {
     window.addEventListener('blur', () => {
-      keys.clear();
+      clearKeys();
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) clearKeys();
     });
 
     window.addEventListener(

@@ -1,7 +1,13 @@
 import { getCustomizationVisuals } from './customization.js';
 import { computeExtractBannerFxState, createArrivalSparkBurst } from './extractBannerFx.js';
 import { formatObjectiveHudText } from './facilityObjectives.js';
-import { computeHudStatChanges, getBatteryHudLevel } from './hudFeedback.js';
+import {
+  buildSectorEntryIntroPlan,
+  computeHudStatChanges,
+  getBatteryHudLevel,
+  getQuotaHudState,
+  getStaminaHudLevel,
+} from './hudFeedback.js';
 
 const HUD_PULSE_CLASSES = [
   'hud-pulse-up',
@@ -69,16 +75,61 @@ export function createHudManager({
   let hudPrevState = null;
   let prevExtractStage = 'IDLE';
   let arrivalSparkLoopTimer = 0;
+  let sectorIntroActive = false;
+  let quotaEnterTimer = null;
+  let bannerIntroHoldTimer = null;
+  let bannerIntroExitTimer = null;
+  let extractEnterTimer = null;
   const sparkCleanupTimers = new Set();
   const hudPulseTimers = new WeakMap();
+
+  function clearSectorIntroTimers() {
+    if (quotaEnterTimer) {
+      clearTimeout(quotaEnterTimer);
+      quotaEnterTimer = null;
+    }
+    if (bannerIntroHoldTimer) {
+      clearTimeout(bannerIntroHoldTimer);
+      bannerIntroHoldTimer = null;
+    }
+    if (bannerIntroExitTimer) {
+      clearTimeout(bannerIntroExitTimer);
+      bannerIntroExitTimer = null;
+    }
+    if (extractEnterTimer) {
+      clearTimeout(extractEnterTimer);
+      extractEnterTimer = null;
+    }
+    sectorIntroActive = false;
+    if (elements.quotaPill) {
+      elements.quotaPill.classList.remove('hud-sector-enter');
+      elements.quotaPill.style.removeProperty('--enter-delay');
+    }
+    if (elements.extractBanner) {
+      elements.extractBanner.classList.remove(
+        'hud-sector-enter',
+        'hud-sector-exit',
+        'hud-extract-enter',
+        'is-sector-intro'
+      );
+      elements.extractBanner.style.removeProperty('--enter-delay');
+    }
+  }
 
   function clearExtractSparks() {
     for (const id of sparkCleanupTimers) clearTimeout(id);
     sparkCleanupTimers.clear();
     if (elements.extractSparks) elements.extractSparks.replaceChildren();
     if (elements.extractBanner) {
-      elements.extractBanner.classList.remove('is-arrived', 'stage-final-hold', 'arrival-burst');
-      elements.extractBanner.dataset.stage = 'IDLE';
+      elements.extractBanner.classList.remove(
+        'is-arrived',
+        'stage-final-hold',
+        'arrival-burst',
+        'hud-extract-enter'
+      );
+      if (!sectorIntroActive) {
+        elements.extractBanner.dataset.stage = 'IDLE';
+      }
     }
     prevExtractStage = 'IDLE';
     arrivalSparkLoopTimer = 0;
@@ -111,10 +162,20 @@ export function createHudManager({
 
   function resetHudState() {
     hudPrevState = null;
+    clearSectorIntroTimers();
     clearExtractSparks();
     document.body.classList.remove('rig-crit');
+    if (elements.quotaPill) {
+      elements.quotaPill.classList.remove('quota-met', 'quota-almost');
+      elements.quotaPill.dataset.quotaState = 'normal';
+    }
+    if (elements.hudQuotaBar) {
+      elements.hudQuotaBar.classList.remove('almost-full');
+      elements.hudQuotaBar.parentElement?.classList.remove('quota-track-almost');
+    }
     if (elements.statusCard) {
       elements.statusCard.dataset.batteryLevel = 'normal';
+      elements.statusCard.dataset.staminaLevel = 'normal';
     }
     if (elements.hudBatteryBar) {
       elements.hudBatteryBar.classList.remove('low', 'critical');
@@ -122,6 +183,62 @@ export function createHudManager({
     }
     if (elements.hudBatteryPct) {
       elements.hudBatteryPct.classList.remove('low', 'critical');
+    }
+    if (elements.hudStaminaBar) {
+      elements.hudStaminaBar.classList.remove('low', 'critical');
+      elements.hudStaminaBar.parentElement?.classList.remove('stamina-critical');
+    }
+    if (elements.hudNoiseState) {
+      elements.hudNoiseState.classList.remove('low', 'critical');
+    }
+  }
+
+  function triggerSectorEntryAnimations(sectorConfig, { isResume = false, extractionActive = false } = {}) {
+    clearSectorIntroTimers();
+    const plan = buildSectorEntryIntroPlan(sectorConfig, { isResume });
+
+    if (elements.quotaPill) {
+      elements.quotaPill.style.setProperty('--enter-delay', `${plan.quotaDelayMs}ms`);
+      void elements.quotaPill.offsetWidth;
+      elements.quotaPill.classList.add('hud-sector-enter');
+      quotaEnterTimer = setTimeout(() => {
+        quotaEnterTimer = null;
+        if (elements.quotaPill) {
+          elements.quotaPill.classList.remove('hud-sector-enter');
+          elements.quotaPill.style.removeProperty('--enter-delay');
+        }
+      }, plan.quotaDelayMs + plan.quotaDurationMs + 80);
+    }
+
+    if (elements.extractBanner && !extractionActive) {
+      sectorIntroActive = true;
+      elements.extractBanner.dataset.stage = plan.stage;
+      elements.extractBanner.classList.remove('hidden', 'is-arrived', 'stage-final-hold', 'arrival-burst', 'hud-sector-exit');
+      elements.extractBanner.classList.add('is-sector-intro');
+      elements.extractBanner.style.setProperty('--enter-delay', `${plan.bannerDelayMs}ms`);
+      if (elements.extractText) {
+        elements.extractText.textContent = plan.bannerText;
+        elements.extractText.dataset.text = plan.bannerText;
+      }
+      void elements.extractBanner.offsetWidth;
+      elements.extractBanner.classList.add('hud-sector-enter');
+
+      bannerIntroHoldTimer = setTimeout(() => {
+        bannerIntroHoldTimer = null;
+        if (!sectorIntroActive || !elements.extractBanner) return;
+        elements.extractBanner.classList.remove('hud-sector-enter');
+        void elements.extractBanner.offsetWidth;
+        elements.extractBanner.classList.add('hud-sector-exit');
+        bannerIntroExitTimer = setTimeout(() => {
+          bannerIntroExitTimer = null;
+          if (!sectorIntroActive || !elements.extractBanner) return;
+          sectorIntroActive = false;
+          elements.extractBanner.classList.remove('is-sector-intro', 'hud-sector-exit');
+          elements.extractBanner.style.removeProperty('--enter-delay');
+          elements.extractBanner.dataset.stage = 'IDLE';
+          elements.extractBanner.classList.add('hidden');
+        }, plan.bannerExitMs + 40);
+      }, plan.bannerDelayMs + plan.bannerDurationMs + plan.bannerHoldMs);
     }
   }
 
@@ -189,7 +306,13 @@ export function createHudManager({
         triggerHudPulse(elements.hudQuotaBar, isUp ? 'hud-bar-up' : 'hud-bar-down');
         triggerHudPulse(elements.quotaPill, isUp ? 'hud-card-up' : 'hud-card-down');
       } else if (ev.key === 'quota') {
-        triggerHudPulse(elements.quotaPill, ev.dir === 'milestone' ? 'hud-card-milestone' : 'hud-card-down');
+        const cls =
+          ev.dir === 'milestone'
+            ? 'hud-card-milestone'
+            : ev.dir === 'almost'
+              ? 'hud-card-up'
+              : 'hud-card-down';
+        triggerHudPulse(elements.quotaPill, cls);
       } else if (ev.key === 'decoys') {
         triggerHudPulse(elements.hudDecoys, isUp ? 'hud-pulse-up' : 'hud-pulse-down');
         triggerHudPulse(elements.quotaPill, isUp ? 'hud-card-up' : 'hud-card-down');
@@ -234,8 +357,17 @@ export function createHudManager({
     elements.hudBag.textContent = `$${p.bagValue}`;
     elements.hudQuota.textContent = `$${cfg.quota}`;
     const quotaPct = Math.min(100, Math.round((p.bagValue / Math.max(1, cfg.quota)) * 100));
+    const quotaState = getQuotaHudState(p.bagValue, cfg.quota);
+    const isQuotaAlmost = quotaState === 'almost';
+    const isQuotaMet = quotaState === 'met';
     elements.hudQuotaBar.style.width = `${quotaPct}%`;
-    elements.quotaPill.classList.toggle('quota-met', p.bagValue >= cfg.quota);
+    elements.hudQuotaBar.classList.toggle('almost-full', isQuotaAlmost);
+    elements.hudQuotaBar.parentElement?.classList.toggle('quota-track-almost', isQuotaAlmost);
+    elements.quotaPill.classList.toggle('quota-almost', isQuotaAlmost);
+    elements.quotaPill.classList.toggle('quota-met', isQuotaMet);
+    if (elements.quotaPill.dataset.quotaState !== quotaState) {
+      elements.quotaPill.dataset.quotaState = quotaState;
+    }
 
     // Optional Randomized Facility Objective HUD card
     if (elements.hudObjectiveCard) {
@@ -299,10 +431,19 @@ export function createHudManager({
     elements.btnBeamMode.classList.toggle('stealth', bm === 'stealth');
 
     const stamPct = Math.round((p.stamina / p.maxStamina) * 100);
+    const stamLevel = getStaminaHudLevel(stamPct, p.sneakExhausted);
+    const isStamCritical = stamLevel === 'critical';
     elements.hudStaminaBar.style.width = `${stamPct}%`;
-    elements.hudStaminaBar.classList.toggle('low', Boolean(p.sneakExhausted) || stamPct <= 22);
+    elements.hudStaminaBar.classList.toggle('low', stamLevel === 'low');
+    elements.hudStaminaBar.classList.toggle('critical', isStamCritical);
+    elements.hudStaminaBar.parentElement?.classList.toggle('stamina-critical', isStamCritical);
+    if (elements.statusCard && elements.statusCard.dataset.staminaLevel !== stamLevel) {
+      elements.statusCard.dataset.staminaLevel = stamLevel;
+    }
     elements.hudNoiseState.textContent =
       p.adrenalineTimer > 0 ? 'ADREN' : p.sneakExhausted ? 'WINDED' : p.noiseLevel;
+    elements.hudNoiseState.classList.toggle('low', stamLevel === 'low');
+    elements.hudNoiseState.classList.toggle('critical', isStamCritical);
 
     const hp = p.hp ?? 2;
     const maxHp = p.maxHp ?? 2;
@@ -408,6 +549,19 @@ export function createHudManager({
     }
 
     if (runState.extraction.active) {
+      if (sectorIntroActive) {
+        if (bannerIntroHoldTimer) {
+          clearTimeout(bannerIntroHoldTimer);
+          bannerIntroHoldTimer = null;
+        }
+        if (bannerIntroExitTimer) {
+          clearTimeout(bannerIntroExitTimer);
+          bannerIntroExitTimer = null;
+        }
+        sectorIntroActive = false;
+        elements.extractBanner.classList.remove('is-sector-intro', 'hud-sector-enter', 'hud-sector-exit');
+        elements.extractBanner.style.removeProperty('--enter-delay');
+      }
       const fx = computeExtractBannerFxState(
         runState.extraction,
         runState.sectorConfig?.extractDuration || 10
@@ -416,6 +570,7 @@ export function createHudManager({
       const extractAccent = customVis?.extractFx?.ringColor || '#4ade80';
       const extractSparkColor = customVis?.extractFx?.particleColor || '#86efac';
 
+      const enteringExtraction = prevExtractStage === 'IDLE';
       elements.extractBanner.classList.remove('hidden');
       elements.extractBanner.dataset.stage = fx.stage;
       elements.extractBanner.classList.toggle('is-arrived', fx.isArrived);
@@ -424,6 +579,17 @@ export function createHudManager({
       elements.extractBanner.style.setProperty('--chroma-speed', `${fx.pulsePeriodSec}s`);
       elements.extractBanner.style.setProperty('--chroma-alpha', String(fx.chromaAlpha));
       elements.extractBanner.style.setProperty('--extract-accent', extractAccent);
+
+      if (enteringExtraction) {
+        elements.extractBanner.classList.remove('hud-extract-enter');
+        void elements.extractBanner.offsetWidth;
+        elements.extractBanner.classList.add('hud-extract-enter');
+        if (extractEnterTimer) clearTimeout(extractEnterTimer);
+        extractEnterTimer = setTimeout(() => {
+          extractEnterTimer = null;
+          elements.extractBanner?.classList.remove('hud-extract-enter');
+        }, 540);
+      }
 
       const tStr = runState.extraction.timer.toFixed(1);
       const bannerLabel = fx.isArrived
@@ -456,7 +622,9 @@ export function createHudManager({
       if (prevExtractStage !== 'IDLE') {
         clearExtractSparks();
       }
-      elements.extractBanner.classList.add('hidden');
+      if (!sectorIntroActive) {
+        elements.extractBanner.classList.add('hidden');
+      }
     }
 
     const bs = runState.bossStatus;
@@ -487,6 +655,7 @@ export function createHudManager({
     showRadioCallout,
     showToast,
     tickTimers,
+    triggerSectorEntryAnimations,
     updateHUD,
   };
 }

@@ -1036,6 +1036,10 @@ function startSector(sectorNum, daily = false) {
 
   hideAllOverlays();
   setGameplayChromeVisible(true);
+  hudManager.triggerSectorEntryAnimations(cfg, {
+    isResume: false,
+    extractionActive: Boolean(runState?.extraction?.active),
+  });
   syncSettingsLabels();
   syncBodyState();
   pauseContractLine.textContent = `${cfg.sector === 0 ? 'TUTORIAL' : `S${String(cfg.sector).padStart(2, '0')}`} • ${cfg.contract.name}`;
@@ -1083,6 +1087,10 @@ function resumeSavedShift() {
 
   hideAllOverlays();
   setGameplayChromeVisible(true);
+  hudManager.triggerSectorEntryAnimations(cfg, {
+    isResume: true,
+    extractionActive: Boolean(runState?.extraction?.active),
+  });
   syncSettingsLabels();
   syncBodyState();
   pauseContractLine.textContent = `${cfg.sector === 0 ? 'TUTORIAL' : `S${String(cfg.sector).padStart(2, '0')}`} • ${cfg.contract.name}`;
@@ -2328,6 +2336,23 @@ if (urlParams.get('autostart') === '1') {
     const parsedBat = Number(rawBat);
     if (Number.isFinite(parsedBat)) {
       runState.player.battery = Math.max(1, Math.min(100, parsedBat));
+    }
+  }
+  const rawStam = urlParams.get('stamina');
+  if (rawStam !== null && rawStam !== '' && runState?.player) {
+    const parsedStam = Number(rawStam);
+    if (Number.isFinite(parsedStam)) {
+      const pct = Math.max(1, Math.min(100, parsedStam));
+      runState.player.stamina = (pct / 100) * (runState.player.maxStamina || 100);
+    }
+  }
+  const rawBag = urlParams.get('bag');
+  if (rawBag !== null && rawBag !== '' && runState?.player) {
+    const parsedBag = Number(rawBag);
+    if (Number.isFinite(parsedBag)) {
+      const val = Math.max(0, Math.round(parsedBag));
+      runState.player.scrapValue = val;
+      runState.player.bagValue = val;
     }
   }
 }

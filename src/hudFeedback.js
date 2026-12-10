@@ -2,13 +2,31 @@
 // Decoupled from DOM so stat transition thresholds and edge cases are 100% unit-testable.
 
 const CONSUMABLE_KEYS = ['flare', 'emp', 'cell', 'adrenaline', 'sensor', 'smoke'];
-export const BATTERY_LOW_THRESHOLD = 22;
-export const BATTERY_CRITICAL_THRESHOLD = 15;
+export const BATTERY_LOW_THRESHOLD = 25;
+export const BATTERY_CRITICAL_THRESHOLD = 20;
+export const STAMINA_LOW_THRESHOLD = 25;
+export const STAMINA_CRITICAL_THRESHOLD = 20;
+export const QUOTA_NEAR_FULL_RATIO = 0.8;
+
+export function getQuotaHudState(bagValue, quota) {
+  const bag = Math.max(0, Number(bagValue) || 0);
+  const target = Math.max(1, Number(quota) || 1);
+  if (bag >= target) return 'met';
+  if (bag / target >= QUOTA_NEAR_FULL_RATIO) return 'almost';
+  return 'normal';
+}
 
 export function getBatteryHudLevel(batteryPct) {
   const pct = Math.max(0, Math.round(Number(batteryPct) || 0));
-  if (pct <= BATTERY_CRITICAL_THRESHOLD) return 'critical';
+  if (pct < BATTERY_CRITICAL_THRESHOLD) return 'critical';
   if (pct <= BATTERY_LOW_THRESHOLD) return 'low';
+  return 'normal';
+}
+
+export function getStaminaHudLevel(staminaPct, sneakExhausted = false) {
+  const pct = Math.max(0, Math.round(Number(staminaPct) || 0));
+  if (Boolean(sneakExhausted) || pct < STAMINA_CRITICAL_THRESHOLD) return 'critical';
+  if (pct <= STAMINA_LOW_THRESHOLD) return 'low';
   return 'normal';
 }
 
@@ -22,10 +40,12 @@ export function getCarryWeightTier(carryWeight) {
 export function extractHudSnapshot(player, sectorConfig) {
   const maxStam = Math.max(1, Number(player.maxStamina) || 100);
   const stamPct = Math.round(((Number(player.stamina) || 0) / maxStam) * 100);
+  const stamLevel = getStaminaHudLevel(stamPct, player.sneakExhausted);
   const batPct = Math.round(Number(player.battery) || 0);
   const batLevel = getBatteryHudLevel(batPct);
   const bagValue = Math.round(Number(player.bagValue) || 0);
   const quota = Math.max(1, Math.round(Number(sectorConfig?.quota) || 1));
+  const quotaState = getQuotaHudState(bagValue, quota);
   const inv = player.inventory || {};
   const consumables = {};
   for (const key of CONSUMABLE_KEYS) {
@@ -34,14 +54,18 @@ export function extractHudSnapshot(player, sectorConfig) {
 
   return {
     bagValue,
-    quotaMet: bagValue >= quota,
+    quotaState,
+    quotaAlmost: quotaState === 'almost',
+    quotaMet: quotaState === 'met',
     decoys: Math.max(0, Math.round(Number(player.decoys) || 0)),
     batPct,
     batLevel,
     batLow: batLevel !== 'normal',
     batCritical: batLevel === 'critical',
     stamPct,
-    stamLow: Boolean(player.sneakExhausted) || stamPct <= 22,
+    stamLevel,
+    stamLow: stamLevel !== 'normal',
+    stamCritical: stamLevel === 'critical',
     hp: Math.round(player.hp ?? 2),
     weightTier: getCarryWeightTier(player.carryWeight),
     beamMode: player.beamMode || 'normal',
@@ -81,6 +105,8 @@ export function computeHudStatChanges(prev, player, sectorConfig) {
     events.push({ key: 'quota', dir: 'milestone' });
   } else if (!cur.quotaMet && prev.quotaMet) {
     events.push({ key: 'quota', dir: 'down' });
+  } else if (cur.quotaAlmost && !prev.quotaAlmost) {
+    events.push({ key: 'quota', dir: 'almost' });
   }
 
   // 2. Decoy bolts
@@ -130,9 +156,15 @@ export function computeHudStatChanges(prev, player, sectorConfig) {
     nextState.batAnchor = cur.batPct;
   }
 
-  // 6. Stamina meter (pulse on meaningful sprint drop, recovery burst, or low/exhausted crossing)
+  // 6. Stamina meter (pulse on meaningful sprint drop, recovery burst, or low/critical-threshold crossing)
   const stamDelta = cur.stamPct - prev.stamAnchor;
-  if (cur.stamLow && !prev.stamLow) {
+  if (cur.stamCritical && !prev.stamCritical) {
+    events.push({ key: 'stamina', dir: 'down' });
+    nextState.stamAnchor = cur.stamPct;
+  } else if (!cur.stamCritical && prev.stamCritical) {
+    events.push({ key: 'stamina', dir: 'up' });
+    nextState.stamAnchor = cur.stamPct;
+  } else if (cur.stamLow && !prev.stamLow) {
     events.push({ key: 'stamina', dir: 'down' });
     nextState.stamAnchor = cur.stamPct;
   } else if (!cur.stamLow && prev.stamLow) {
@@ -168,3 +200,35 @@ export function computeHudStatChanges(prev, player, sectorConfig) {
 
   return { nextState, events };
 }
+
+export function buildSectorEntryIntroPlan(sectorConfig, { isResume = false } = {}) {
+  const cfg = sectorConfig || {};
+  const quota = Math.max(0, Math.round(Number(cfg.quota) || 0));
+  const sectorNum = Number(cfg.sector) || 0;
+  const isTutorial = sectorNum === 0;
+  const isBoss = Boolean(cfg.isBossSector);
+  const isDaily = Boolean(cfg.isDaily);
+
+  let bannerText;
+  if (isTutorial) {
+    bannerText = `TRAINING BAY · COLLECT $${quota} TO CALL EXTRACTION LIFT`;
+  } else if (isBoss) {
+    bannerText = `EXTRACTION LOCKED · COLLECT $${quota} & ARM PYLON`;
+  } else if (isDaily) {
+    bannerText = `DAILY EXTRACTION · COLLECT $${quota} TO CALL LIFT`;
+  } else {
+    bannerText = `EXTRACTION STANDBY · COLLECT $${quota} TO CALL LIFT`;
+  }
+
+  return {
+    bannerText,
+    stage: 'SECTOR_INTRO',
+    quotaDelayMs: isResume ? 40 : 280,
+    quotaDurationMs: 560,
+    bannerDelayMs: isResume ? 110 : 380,
+    bannerDurationMs: 520,
+    bannerHoldMs: isResume ? 2100 : 2900,
+    bannerExitMs: 320,
+  };
+}
+
