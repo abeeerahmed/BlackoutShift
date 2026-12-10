@@ -38,6 +38,6 @@ test('decodeSaveBackup rejects corrupted, oversized, or wrong-prefix codes safel
   const res = decodeSaveBackup(tampered);
   assert.equal(res.ok, true);
   assert.equal(res.save.bankedCash, 0);
-  assert.equal(res.save.upgrades.lens, 3);
+  assert.equal(res.save.upgrades.lens, 5);
   assert.equal(res.save.equippedSuit, 'scavenger');
 });

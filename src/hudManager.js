@@ -8,6 +8,7 @@ import {
   getQuotaHudState,
   getStaminaHudLevel,
 } from './hudFeedback.js';
+import { getOverQuotaTier } from './upgrades.js';
 
 const HUD_PULSE_CLASSES = [
   'hud-pulse-up',
@@ -166,8 +167,9 @@ export function createHudManager({
     clearExtractSparks();
     document.body.classList.remove('rig-crit');
     if (elements.quotaPill) {
-      elements.quotaPill.classList.remove('quota-met', 'quota-almost');
+      elements.quotaPill.classList.remove('quota-met', 'quota-almost', 'quota-overdrive', 'quota-apex');
       elements.quotaPill.dataset.quotaState = 'normal';
+      elements.quotaPill.dataset.overQuota = 'none';
     }
     if (elements.hudQuotaBar) {
       elements.hudQuotaBar.classList.remove('almost-full');
@@ -355,7 +357,15 @@ export function createHudManager({
     const biomeShort = shortBiomeMap[cfg.biome.id] || cfg.biome.name.split(' ')[0];
     elements.hudSectorChip.textContent = `${secTag} · ${biomeShort}`;
     elements.hudBag.textContent = `$${p.bagValue}`;
-    elements.hudQuota.textContent = `$${cfg.quota}`;
+    const oq = runState.map?.isTutorial
+      ? { tier: 0, id: 'none', bonusCores: 0 }
+      : getOverQuotaTier(p.bagValue, cfg.quota);
+    elements.hudQuota.textContent =
+      oq.tier === 3
+        ? `$${cfg.quota} · 200% +2◆`
+        : oq.tier === 2
+          ? `$${cfg.quota} · 150% +1◆`
+          : `$${cfg.quota}`;
     const quotaPct = Math.min(100, Math.round((p.bagValue / Math.max(1, cfg.quota)) * 100));
     const quotaState = getQuotaHudState(p.bagValue, cfg.quota);
     const isQuotaAlmost = quotaState === 'almost';
@@ -364,9 +374,14 @@ export function createHudManager({
     elements.hudQuotaBar.classList.toggle('almost-full', isQuotaAlmost);
     elements.hudQuotaBar.parentElement?.classList.toggle('quota-track-almost', isQuotaAlmost);
     elements.quotaPill.classList.toggle('quota-almost', isQuotaAlmost);
-    elements.quotaPill.classList.toggle('quota-met', isQuotaMet);
+    elements.quotaPill.classList.toggle('quota-met', isQuotaMet && oq.tier < 2);
+    elements.quotaPill.classList.toggle('quota-overdrive', oq.tier === 2);
+    elements.quotaPill.classList.toggle('quota-apex', oq.tier >= 3);
     if (elements.quotaPill.dataset.quotaState !== quotaState) {
       elements.quotaPill.dataset.quotaState = quotaState;
+    }
+    if (elements.quotaPill.dataset.overQuota !== oq.id) {
+      elements.quotaPill.dataset.overQuota = oq.id;
     }
 
     // Optional Randomized Facility Objective HUD card

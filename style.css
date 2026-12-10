@@ -207,6 +207,35 @@ html, body {
   color: #4ade80;
 }
 
+.quota-card.quota-overdrive {
+  border-color: rgba(251, 191, 36, 0.88);
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.36), inset 0 0 12px rgba(251, 191, 36, 0.12);
+}
+
+.quota-card.quota-overdrive .quota-fill {
+  background: linear-gradient(90deg, #f59e0b, #fde047);
+}
+
+.quota-card.quota-overdrive .quota-nums strong,
+.quota-card.quota-overdrive .quota-nums span {
+  color: #fde047;
+}
+
+.quota-card.quota-apex {
+  border-color: rgba(244, 63, 94, 0.92);
+  box-shadow: 0 0 22px rgba(244, 63, 94, 0.45), inset 0 0 14px rgba(244, 63, 94, 0.16);
+  animation: hudQuotaAlmostCardPulse 0.86s cubic-bezier(0.42, 0, 0.58, 1) infinite;
+}
+
+.quota-card.quota-apex .quota-fill {
+  background: linear-gradient(90deg, #e11d48, #fb7185, #fde047);
+}
+
+.quota-card.quota-apex .quota-nums strong,
+.quota-card.quota-apex .quota-nums span {
+  color: #fda4af;
+}
+
 .quota-sub {
   display: flex;
   justify-content: space-between;
@@ -3370,6 +3399,8 @@ body.rig-crit .crt-vignette {
   background: #4ade80;
   padding: 2px 6px;
   border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 /* Visual Field Guide Cards & Tag Chips */
@@ -5642,5 +5673,208 @@ body[data-beam-glitch="low_battery"] #hudBatteryPct:not(.critical) {
 .spectrum-note.is-warn {
   color: #fbbf24;
 }
+
+/* Phase 1: Tactical Belt Bar, Black Market, Masterwork Tiers & Sector Gates */
+.belt-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(9, 13, 21, 0.96));
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.belt-meter-group {
+  flex: 1 1 220px;
+  min-width: 190px;
+}
+
+.belt-meter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.belt-title {
+  color: #94a3b8;
+  font-weight: 700;
+}
+
+.belt-count {
+  color: #38bdf8;
+  font-weight: 800;
+}
+
+.belt-count.full {
+  color: #fbbf24;
+}
+
+.belt-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.belt-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0ea5e9, #38bdf8);
+  transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.belt-fill.full {
+  background: linear-gradient(90deg, #d97706, #fbbf24);
+}
+
+.belt-policy-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.policy-chip {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+}
+
+.policy-chip.insured {
+  border-color: rgba(74, 222, 128, 0.6);
+  background: rgba(20, 83, 45, 0.32);
+  color: #86efac;
+}
+
+.policy-chip.uninsured {
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(127, 29, 29, 0.25);
+  color: #fca5a5;
+}
+
+.policy-chip.wager-active {
+  border-color: rgba(192, 132, 252, 0.65);
+  background: rgba(88, 28, 135, 0.32);
+  color: #e9d5ff;
+}
+
+.black-market-grid {
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  margin-bottom: 12px;
+}
+
+.market-card {
+  border-color: rgba(245, 158, 11, 0.36);
+  background: linear-gradient(155deg, rgba(36, 22, 12, 0.42), rgba(10, 14, 22, 0.94));
+}
+
+.market-card.insured-active {
+  border-color: rgba(74, 222, 128, 0.65);
+  background: linear-gradient(155deg, rgba(16, 48, 30, 0.45), rgba(10, 14, 22, 0.94));
+}
+
+.market-card.wager-card {
+  border-color: rgba(168, 85, 247, 0.48);
+  background: linear-gradient(155deg, rgba(44, 18, 66, 0.44), rgba(10, 14, 22, 0.94));
+}
+
+.market-card.wager-locked {
+  border-color: rgba(192, 132, 252, 0.8);
+  box-shadow: 0 0 16px rgba(168, 85, 247, 0.2);
+}
+
+.market-deal-badge {
+  background: #fbbf24;
+  color: #451a03;
+}
+
+.insurance-badge {
+  background: #38bdf8;
+  color: #082f49;
+}
+
+.wager-badge {
+  background: #c084fc;
+  color: #2e1065;
+}
+
+.masterwork-card {
+  border-color: rgba(192, 132, 252, 0.52);
+  background: linear-gradient(155deg, rgba(38, 20, 62, 0.35), rgba(10, 15, 24, 0.94));
+}
+
+.level-pip.masterwork-pip {
+  background: rgba(192, 132, 252, 0.16);
+  border: 1px solid rgba(192, 132, 252, 0.26);
+}
+
+.level-pip.masterwork-pip.filled {
+  background: linear-gradient(90deg, #a855f7, #f472b6);
+  border-color: rgba(244, 114, 182, 0.6);
+  box-shadow: 0 0 8px rgba(192, 132, 252, 0.6);
+}
+
+.shop-op-card.locked-tier,
+.upgrade-card.locked-tier {
+  border-color: rgba(148, 163, 184, 0.22);
+  opacity: 0.88;
+}
+
+.op-gate-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  background: rgba(244, 63, 94, 0.18);
+  border: 1px solid rgba(244, 63, 94, 0.45);
+  color: #fda4af;
+}
+
+.upgrade-btn.btn-dual-cost {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(168, 85, 247, 0.26));
+  border-color: rgba(192, 132, 252, 0.55);
+  color: #f8fafc;
+}
+
+.upgrade-btn.btn-dual-cost:hover:not(:disabled) {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.34), rgba(168, 85, 247, 0.38));
+}
+
+#upgradeGrid,
+#consumableGrid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 760px) {
+  #upgradeGrid,
+  #consumableGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 480px) {
+  #upgradeGrid,
+  #consumableGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
 
 

@@ -238,3 +238,47 @@ test('interact input buffering fires loot pickup when player steps into range wi
     'buffered interact should immediately start or complete loot pickup'
   );
 });
+
+test('moving and roaring monsters radiate colored monster_step and roar soundwave ripples', () => {
+  const rng = createRng('monster-ripple-test');
+  const cfg = getSectorConfig(4, false, rng);
+  const map = generateMap(cfg, rng);
+  const save = sanitizeSave({});
+  const state = createRunState(map, cfg, getPlayerStats(save), save.inventory, rng);
+  const warden = state.monsters.find((m) => m.type === 'warden');
+  assert.ok(warden, 'Sector 4 should spawn The Warden');
+
+  // Position Warden within sight of player so it spots, roars, and chases
+  warden.x = state.player.x + 84;
+  warden.y = state.player.y;
+  warden.state = 'PATROL';
+  warden.stunTimer = 0;
+  warden.stepTimer = 0.7;
+  warden.roarCooldown = 0;
+  state.ripples = [];
+
+  let sawRoarRipple = null;
+  let sawStepRipple = null;
+  for (let i = 0; i < 24; i++) {
+    stepSimulation(state, IDLE_INPUT, 1 / 20);
+    for (const r of state.ripples) {
+      if (r.waveform === 'roar' && r.source === 'monster' && !sawRoarRipple) sawRoarRipple = r;
+      if (r.waveform === 'monster_step' && r.source === 'monster' && !sawStepRipple) {
+        sawStepRipple = r;
+      }
+    }
+    if (sawRoarRipple && sawStepRipple) break;
+  }
+
+  assert.ok(sawRoarRipple, 'spotting Warden should emit a colored roar soundwave ripple');
+  assert.equal(sawRoarRipple.color, '#f43f5e');
+  assert.equal(sawRoarRipple.ringCount, 3);
+  assert.equal(sawRoarRipple.staggered, true);
+  assert.ok(sawRoarRipple.shockwaveFillAlpha > 0.15);
+
+  assert.ok(sawStepRipple, 'moving monster should emit a colored monster_step ripple');
+  assert.equal(sawStepRipple.subKind, 'monster_step');
+  assert.equal(sawStepRipple.staggered, true);
+  assert.ok(sawStepRipple.shockwaveFillAlpha > 0);
+});
+

@@ -4,6 +4,15 @@ import {
   syncDailyMissionState,
 } from './dailyQuests.js';
 import {
+  CONTRACT_BY_ID,
+  INSURANCE_COST,
+  MARKET_REROLL_COST,
+  createBlackMarketState,
+  evaluateHighStakesContract,
+  getBlackMarketOffers,
+  sanitizeBlackMarketState,
+} from './blackMarket.js';
+import {
   DEFAULT_DISCOVERED_OBJECTS,
   deriveMigratedDiscoveredObjects,
 } from './worldObjectsGuide.js';
@@ -84,42 +93,69 @@ export function getBiomeForSector(sector) {
 }
 
 export const BOSS_WARDEN_BOUNTY = 250;
+export const BASE_BELT_CAPACITY = 3;
 
+/**
+ * 6 Permanent Rig Upgrades (5 Tiers each):
+ * - Tiers 1-2: Credits ($) only (accessible early)
+ * - Tier 3: Credits ($) + Requires Sector 02 Cleared
+ * - Tier 4 (Masterwork): Credits ($) + Relic Cores (◆) + Requires Sector 04 Cleared
+ * - Tier 5 (Apex): Credits ($) + Relic Cores (◆) + Requires Sector 06 Cleared
+ */
 export const UPGRADE_DEFS = [
   {
     id: 'lens',
     name: 'Tungsten Lens',
-    maxLevel: 3,
-    costs: [320, 680, 1250],
+    maxLevel: 5,
+    costs: [420, 920, 1750, 2900, 4600],
+    coreCosts: [0, 0, 0, 3, 7],
+    reqClearedSector: [0, 0, 2, 4, 6],
     desc: 'Wider, longer flashlight beam and slower battery drain.',
   },
   {
     id: 'boots',
     name: 'Muffled Soles',
-    maxLevel: 3,
-    costs: [280, 620, 1150],
-    desc: 'Smaller noise ripples, faster crouch, and -16% Sneak stamina drain.',
+    maxLevel: 5,
+    costs: [380, 840, 1620, 2700, 4250],
+    coreCosts: [0, 0, 0, 3, 6],
+    reqClearedSector: [0, 0, 2, 4, 6],
+    desc: 'Smaller noise ripples, faster crouch, and lower Sneak stamina drain.',
   },
   {
     id: 'exo',
     name: 'Rig Exoskeleton',
-    maxLevel: 3,
-    costs: [350, 740, 1350],
+    maxLevel: 5,
+    costs: [460, 980, 1880, 3100, 4900],
+    coreCosts: [0, 0, 0, 4, 8],
+    reqClearedSector: [0, 0, 2, 4, 6],
     desc: 'Reduces heavy-loot slowdown and boosts max stamina & recovery.',
+  },
+  {
+    id: 'belt',
+    name: 'Tactical Rig Belt',
+    maxLevel: 5,
+    costs: [360, 780, 1540, 2600, 4100],
+    coreCosts: [0, 0, 0, 3, 6],
+    reqClearedSector: [0, 0, 2, 4, 6],
+    desc: '+1 Tactical Belt slot per level (3 → 8 total gadgets packed per shift).',
   },
   {
     id: 'decoys',
     name: 'Bolt Bandolier',
-    maxLevel: 3,
-    costs: [260, 560, 1050],
+    maxLevel: 5,
+    costs: [340, 760, 1480, 2450, 3900],
+    coreCosts: [0, 0, 0, 3, 6],
+    reqClearedSector: [0, 0, 2, 4, 6],
     desc: '+1 starting Decoy Bolt per level (base 2) to lure Stalkers.',
   },
   {
     id: 'sonar',
     name: 'Tactical Sonar',
-    maxLevel: 3,
-    costs: [380, 780, 1420],
-    desc: 'Longer-range Sonar Ping and faster cooldown (28s -> 13s).',
+    maxLevel: 5,
+    costs: [480, 1020, 1940, 3200, 5000],
+    coreCosts: [0, 0, 0, 4, 8],
+    reqClearedSector: [0, 0, 2, 4, 6],
+    desc: 'Longer-range Sonar Ping and faster cooldown (24s → 9s).',
   },
 ];
 
@@ -174,6 +210,10 @@ export const CONSUMABLE_DEFS = [
   },
 ];
 
+/**
+ * Specialist Operators now require BOTH Credits ($) AND Relic Cores (◆)
+ * plus a Sector Clearance unlock gate (no bypassing Core progression with cash farming).
+ */
 export const SUIT_DEFS = [
   {
     id: 'scavenger',
@@ -183,6 +223,7 @@ export const SUIT_DEFS = [
     role: 'BALANCED SURVIVOR',
     cost: 0,
     coreCost: 0,
+    reqClearedSector: 0,
     accent: '#f59e0b',
     stats: { speed: 3, stealth: 3, shield: 2, battery: 3 },
     perk: '-12% Heavy Slow + 1 Free Flare',
@@ -196,6 +237,7 @@ export const SUIT_DEFS = [
     role: 'ARMORED SURVIVOR',
     cost: 0,
     coreCost: 0,
+    reqClearedSector: 0,
     accent: '#ef4444',
     stats: { speed: 3, stealth: 3, shield: 5, battery: 3 },
     perk: 'RIG 3/3 Shield + Fast Stamina',
@@ -207,8 +249,9 @@ export const SUIT_DEFS = [
     gender: 'MALE',
     name: 'Tech Sapper',
     role: 'HACKER & TRAPPER',
-    cost: 850,
-    coreCost: 6,
+    cost: 1100,
+    coreCost: 4,
+    reqClearedSector: 1,
     accent: '#fb923c',
     stats: { speed: 3, stealth: 3, shield: 3, battery: 4 },
     perk: '2x Fast Hack/Disarm (+$65) + Sensor',
@@ -220,8 +263,9 @@ export const SUIT_DEFS = [
     gender: 'MALE',
     name: 'Hazmat Bio-Tech',
     role: 'REACTOR SPECIALIST',
-    cost: 1350,
-    coreCost: 10,
+    cost: 1850,
+    coreCost: 8,
+    reqClearedSector: 2,
     accent: '#34d399',
     stats: { speed: 3, stealth: 3, shield: 3, battery: 5 },
     perk: 'Shock Immune + 25% Beam + Cell',
@@ -233,8 +277,9 @@ export const SUIT_DEFS = [
     gender: 'FEMALE',
     name: 'Phantom Recon',
     role: 'SHADOW STEALTH',
-    cost: 2100,
-    coreCost: 15,
+    cost: 2900,
+    coreCost: 14,
+    reqClearedSector: 4,
     accent: '#38bdf8',
     stats: { speed: 4, stealth: 5, shield: 2, battery: 4 },
     perk: '-28% Noise • -30% Sneak Drain + Smoke',
@@ -246,8 +291,9 @@ export const SUIT_DEFS = [
     gender: 'MALE',
     name: 'Apex Spec-Ops',
     role: 'ELITE EXTRACTOR',
-    cost: 3200,
+    cost: 4400,
     coreCost: 22,
+    reqClearedSector: 6,
     accent: '#f43f5e',
     stats: { speed: 5, stealth: 4, shield: 4, battery: 4 },
     perk: '+Sprint Speed + 2 Bolts + EMP',
@@ -255,33 +301,23 @@ export const SUIT_DEFS = [
   },
 ];
 
+// Credit-only supply crates with automatic 20% discount pro-rated to fit remaining Tactical Belt slots.
 export const BUNDLE_DEFS = [
   {
     id: 'tactical_crate',
     name: 'Tactical Extraction Crate',
-    cost: 260,
-    coreCost: 0,
-    saveText: 'SAVE $65',
+    discountRate: 0.2,
+    saveText: '20% OFF',
     items: { flare: 1, emp: 1, cell: 1 },
-    desc: '1x Flare Stick + 1x EMP Charge + 1x Spare Cell.',
+    desc: '1x Flare Stick + 1x EMP Charge + 1x Spare Cell. Auto-prorated to your open Belt slots.',
   },
   {
     id: 'stealth_crate',
     name: 'Phantom Stealth Crate',
-    cost: 260,
-    coreCost: 0,
-    saveText: 'SAVE $65',
+    discountRate: 0.2,
+    saveText: '20% OFF',
     items: { smoke: 1, sensor: 1, adrenaline: 1 },
-    desc: '1x Smoke Canister + 1x Motion Sensor + 1x Adrenaline.',
-  },
-  {
-    id: 'relic_supply_crate',
-    name: 'Apex Relic Drop (Core Crate)',
-    cost: 0,
-    coreCost: 2,
-    saveText: '2◆ CORES',
-    items: { flare: 1, emp: 1, cell: 1, smoke: 1 },
-    desc: 'Elite Drop: 1x Flare + 1x EMP + 1x Spare Cell + 1x Smoke!',
+    desc: '1x Smoke Canister + 1x Motion Sensor + 1x Adrenaline. Auto-prorated to open Belt slots.',
   },
 ];
 
@@ -336,31 +372,122 @@ export const STORY_CHAPTER_DEFS = [
   },
 ];
 
+export function hasClearedSector(save, reqSector) {
+  const req = Math.max(0, Math.floor(Number(reqSector) || 0));
+  if (req <= 0) return true;
+  if (!save) return false;
+  if (save.clearedSectors?.[String(req)]) return true;
+  return (save.bestSector || 1) > req;
+}
+
+export function getBeltCapacity(save) {
+  const lvl = safeNonNegInt(save?.upgrades?.belt, 0, 5);
+  return BASE_BELT_CAPACITY + lvl;
+}
+
+export function getBeltUsed(save) {
+  const inv = save?.inventory || {};
+  let total = 0;
+  for (const def of CONSUMABLE_DEFS) {
+    total += safeNonNegInt(inv[def.id], 0, def.maxCarry);
+  }
+  return total;
+}
+
+export function getBeltRemaining(save) {
+  return Math.max(0, getBeltCapacity(save) - getBeltUsed(save));
+}
+
+export function getOverQuotaTier(bagValue, quota) {
+  const bag = Math.max(0, Number(bagValue) || 0);
+  const target = Math.max(1, Number(quota) || 1);
+  const ratio = bag / target;
+  if (ratio >= 2.0) {
+    return {
+      tier: 3,
+      id: 'apex',
+      label: '200% APEX HAUL',
+      shortLabel: '200% +2◆',
+      bonusMult: 0.75,
+      bonusCores: 2,
+      threatSpeedMult: 1.18,
+      growlRateMult: 1.45,
+    };
+  }
+  if (ratio >= 1.5) {
+    return {
+      tier: 2,
+      id: 'overdrive',
+      label: '150% OVER-QUOTA',
+      shortLabel: '150% +1◆',
+      bonusMult: 0.35,
+      bonusCores: 1,
+      threatSpeedMult: 1.1,
+      growlRateMult: 1.25,
+    };
+  }
+  if (ratio >= 1.0) {
+    return {
+      tier: 1,
+      id: 'met',
+      label: 'QUOTA MET',
+      shortLabel: 'QUOTA MET',
+      bonusMult: 0,
+      bonusCores: 0,
+      threatSpeedMult: 1.0,
+      growlRateMult: 1.0,
+    };
+  }
+  return {
+    tier: 0,
+    id: 'normal',
+    label: 'COLLECTING',
+    shortLabel: '',
+    bonusMult: 0,
+    bonusCores: 0,
+    threatSpeedMult: 1.0,
+    growlRateMult: 1.0,
+  };
+}
+
+export function getUpgradeRequirement(def, currentLevel) {
+  if (!def || currentLevel >= def.maxLevel) return null;
+  return {
+    cost: def.costs[currentLevel],
+    coreCost: def.coreCosts?.[currentLevel] || 0,
+    reqClearedSector: def.reqClearedSector?.[currentLevel] || 0,
+    isMasterwork: currentLevel >= 3,
+  };
+}
+
 export function getUpgradePreview(save, def) {
   const lvl = save.upgrades?.[def.id] || 0;
-  if (lvl >= def.maxLevel) return 'MAX PERFORMANCE REACHED';
+  if (lvl >= def.maxLevel) return 'MAX APEX PERFORMANCE';
   if (def.id === 'lens') {
-    const a = 295 + lvl * 45;
-    const b = 295 + (lvl + 1) * 45;
-    return `Beam: ${a} → ${b}px • Drain ↓15%`;
+    const a = 295 + lvl * 36;
+    const b = 295 + (lvl + 1) * 36;
+    return `Beam: ${a} → ${b}px • Drain ↓11%`;
   }
   if (def.id === 'boots') {
-    const a = Math.round((1 - lvl * 0.13) * 100);
-    const b = Math.round((1 - (lvl + 1) * 0.13) * 100);
-    return `Noise: ${a}% → ${b}% • Sneak Drain ↓16%`;
+    const a = Math.round((1 - lvl * 0.09) * 100);
+    const b = Math.round((1 - (lvl + 1) * 0.09) * 100);
+    return `Noise: ${a}% → ${b}% • Sneak Drain ↓11%`;
   }
   if (def.id === 'exo') {
-    const a = 100 + lvl * 22;
-    const b = 100 + (lvl + 1) * 22;
+    const a = 100 + lvl * 18;
+    const b = 100 + (lvl + 1) * 18;
     return `Stamina: ${a} → ${b} • Lighter Carry`;
+  }
+  if (def.id === 'belt') {
+    return `Belt Loadout: ${BASE_BELT_CAPACITY + lvl} → ${BASE_BELT_CAPACITY + lvl + 1} slots`;
   }
   if (def.id === 'decoys') {
     return `Start Bolts: ${2 + lvl} → ${3 + lvl}`;
   }
   if (def.id === 'sonar') {
-    const a = Math.max(12, 28 - lvl * 5);
-    const b = Math.max(12, 28 - (lvl + 1) * 5);
-    return `Cooldown: ${a}s → ${b}s • Range +90px`;
+    const a = Math.max(9, 24 - lvl * 3);
+    const b = Math.max(9, 24 - (lvl + 1) * 3);
+    return `Cooldown: ${a}s → ${b}s • Range +95px`;
   }
   return def.desc;
 }
@@ -382,7 +509,8 @@ export const ACHIEVEMENT_DEFS = [
   { id: 'keycard_pro', name: 'Silent Clearance', reward: 100, desc: 'Unlock a Vault using a Security Keycard.' },
 ];
 
-export const OPERATOR_XP_THRESHOLDS = [0, 260, 680, 1300, 2200];
+// Stretched 10-level Operator Mastery progression for multi-week play
+export const OPERATOR_XP_THRESHOLDS = [0, 320, 820, 1550, 2600, 3950, 5600, 7600, 10200, 14500];
 
 export function getOperatorLevelInfo(xp = 0) {
   const safeXp = Math.max(0, Number(xp) || 0);
@@ -407,9 +535,11 @@ export const SECTOR_MAP_DEFS = [
 ];
 
 export function getCareerRank(totalExtracts) {
-  if (totalExtracts >= 18) return 'APEX RUNNER';
-  if (totalExtracts >= 10) return 'VETERAN';
-  if (totalExtracts >= 5) return 'OPERATIVE';
+  if (totalExtracts >= 80) return 'SITE-09 LEGEND';
+  if (totalExtracts >= 48) return 'APEX RUNNER';
+  if (totalExtracts >= 28) return 'SPECIALIST';
+  if (totalExtracts >= 15) return 'VETERAN';
+  if (totalExtracts >= 7) return 'OPERATIVE';
   if (totalExtracts >= 2) return 'SCAVENGER';
   return 'ROOKIE';
 }
@@ -422,6 +552,9 @@ const DEFAULT_SAVE = {
   streak: 0,
   bestStreak: 0,
   tutorialDone: false,
+  rigInsured: false,
+  activeBountyContract: null,
+  blackMarket: createBlackMarketState(0),
   equippedSuit: 'scavenger',
   ownedSuits: {
     scavenger: true,
@@ -488,6 +621,7 @@ const DEFAULT_SAVE = {
     lens: 0,
     boots: 0,
     exo: 0,
+    belt: 0,
     decoys: 0,
     sonar: 0,
   },
@@ -598,6 +732,11 @@ export function sanitizeSave(parsed, dateKey = undefined) {
   }
 
   const missions = syncDailyMissionState(parsed.missions, dateKey);
+  const blackMarket = sanitizeBlackMarketState(parsed.blackMarket, dateKey);
+  const activeBountyContract =
+    typeof parsed.activeBountyContract === 'string' && CONTRACT_BY_ID[parsed.activeBountyContract]
+      ? parsed.activeBountyContract
+      : null;
 
   const ps = parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings) ? parsed.settings : {};
   const graphics =
@@ -641,6 +780,9 @@ export function sanitizeSave(parsed, dateKey = undefined) {
     streak,
     bestStreak,
     tutorialDone: Boolean(parsed.tutorialDone),
+    rigInsured: Boolean(parsed.rigInsured),
+    activeBountyContract,
+    blackMarket,
     equippedSuit,
     ownedSuits,
     clearedSectors: cleared,
@@ -776,13 +918,28 @@ export function tryPurchaseUpgrade(save, upgradeId) {
   const def = UPGRADE_DEFS.find((u) => u.id === upgradeId);
   if (!def || !save || !save.upgrades) return { ok: false, reason: 'invalid' };
   const lvl = safeNonNegInt(save.upgrades[def.id], 0, def.maxLevel);
-  const cost = getUpgradeCost(def, lvl);
-  if (cost === null) return { ok: false, reason: 'maxed' };
+  const req = getUpgradeRequirement(def, lvl);
+  if (!req) return { ok: false, reason: 'maxed' };
+  if (req.reqClearedSector > 0 && !hasClearedSector(save, req.reqClearedSector)) {
+    return { ok: false, reason: 'sector_locked', reqClearedSector: req.reqClearedSector };
+  }
   const cash = safeNonNegInt(save.bankedCash, 0);
-  if (cash < cost) return { ok: false, reason: 'insufficient_funds', cost, shortfall: cost - cash };
-  save.bankedCash = cash - cost;
+  if (cash < req.cost) {
+    return { ok: false, reason: 'insufficient_funds', cost: req.cost, shortfall: req.cost - cash };
+  }
+  const cores = safeNonNegInt(save.relicCores, 0, 99999);
+  if (req.coreCost > 0 && cores < req.coreCost) {
+    return {
+      ok: false,
+      reason: 'insufficient_cores',
+      coreCost: req.coreCost,
+      shortfall: req.coreCost - cores,
+    };
+  }
+  save.bankedCash = cash - req.cost;
+  if (req.coreCost > 0) save.relicCores = cores - req.coreCost;
   save.upgrades[def.id] = lvl + 1;
-  return { ok: true, def, newLevel: lvl + 1, cost };
+  return { ok: true, def, newLevel: lvl + 1, cost: req.cost, coreCost: req.coreCost };
 }
 
 export function tryPurchaseConsumable(save, consumableId) {
@@ -790,8 +947,13 @@ export function tryPurchaseConsumable(save, consumableId) {
   if (!def || !save || !save.inventory) return { ok: false, reason: 'invalid' };
   const count = safeNonNegInt(save.inventory[def.id], 0, def.maxCarry);
   if (count >= def.maxCarry) return { ok: false, reason: 'full' };
+  if (getBeltRemaining(save) <= 0) {
+    return { ok: false, reason: 'belt_full', capacity: getBeltCapacity(save) };
+  }
   const cash = safeNonNegInt(save.bankedCash, 0);
-  if (cash < def.cost) return { ok: false, reason: 'insufficient_funds', cost: def.cost, shortfall: def.cost - cash };
+  if (cash < def.cost) {
+    return { ok: false, reason: 'insufficient_funds', cost: def.cost, shortfall: def.cost - cash };
+  }
   save.bankedCash = cash - def.cost;
   save.inventory[def.id] = count + 1;
   return { ok: true, def, count: count + 1, cost: def.cost };
@@ -808,51 +970,224 @@ export function trySellConsumable(save, consumableId) {
   return { ok: true, def, count: count - 1, refund };
 }
 
-export function tryPurchaseSuit(save, suitId, currency = 'cash') {
+/**
+ * Specialist Operators require Sector Clearance + BOTH Credits ($) AND Relic Cores (◆).
+ */
+export function tryPurchaseSuit(save, suitId) {
   const def = SUIT_DEFS.find((s) => s.id === suitId);
   if (!def || !save || !save.ownedSuits) return { ok: false, reason: 'invalid' };
   if (save.ownedSuits[def.id]) return { ok: false, reason: 'already_owned' };
-  if (currency === 'cores') {
-    const coreCost = def.coreCost || 4;
-    const cores = safeNonNegInt(save.relicCores, 0, 99999);
-    if (cores < coreCost) return { ok: false, reason: 'insufficient_cores', coreCost, shortfall: coreCost - cores };
-    save.relicCores = cores - coreCost;
-    save.ownedSuits[def.id] = true;
-    save.equippedSuit = def.id;
-    return { ok: true, def, currency: 'cores', spent: coreCost };
+  if ((def.reqClearedSector || 0) > 0 && !hasClearedSector(save, def.reqClearedSector)) {
+    return { ok: false, reason: 'sector_locked', reqClearedSector: def.reqClearedSector };
   }
   const cash = safeNonNegInt(save.bankedCash, 0);
-  if (cash < def.cost) return { ok: false, reason: 'insufficient_funds', cost: def.cost, shortfall: def.cost - cash };
-  save.bankedCash = cash - def.cost;
+  const cores = safeNonNegInt(save.relicCores, 0, 99999);
+  const cashCost = def.cost || 0;
+  const coreCost = def.coreCost || 0;
+  if (cash < cashCost) {
+    return { ok: false, reason: 'insufficient_funds', cost: cashCost, shortfall: cashCost - cash };
+  }
+  if (cores < coreCost) {
+    return { ok: false, reason: 'insufficient_cores', coreCost, shortfall: coreCost - cores };
+  }
+  save.bankedCash = cash - cashCost;
+  save.relicCores = cores - coreCost;
   save.ownedSuits[def.id] = true;
   save.equippedSuit = def.id;
-  return { ok: true, def, currency: 'cash', spent: def.cost };
+  return { ok: true, def, spentCash: cashCost, spentCores: coreCost };
+}
+
+/**
+ * Computes exact pro-rated bundle contents & price based on both per-item maxCarry
+ * and remaining Tactical Belt capacity—never charging for items that cannot fit!
+ */
+export function getBundleQuote(save, bundleId) {
+  const b = BUNDLE_DEFS.find((x) => x.id === bundleId);
+  if (!b || !save || !save.inventory) return null;
+  let beltLeft = getBeltRemaining(save);
+  const fittingItems = [];
+  let retailTotal = 0;
+  let anyItemRoom = false;
+
+  for (const [id, qty] of Object.entries(b.items)) {
+    const cdef = CONSUMABLE_DEFS.find((c) => c.id === id);
+    if (!cdef) continue;
+    const cur = safeNonNegInt(save.inventory[id], 0, cdef.maxCarry);
+    const room = Math.max(0, cdef.maxCarry - cur);
+    if (room > 0) anyItemRoom = true;
+    const grant = Math.min(qty, room, beltLeft);
+    if (grant > 0) {
+      fittingItems.push({ id, name: cdef.name, qty: grant, unitCost: cdef.cost });
+      retailTotal += cdef.cost * grant;
+      beltLeft -= grant;
+    }
+  }
+
+  const discountRate = b.discountRate ?? 0.2;
+  const finalCost = Math.round(retailTotal * (1 - discountRate));
+  const savings = Math.max(0, retailTotal - finalCost);
+  const reason =
+    fittingItems.length > 0 ? 'ok' : !anyItemRoom ? 'full' : 'belt_full';
+
+  return {
+    bundle: b,
+    fittingItems,
+    totalCount: fittingItems.reduce((acc, it) => acc + it.qty, 0),
+    retailTotal,
+    cost: finalCost,
+    savings,
+    isPartial: fittingItems.length > 0 && fittingItems.length < Object.keys(b.items).length,
+    reason,
+  };
 }
 
 export function tryPurchaseBundle(save, bundleId) {
-  const b = BUNDLE_DEFS.find((x) => x.id === bundleId);
-  if (!b || !save || !save.inventory) return { ok: false, reason: 'invalid' };
-  const canFit = Object.entries(b.items).some(([id]) => {
-    const cdef = CONSUMABLE_DEFS.find((c) => c.id === id);
-    return (save.inventory[id] || 0) < (cdef ? cdef.maxCarry : 3);
-  });
-  if (!canFit) return { ok: false, reason: 'full' };
-  const isCore = (b.coreCost || 0) > 0;
-  if (isCore) {
-    const cores = safeNonNegInt(save.relicCores, 0, 99999);
-    if (cores < b.coreCost) return { ok: false, reason: 'insufficient_cores' };
-    save.relicCores = cores - b.coreCost;
-  } else {
-    const cash = safeNonNegInt(save.bankedCash, 0);
-    if (cash < b.cost) return { ok: false, reason: 'insufficient_funds' };
-    save.bankedCash = cash - b.cost;
+  const quote = getBundleQuote(save, bundleId);
+  if (!quote) return { ok: false, reason: 'invalid' };
+  if (quote.reason !== 'ok') return { ok: false, reason: quote.reason };
+  const cash = safeNonNegInt(save.bankedCash, 0);
+  if (cash < quote.cost) {
+    return {
+      ok: false,
+      reason: 'insufficient_funds',
+      cost: quote.cost,
+      shortfall: quote.cost - cash,
+    };
   }
-  for (const [id, qty] of Object.entries(b.items)) {
-    const cdef = CONSUMABLE_DEFS.find((c) => c.id === id);
+  save.bankedCash = cash - quote.cost;
+  for (const it of quote.fittingItems) {
+    const cdef = CONSUMABLE_DEFS.find((c) => c.id === it.id);
     const cap = cdef ? cdef.maxCarry : 3;
-    save.inventory[id] = Math.min(cap, safeNonNegInt(save.inventory[id], 0, cap) + qty);
+    save.inventory[it.id] = Math.min(cap, safeNonNegInt(save.inventory[it.id], 0, cap) + it.qty);
   }
-  return { ok: true, bundle: b, currency: isCore ? 'cores' : 'cash' };
+  return {
+    ok: true,
+    bundle: quote.bundle,
+    currency: 'cash',
+    cost: quote.cost,
+    granted: quote.fittingItems,
+  };
+}
+
+export function tryPurchaseBlackMarketGear(save) {
+  if (!save || !save.inventory) return { ok: false, reason: 'invalid' };
+  save.blackMarket = sanitizeBlackMarketState(save.blackMarket);
+  const { contraband } = getBlackMarketOffers(save.blackMarket);
+  if (contraband.sold) return { ok: false, reason: 'sold_out' };
+  const def = CONSUMABLE_DEFS.find((c) => c.id === contraband.itemId);
+  if (!def) return { ok: false, reason: 'invalid' };
+  const cur = safeNonNegInt(save.inventory[def.id], 0, def.maxCarry);
+  if (cur >= def.maxCarry) return { ok: false, reason: 'full' };
+  if (getBeltRemaining(save) <= 0) return { ok: false, reason: 'belt_full' };
+  const cash = safeNonNegInt(save.bankedCash, 0);
+  if (cash < contraband.cost) {
+    return {
+      ok: false,
+      reason: 'insufficient_funds',
+      cost: contraband.cost,
+      shortfall: contraband.cost - cash,
+    };
+  }
+  save.bankedCash = cash - contraband.cost;
+  save.inventory[def.id] = cur + 1;
+  save.blackMarket.gearSold = true;
+  return { ok: true, item: contraband, cost: contraband.cost };
+}
+
+export function tryPurchaseInsurance(save) {
+  if (!save) return { ok: false, reason: 'invalid' };
+  if (save.rigInsured) return { ok: false, reason: 'already_insured' };
+  const cash = safeNonNegInt(save.bankedCash, 0);
+  if (cash < INSURANCE_COST) {
+    return {
+      ok: false,
+      reason: 'insufficient_funds',
+      cost: INSURANCE_COST,
+      shortfall: INSURANCE_COST - cash,
+    };
+  }
+  save.bankedCash = cash - INSURANCE_COST;
+  save.rigInsured = true;
+  return { ok: true, cost: INSURANCE_COST };
+}
+
+export function tryAcceptBountyContract(save) {
+  if (!save) return { ok: false, reason: 'invalid' };
+  save.blackMarket = sanitizeBlackMarketState(save.blackMarket);
+  if (save.activeBountyContract) return { ok: false, reason: 'already_active' };
+  const { bountyContract } = getBlackMarketOffers(save.blackMarket);
+  const cash = safeNonNegInt(save.bankedCash, 0);
+  if (cash < bountyContract.buyIn) {
+    return {
+      ok: false,
+      reason: 'insufficient_funds',
+      cost: bountyContract.buyIn,
+      shortfall: bountyContract.buyIn - cash,
+    };
+  }
+  save.bankedCash = cash - bountyContract.buyIn;
+  save.activeBountyContract = bountyContract.id;
+  return { ok: true, contract: bountyContract, cost: bountyContract.buyIn };
+}
+
+export function tryRerollBlackMarket(save, dateKey = undefined) {
+  if (!save) return { ok: false, reason: 'invalid' };
+  save.blackMarket = sanitizeBlackMarketState(save.blackMarket, dateKey);
+  if (save.blackMarket.rerolled) return { ok: false, reason: 'already_rerolled' };
+  const cash = safeNonNegInt(save.bankedCash, 0);
+  if (cash < MARKET_REROLL_COST) {
+    return {
+      ok: false,
+      reason: 'insufficient_funds',
+      cost: MARKET_REROLL_COST,
+      shortfall: MARKET_REROLL_COST - cash,
+    };
+  }
+  save.bankedCash = cash - MARKET_REROLL_COST;
+  const nextMarket = createBlackMarketState(save.blackMarket.rotation + 1, save.blackMarket.dateKey);
+  nextMarket.rerolled = true;
+  save.blackMarket = nextMarket;
+  return { ok: true, cost: MARKET_REROLL_COST, blackMarket: nextMarket };
+}
+
+export function advanceBlackMarketAfterShift(save, dateKey = undefined) {
+  if (!save) return null;
+  const cur = sanitizeBlackMarketState(save.blackMarket, dateKey);
+  const next = createBlackMarketState(cur.rotation + 1, dateKey || cur.dateKey);
+  save.blackMarket = next;
+  return next;
+}
+
+/**
+ * Applies death stakes to Tactical Belt inventory & active high-stakes wager:
+ * - If Rig Insurance is active, protects all belt gear and consumes the policy.
+ * - Otherwise, drops uninsured consumables carried on the shift.
+ * - Any active High-Stakes Bounty Contract is forfeited on KIA.
+ */
+export function resolveDeathLoadoutStakes(save, isTutorial = false) {
+  if (!save || isTutorial) {
+    return { insuredSaved: false, lostCount: 0, wagerForfeited: null };
+  }
+  const wagerForfeited = save.activeBountyContract
+    ? CONTRACT_BY_ID[save.activeBountyContract] || null
+    : null;
+  save.activeBountyContract = null;
+
+  const carried = getBeltUsed(save);
+  if (save.rigInsured) {
+    save.rigInsured = false;
+    return { insuredSaved: true, lostCount: 0, preservedCount: carried, wagerForfeited };
+  }
+
+  let lostCount = 0;
+  for (const def of CONSUMABLE_DEFS) {
+    const cur = safeNonNegInt(save.inventory?.[def.id], 0, def.maxCarry);
+    if (cur > 0) {
+      lostCount += cur;
+      save.inventory[def.id] = 0;
+    }
+  }
+  return { insuredSaved: false, lostCount, preservedCount: 0, wagerForfeited };
 }
 
 export function calculateExtractionRewards({
@@ -869,6 +1204,7 @@ export function calculateExtractionRewards({
   objectiveRewardCores = 0,
   rareEncounterBounty = 0,
   bossLockdownBroken = false,
+  activeBountyContract = null,
 }) {
   const safeBag = Math.max(0, Math.floor(Number(baseBag) || 0));
   const cfg = sectorConfig || { sector: 1, quota: 180, isBossSector: false, contract: SHIFT_CONTRACTS.standard };
@@ -876,7 +1212,13 @@ export function calculateExtractionRewards({
   const contract = cfg.contract || SHIFT_CONTRACTS.standard;
 
   const surplus = Math.max(0, safeBag - (cfg.quota || 0));
-  const surplusBonus = Math.round(surplus * 0.15);
+  const overQuota = getOverQuotaTier(safeBag, cfg.quota || 180);
+  // Push-Your-Luck Over-Quota replaces weak flat 15% with tiered risk-reward payouts!
+  const surplusBonus =
+    overQuota.tier >= 2
+      ? Math.round(safeBag * overQuota.bonusMult)
+      : Math.round(surplus * 0.15);
+
   const contractBonus =
     contract.id === 'silent'
       ? stalkerAlerts === 0
@@ -891,6 +1233,19 @@ export function calculateExtractionRewards({
     : 0;
   const objectiveBonus = objectiveCompleted ? Math.max(0, Math.floor(Number(objectiveRewardCash) || 0)) : 0;
   const rareBonus = Math.max(0, Math.floor(Number(rareEncounterBounty) || 0));
+
+  const wagerResult = evaluateHighStakesContract(activeBountyContract, {
+    extracted: true,
+    stalkerAlerts,
+    overQuotaTier: overQuota.tier,
+    hp,
+    maxHp,
+    usedVault,
+    objectiveCompleted,
+  });
+  const wagerBonusCash = wagerResult.cashWon || 0;
+  const wagerBonusCores = wagerResult.coresWon || 0;
+
   const totalCash =
     safeBag +
     surplusBonus +
@@ -899,20 +1254,23 @@ export function calculateExtractionRewards({
     closeCallBonus +
     bossBounty +
     objectiveBonus +
-    rareBonus;
+    rareBonus +
+    wagerBonusCash;
 
   let earnedStars = 1;
   if (prevSector > 0) {
-    if (stalkerAlerts === 0 || surplus >= 85 || objectiveCompleted) earnedStars += 1;
+    if (stalkerAlerts === 0 || overQuota.tier >= 2 || objectiveCompleted) earnedStars += 1;
     if (usedVault || hp >= maxHp) earnedStars += 1;
   }
 
+  // Tightened Core Faucet: Relic Cores are earned ONLY from Vaults, Bosses, Objectives, Over-Quota Tiers, or Wagers!
   const coresEarned =
     prevSector > 0
-      ? (prevSector >= 2 || earnedStars >= 2 ? 1 : 0) +
-        (usedVault ? 1 : 0) +
+      ? (usedVault ? 1 : 0) +
         (cfg.isBossSector ? (bossLockdownBroken ? 2 : 1) : 0) +
-        (objectiveCompleted ? Math.max(0, Math.floor(Number(objectiveRewardCores) || 0)) : 0)
+        (objectiveCompleted ? Math.max(0, Math.floor(Number(objectiveRewardCores) || 0)) : 0) +
+        overQuota.bonusCores +
+        wagerBonusCores
       : 0;
 
   const xpGain =
@@ -921,6 +1279,7 @@ export function calculateExtractionRewards({
       : 35 +
         prevSector * 12 +
         earnedStars * 10 +
+        (overQuota.tier >= 2 ? overQuota.tier * 12 : 0) +
         (bossBounty > 0 ? 45 : 0) +
         (objectiveCompleted ? 25 : 0) +
         (rareBonus > 0 ? 20 : 0);
@@ -929,6 +1288,9 @@ export function calculateExtractionRewards({
     baseBag: safeBag,
     surplus,
     surplusBonus,
+    overQuotaTier: overQuota.tier,
+    overQuotaLabel: overQuota.label,
+    overQuotaCores: overQuota.bonusCores,
     contractBonus,
     contractName: contract.name,
     newStreak,
@@ -937,6 +1299,9 @@ export function calculateExtractionRewards({
     bossBounty,
     objectiveBonus,
     rareBonus,
+    wagerResult,
+    wagerBonusCash,
+    wagerBonusCores,
     totalCash,
     earnedStars,
     coresEarned,
@@ -954,9 +1319,9 @@ export function getPlayerStats(save) {
   const suit = save.equippedSuit || 'scavenger';
   const opLevel = getOperatorLevelInfo(save.operatorXp?.[suit] || 0).level;
   const lvBonus = opLevel - 1;
-  const spdMult = 1 + lvBonus * 0.035;
-  const drainMult = Math.max(0.75, 1 - lvBonus * 0.045);
-  const noiseLvMult = Math.max(0.78, 1 - lvBonus * 0.04);
+  const spdMult = 1 + lvBonus * 0.02;
+  const drainMult = Math.max(0.72, 1 - lvBonus * 0.025);
+  const noiseLvMult = Math.max(0.74, 1 - lvBonus * 0.022);
   const isScavenger = suit === 'scavenger';
   const isMedic = suit === 'medic';
   const isEngineer = suit === 'engineer';
@@ -974,25 +1339,26 @@ export function getPlayerStats(save) {
   return {
     suitId: suit,
     opLevel,
+    beltCapacity: getBeltCapacity(save),
     maxHp: isMedic ? 3 : 2,
     shockImmune: isHazmat,
-    channelSpeedMult: isEngineer ? 2.0 + lvBonus * 0.15 : 1.0 + lvBonus * 0.08,
-    trapScrapBonus: isEngineer ? 65 + lvBonus * 10 : 45 + lvBonus * 5,
+    channelSpeedMult: isEngineer ? 2.0 + lvBonus * 0.08 : 1.0 + lvBonus * 0.05,
+    trapScrapBonus: isEngineer ? 65 + lvBonus * 6 : 45 + lvBonus * 4,
     bonusItem: bonusMap[suit] || null,
-    beamRange: Math.round((295 + u.lens * 45) * (1 + lvBonus * 0.03)),
-    beamHalfAngle: 0.44 + u.lens * 0.055,
-    batteryDrainRate: Math.max(0.62, (1.65 - u.lens * 0.25) * (isHazmat ? 0.75 : 1) * drainMult),
-    noiseScale: Math.max(0.38, (1 - u.boots * 0.13) * (isGhost ? 0.72 : isSpecops ? 0.88 : 1) * noiseLvMult),
-    crouchSpeed: Math.round((98 + u.boots * 11) * (isGhost ? 1.2 : 1) * spdMult),
-    crouchDrainRate: Math.max(6.5, 14.5 * (1 - u.boots * 0.16) * (isGhost ? 0.70 : 1)),
+    beamRange: Math.round((295 + (u.lens || 0) * 36) * (1 + lvBonus * 0.02)),
+    beamHalfAngle: 0.44 + (u.lens || 0) * 0.042,
+    batteryDrainRate: Math.max(0.58, (1.65 - (u.lens || 0) * 0.18) * (isHazmat ? 0.75 : 1) * drainMult),
+    noiseScale: Math.max(0.38, (1 - (u.boots || 0) * 0.09) * (isGhost ? 0.72 : isSpecops ? 0.88 : 1) * noiseLvMult),
+    crouchSpeed: Math.round((98 + (u.boots || 0) * 8) * (isGhost ? 1.2 : 1) * spdMult),
+    crouchDrainRate: Math.max(6.2, 14.5 * (1 - (u.boots || 0) * 0.11) * (isGhost ? 0.70 : 1)),
     walkSpeed: Math.round((isGhost ? 166 : 160) * spdMult),
-    sprintSpeed: Math.round((244 + u.exo * 10) * (isSpecops ? 1.1 : 1) * spdMult),
-    maxStamina: 100 + u.exo * 22 + (isMedic ? 15 : 0) + lvBonus * 6,
-    staminaRegen: 24 + u.exo * 5 + (isMedic ? 6 : 0) + lvBonus * 2,
-    weightPenaltyScale: Math.max(0.38, (1 - u.exo * 0.18) * (isScavenger ? 0.88 : 1)),
-    startingDecoys: 2 + u.decoys + (isSpecops ? 2 : 0),
-    sonarRange: 680 + u.sonar * 115 + (isEngineer ? 80 : 0) + lvBonus * 30,
-    sonarCooldown: Math.max(10, 24 - u.sonar * 4 - lvBonus),
+    sprintSpeed: Math.round((244 + (u.exo || 0) * 8) * (isSpecops ? 1.1 : 1) * spdMult),
+    maxStamina: 100 + (u.exo || 0) * 18 + (isMedic ? 15 : 0) + lvBonus * 4,
+    staminaRegen: 24 + (u.exo || 0) * 4 + (isMedic ? 6 : 0) + lvBonus * 1.2,
+    weightPenaltyScale: Math.max(0.36, (1 - (u.exo || 0) * 0.13) * (isScavenger ? 0.88 : 1)),
+    startingDecoys: 2 + (u.decoys || 0) + (isSpecops ? 2 : 0),
+    sonarRange: 680 + (u.sonar || 0) * 95 + (isEngineer ? 80 : 0) + lvBonus * 20,
+    sonarCooldown: Math.max(9, 24 - (u.sonar || 0) * 3 - Math.floor(lvBonus * 0.5)),
     customization: sanitizeCustomization(save.customization),
   };
 }
@@ -1077,7 +1443,8 @@ export function getSectorConfig(sector, isDaily = false, rng = Math.random) {
     husks,
     lurkers,
     wardens,
-    lootTargetTotal: Math.round(quota * 1.48),
+    // Spawn enough loot so daring players can push to 150%-200% Over-Quota tiers!
+    lootTargetTotal: Math.round(quota * 2.05),
     extractDuration: Math.min(13, 9 + s),
   };
 }

@@ -10,10 +10,15 @@ import {
   resolveCircleWorldCollision,
 } from './map.js';
 import { hasLineOfSight, normalizeAngle, pointInCone } from './raycast.js';
-import { classifySoundWave, getItemSoundRippleSpec } from './soundWaves.js';
+import {
+  classifySoundWave,
+  getItemSoundRippleSpec,
+  getMonsterSoundRippleSpec,
+} from './soundWaves.js';
 import { advanceFacilityObjective } from './facilityObjectives.js';
 import { maybeMutateMonsterVariant, RARE_RELIC_CATALOG } from './secretsEncounters.js';
 import { revealFogOfWar } from './fogOfWar.js';
+import { getOverQuotaTier } from './upgrades.js';
 
 function lerpAngle(a, b, t) {
   let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -508,6 +513,7 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
     pylonsDischargedCount: 0,
     chaseIntensity: 0,
     wardenAnnounced: false,
+    overQuotaTier: 0,
     sectorConfig,
     stats: effectiveStats,
     map,
@@ -657,6 +663,8 @@ export function emitRipple(state, x, y, maxRadius, color, source, notifyMonsters
     source,
     subKind: options.subKind,
     color,
+    accentColor: options.accentColor,
+    ringCount: options.ringCount,
   });
   if (state.ripples.length >= 48) state.ripples.shift();
   state.ripples.push({
@@ -669,6 +677,7 @@ export function emitRipple(state, x, y, maxRadius, color, source, notifyMonsters
     alpha: 0.9,
     source,
     subKind: options.subKind || '',
+    monsterType: options.monsterType || '',
     waveform: wave.waveform,
     ringCount: wave.ringCount,
     lineWidth: wave.lineWidth,
@@ -680,6 +689,7 @@ export function emitRipple(state, x, y, maxRadius, color, source, notifyMonsters
     staggered: Boolean(wave.staggered),
     showPropagationBound: Boolean(wave.showPropagationBound),
     glowAlpha: wave.glowAlpha ?? 0.18,
+    shockwaveFillAlpha: wave.shockwaveFillAlpha ?? 0,
   });
 
   if (!notifyMonsters) return;
@@ -1944,6 +1954,27 @@ export function stepSimulation(state, input, dt) {
   p.noiseMeter = Math.max(0, p.noiseMeter - dt * 1.4);
   state.shake = Math.max(0, state.shake - dt * 18);
 
+  // Over-Quota Push-Your-Luck escalation (150% Overdrive / 200% Apex Haul)
+  const overQuota = state.map?.isTutorial
+    ? { tier: 0, threatSpeedMult: 1, growlRateMult: 1 }
+    : getOverQuotaTier(p.bagValue, state.sectorConfig?.quota || 0);
+  if (!state.map?.isTutorial && overQuota.tier > (state.overQuotaTier || 0)) {
+    state.overQuotaTier = overQuota.tier;
+    if (overQuota.tier === 2) {
+      addFloater(state, p.x, p.y - 26, '150% OVERDRIVE HAUL! (+35% & +1◆)', '#fbbf24');
+      state.events.push({
+        type: 'radio',
+        callout: 'HQ: 150% OVER-QUOTA BONUS LOCKED (+1◆) — HOSTILES AGITATED (+10% SPEED)!',
+      });
+    } else if (overQuota.tier >= 3) {
+      addFloater(state, p.x, p.y - 26, '200% APEX HAUL! (+75% & +2◆)', '#f43f5e');
+      state.events.push({
+        type: 'radio',
+        callout: 'HQ: 200% APEX HAUL LOCKED (+2◆) — MAXIMUM THREAT SPEED (+18%)! EXTRACT NOW!',
+      });
+    }
+  }
+
   // Balanced Environmental Events (fair, non-lethal tactical tension outside tutorial/extraction)
   state.envBeamFlicker = 0;
   if (!state.map.isTutorial && !state.extraction.active) {
@@ -2485,7 +2516,16 @@ export function stepSimulation(state, input, dt) {
         m.stateTimer = 5.5;
         m.cachedStep = null;
         const sp = computeSpatial(p.x, p.y, m.x, m.y, 780, activeSegs);
-        emitRipple(state, m.x, m.y, 380, '#f43f5e', 'monster', false, { subKind: 'warden_roar' });
+        const roarSpec = getMonsterSoundRippleSpec('warden', 'roar', {
+          overdrive: true,
+          variantColor: m.variantRipple,
+        });
+        emitRipple(state, m.x, m.y, roarSpec.maxRadius, roarSpec.color, 'monster', false, {
+          subKind: roarSpec.subKind,
+          accentColor: roarSpec.accentColor,
+          ringCount: roarSpec.ringCount,
+          monsterType: m.type,
+        });
         state.shake = Math.max(state.shake, 11 * sp.distFactor);
         addFloater(state, m.x, m.y - 24, 'OVERDRIVE HUNT!', '#f43f5e');
         state.events.push({ type: 'warden_roar', ...sp });
@@ -2604,7 +2644,15 @@ export function stepSimulation(state, input, dt) {
       if (inBeam || inFlare) {
         if (!m.frozen) {
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 620, activeSegs);
-          emitRipple(state, m.x, m.y, 120, '#e2e8f0', 'monster', false, { subKind: 'monster_growl' });
+          const scrapeSpec = getMonsterSoundRippleSpec('husk', 'growl', {
+            variantColor: m.variantRipple,
+          });
+          emitRipple(state, m.x, m.y, scrapeSpec.maxRadius, scrapeSpec.color, 'monster', false, {
+            subKind: scrapeSpec.subKind,
+            accentColor: scrapeSpec.accentColor,
+            ringCount: scrapeSpec.ringCount,
+            monsterType: m.type,
+          });
           state.events.push({ type: 'husk_scrape', ...sp });
         }
         m.frozen = true;
@@ -2617,7 +2665,16 @@ export function stepSimulation(state, input, dt) {
       if (m.frozen) {
         m.frozen = false;
         const sp = computeSpatial(p.x, p.y, m.x, m.y, 620, activeSegs);
-        emitRipple(state, m.x, m.y, 135, '#e2e8f0', 'monster', false, { subKind: 'monster_growl' });
+        const wakeSpec = getMonsterSoundRippleSpec('husk', 'growl', {
+          chasing: true,
+          variantColor: m.variantRipple,
+        });
+        emitRipple(state, m.x, m.y, wakeSpec.maxRadius, wakeSpec.color, 'monster', false, {
+          subKind: wakeSpec.subKind,
+          accentColor: wakeSpec.accentColor,
+          ringCount: wakeSpec.ringCount,
+          monsterType: m.type,
+        });
         state.events.push({ type: 'husk_scrape', ...sp });
       }
       if (m.wakeTimer > 0) {
@@ -2652,7 +2709,15 @@ export function stepSimulation(state, input, dt) {
           pointInCone(m.x, m.y, p.x, p.y, p.aimAngle, effectiveHalfAngle, 210, activeSegs);
         if (illuminated && Math.random() < dt * 1.4) {
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 620, activeSegs);
-          emitRipple(state, m.x, m.y, 130, '#f59e0b', 'monster', false, { subKind: 'lurker_growl' });
+          const chitterSpec = getMonsterSoundRippleSpec('lurker', 'growl', {
+            variantColor: m.variantRipple,
+          });
+          emitRipple(state, m.x, m.y, chitterSpec.maxRadius, chitterSpec.color, 'monster', false, {
+            subKind: chitterSpec.subKind,
+            accentColor: chitterSpec.accentColor,
+            ringCount: chitterSpec.ringCount,
+            monsterType: m.type,
+          });
           state.events.push({ type: 'lurker_growl', ...sp });
         }
         const ambushDist = p.sprinting ? 132 : p.crouching ? 56 : 86;
@@ -2673,7 +2738,15 @@ export function stepSimulation(state, input, dt) {
             addFloater(state, p.x, p.y, 'VENOM SLOW!', '#4ade80');
           }
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 620, activeSegs);
-          emitRipple(state, m.x, m.y, 185, m.variantRipple || '#fb923c', 'monster', false, { subKind: 'lurker_growl' });
+          const ambushSpec = getMonsterSoundRippleSpec('lurker', 'alert', {
+            variantColor: m.variantRipple,
+          });
+          emitRipple(state, m.x, m.y, ambushSpec.maxRadius, ambushSpec.color, 'monster', false, {
+            subKind: ambushSpec.subKind,
+            accentColor: ambushSpec.accentColor,
+            ringCount: ambushSpec.ringCount,
+            monsterType: m.type,
+          });
           state.events.push({ type: 'lurker_growl', ...sp });
           state.threatPings.push({ x: m.x, y: m.y, color: m.variantTint || '#fb923c', life: 1.8, maxLife: 1.8 });
         } else {
@@ -2734,9 +2807,17 @@ export function stepSimulation(state, input, dt) {
         if (m.state !== 'CHASE') {
           m.alertCueTimer = 1.25;
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 620, activeSegs);
-          emitRipple(state, m.x, m.y, 205, '#c084fc', 'monster', false, { subKind: 'monster_alert' });
+          const alertSpec = getMonsterSoundRippleSpec('watcher', 'alert', {
+            variantColor: m.variantRipple,
+          });
+          emitRipple(state, m.x, m.y, alertSpec.maxRadius, alertSpec.color, 'monster', false, {
+            subKind: alertSpec.subKind,
+            accentColor: alertSpec.accentColor,
+            ringCount: alertSpec.ringCount,
+            monsterType: m.type,
+          });
           state.events.push({ type: 'monster_alert', monster: m, ...sp });
-          state.threatPings.push({ x: m.x, y: m.y, color: '#c084fc', life: 1.5, maxLife: 1.5 });
+          state.threatPings.push({ x: m.x, y: m.y, color: alertSpec.color, life: 1.5, maxLife: 1.5 });
         }
         m.state = 'CHASE';
         m.patrolScanTimer = 0;
@@ -2758,9 +2839,18 @@ export function stepSimulation(state, input, dt) {
           m.alertCueTimer = 1.4;
           m.roarTimer = 0.85;
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 720, activeSegs);
-          emitRipple(state, m.x, m.y, 290, '#f43f5e', 'monster', false, { subKind: 'warden_roar' });
+          const spotRoarSpec = getMonsterSoundRippleSpec('warden', 'alert', {
+            overdrive: Boolean(m.overdrive),
+            variantColor: m.variantRipple,
+          });
+          emitRipple(state, m.x, m.y, spotRoarSpec.maxRadius, spotRoarSpec.color, 'monster', false, {
+            subKind: spotRoarSpec.subKind,
+            accentColor: spotRoarSpec.accentColor,
+            ringCount: spotRoarSpec.ringCount,
+            monsterType: m.type,
+          });
           state.events.push({ type: 'warden_roar', ...sp });
-          state.threatPings.push({ x: m.x, y: m.y, color: '#f43f5e', life: 2.0, maxLife: 2.0 });
+          state.threatPings.push({ x: m.x, y: m.y, color: spotRoarSpec.color, life: 2.0, maxLife: 2.0 });
           if (!state.wardenAnnounced) {
             state.wardenAnnounced = true;
             state.events.push({ type: 'radio', callout: 'HQ: APEX WARDEN LOCKED ON — USE EMP OR BREAK LOS!' });
@@ -2779,7 +2869,16 @@ export function stepSimulation(state, input, dt) {
         m.roarCooldown = m.overdrive ? 6.2 : 8.5;
         m.roarTimer = 0.85;
         const sp = computeSpatial(p.x, p.y, m.x, m.y, 720, activeSegs);
-        emitRipple(state, m.x, m.y, m.overdrive ? 360 : 310, '#f43f5e', 'monster', false, { subKind: 'warden_roar' });
+        const chaseRoarSpec = getMonsterSoundRippleSpec('warden', 'roar', {
+          overdrive: Boolean(m.overdrive),
+          variantColor: m.variantRipple,
+        });
+        emitRipple(state, m.x, m.y, chaseRoarSpec.maxRadius, chaseRoarSpec.color, 'monster', false, {
+          subKind: chaseRoarSpec.subKind,
+          accentColor: chaseRoarSpec.accentColor,
+          ringCount: chaseRoarSpec.ringCount,
+          monsterType: m.type,
+        });
         state.shake = Math.max(state.shake, (m.overdrive ? 11 : 9) * sp.distFactor);
         state.watcherFlicker = Math.max(state.watcherFlicker, 0.72 * sp.distFactor);
         addFloater(state, m.x, m.y - 24, m.overdrive ? 'OVERDRIVE ROAR!' : 'APEX ROAR!', '#f43f5e');
@@ -2791,9 +2890,17 @@ export function stepSimulation(state, input, dt) {
           m.alertCueTimer = 1.2;
           state.stalkerAlerts += 1;
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 620, activeSegs);
-          emitRipple(state, m.x, m.y, 215, '#ef4444', 'monster', false, { subKind: 'monster_alert' });
+          const stalkerAlertSpec = getMonsterSoundRippleSpec('stalker', 'alert', {
+            variantColor: m.variantRipple,
+          });
+          emitRipple(state, m.x, m.y, stalkerAlertSpec.maxRadius, stalkerAlertSpec.color, 'monster', false, {
+            subKind: stalkerAlertSpec.subKind,
+            accentColor: stalkerAlertSpec.accentColor,
+            ringCount: stalkerAlertSpec.ringCount,
+            monsterType: m.type,
+          });
           state.events.push({ type: 'monster_alert', monster: m, ...sp });
-          state.threatPings.push({ x: m.x, y: m.y, color: '#ef4444', life: 1.5, maxLife: 1.5 });
+          state.threatPings.push({ x: m.x, y: m.y, color: stalkerAlertSpec.color, life: 1.5, maxLife: 1.5 });
         }
         m.state = 'CHASE';
         m.targetX = p.x;
@@ -2935,8 +3042,14 @@ export function stepSimulation(state, input, dt) {
         m.bashTimer = m.type === 'warden' ? 0.65 : 0.9;
         bashingDoor.hp -= m.type === 'warden' ? 2 : 1;
         spawnParticles(state, bashingDoor.x, bashingDoor.y, '#f59e0b', 8);
-        emitRipple(state, bashingDoor.x, bashingDoor.y, 260, '#ef4444', 'monster', false, {
-          subKind: 'door_bash',
+        const bashSpec = getMonsterSoundRippleSpec(m.type, 'door_bash', {
+          variantColor: m.variantRipple,
+        });
+        emitRipple(state, bashingDoor.x, bashingDoor.y, bashSpec.maxRadius, bashSpec.color, 'monster', false, {
+          subKind: bashSpec.subKind,
+          accentColor: bashSpec.accentColor,
+          ringCount: bashSpec.ringCount,
+          monsterType: m.type,
         });
         state.threatPings.push({
           x: bashingDoor.x,
@@ -3029,6 +3142,7 @@ export function stepSimulation(state, input, dt) {
               : m.patrolSpeed;
       if (watcherDazzled) speed *= 0.45;
       if (m.lungeTimer > 0) speed *= 1.16;
+      if (overQuota.threatSpeedMult > 1) speed *= overQuota.threatSpeedMult;
 
       const stepTarget = m.cachedStep || { x: m.x, y: m.y };
       const dx = stepTarget.x - m.x;
@@ -3113,64 +3227,57 @@ export function stepSimulation(state, input, dt) {
         m.vy = 0;
       }
 
-      // Monster footsteps emit ripples + directional stereo SFX
-      m.stepTimer += dt;
-      const mInterval = m.state === 'CHASE' ? 0.34 : m.state === 'INVESTIGATE' ? 0.48 : 0.78;
-      if (m.stepTimer >= mInterval) {
-        m.stepTimer = 0;
-        const rRad = m.state === 'CHASE' ? 130 : 88;
-        const rCol =
-          m.variantRipple ||
-          (m.type === 'warden'
-            ? '#f43f5e'
-            : m.type === 'stalker'
-              ? '#ef4444'
-              : m.type === 'husk'
-                ? '#e2e8f0'
-                : m.type === 'lurker'
-                  ? '#f59e0b'
-                  : '#a855f7');
-        emitRipple(state, m.x, m.y, rRad, rCol, 'monster', false);
-        if (distToPlayer < 520) {
-          const sp = computeSpatial(p.x, p.y, m.x, m.y, 520, activeSegs);
-          state.events.push({
-            type: 'monster_step',
-            monsterType: m.type,
+      // Monster footsteps emit archetype-colored soundwave ripples + directional stereo SFX
+      const monsterMoving = Math.hypot(m.vx || 0, m.vy || 0) > 8;
+      if (monsterMoving) {
+        m.stepTimer += dt;
+        const mInterval = m.state === 'CHASE' ? 0.30 : m.state === 'INVESTIGATE' ? 0.44 : 0.68;
+        if (m.stepTimer >= mInterval) {
+          m.stepTimer = 0;
+          const stepSpec = getMonsterSoundRippleSpec(m.type, 'step', {
             chasing: m.state === 'CHASE',
-            ...sp,
+            investigating: m.state === 'INVESTIGATE',
+            overdrive: Boolean(m.overdrive),
+            variantColor: m.variantRipple,
           });
+          emitRipple(state, m.x, m.y, stepSpec.maxRadius, stepSpec.color, 'monster', false, {
+            subKind: stepSpec.subKind,
+            accentColor: stepSpec.accentColor,
+            ringCount: stepSpec.ringCount,
+            monsterType: m.type,
+          });
+          if (distToPlayer < 520) {
+            const sp = computeSpatial(p.x, p.y, m.x, m.y, 520, activeSegs);
+            state.events.push({
+              type: 'monster_step',
+              monsterType: m.type,
+              chasing: m.state === 'CHASE',
+              ...sp,
+            });
+          }
         }
       }
 
-      // Periodic spatialized monster vocal growls when stalking or chasing nearby
+      // Periodic spatialized monster vocal growls/roars when stalking or chasing nearby
       if (typeof m.growlTimer !== 'number') {
         m.growlTimer = 2.4 + Math.random() * 4.8;
       }
-      m.growlTimer -= dt * (m.state === 'CHASE' ? 1.55 : 1.0);
+      m.growlTimer -= dt * (m.state === 'CHASE' ? 1.55 : 1.0) * (overQuota.growlRateMult || 1);
       if (m.growlTimer <= 0) {
-        m.growlTimer = m.state === 'CHASE' ? 3.4 + Math.random() * 2.4 : 6.2 + Math.random() * 4.6;
+        m.growlTimer = m.state === 'CHASE' ? 3.2 + Math.random() * 2.2 : 5.8 + Math.random() * 4.2;
         if (distToPlayer < 480) {
           const sp = computeSpatial(p.x, p.y, m.x, m.y, 480, activeSegs);
-          const gCol =
-            m.type === 'warden'
-              ? '#f43f5e'
-              : m.type === 'watcher'
-                ? '#c084fc'
-                : m.type === 'lurker'
-                  ? '#f59e0b'
-                  : m.type === 'husk'
-                    ? '#e2e8f0'
-                    : '#ef4444';
-          emitRipple(
-            state,
-            m.x,
-            m.y,
-            m.state === 'CHASE' ? 185 : 130,
-            gCol,
-            'monster',
-            false,
-            { subKind: m.type === 'warden' ? 'warden_roar' : 'monster_growl' }
-          );
+          const growlSpec = getMonsterSoundRippleSpec(m.type, 'growl', {
+            chasing: m.state === 'CHASE',
+            overdrive: Boolean(m.overdrive),
+            variantColor: m.variantRipple,
+          });
+          emitRipple(state, m.x, m.y, growlSpec.maxRadius, growlSpec.color, 'monster', false, {
+            subKind: growlSpec.subKind,
+            accentColor: growlSpec.accentColor,
+            ringCount: growlSpec.ringCount,
+            monsterType: m.type,
+          });
           state.events.push({
             type: 'monster_growl',
             monsterType: m.type,

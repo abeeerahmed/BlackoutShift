@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" href="./assets/icon-192.png" />
   <link rel="apple-touch-icon" href="./assets/icon-192.png" />
   <title>BLACKOUT SHIFT — Stealth-Horror Extraction</title>
-  <link rel="stylesheet" href="./style.css?v=38" />
+  <link rel="stylesheet" href="./style.css?v=39" />
 </head>
 <body>
   <canvas id="gameCanvas"></canvas>
@@ -320,8 +320,8 @@
 
       <div class="tab-row shop-tabs">
         <button id="tabShopSuits" class="tab-btn active" type="button">OPERATORS (6)</button>
-        <button id="tabShopUpgrades" class="tab-btn" type="button">UPGRADES (5)</button>
-        <button id="tabShopGear" class="tab-btn" type="button">GEAR &amp; CRATES</button>
+        <button id="tabShopUpgrades" class="tab-btn" type="button">UPGRADES (6)</button>
+        <button id="tabShopGear" class="tab-btn" type="button">GEAR &amp; BLACK MARKET</button>
       </div>
 
       <div id="shopSuitsPane" class="shop-pane">
@@ -333,12 +333,18 @@
       </div>
 
       <div id="shopGearPane" class="shop-pane hidden">
+        <div id="shopBeltBar" class="belt-status-bar"></div>
         <div class="gear-header-row">
-          <h3 class="section-lbl" style="margin:0;">SUPPLY CRATE BUNDLES (CASH &amp; CORES)</h3>
-          <button id="btnQuickRestock" class="restock-btn" type="button">1-TAP RESTOCK PACK</button>
+          <h3 class="section-lbl" style="margin:0;">ROTATING BLACK MARKET (REFRESHES EVERY SHIFT)</h3>
+          <button id="btnRerollMarket" class="restock-btn market-reroll-btn" type="button">REROLL STOCK — $90</button>
+        </div>
+        <div id="blackMarketGrid" class="upgrade-grid black-market-grid"></div>
+        <div class="gear-header-row" style="margin-top:10px;">
+          <h3 class="section-lbl" style="margin:0;">PRO-RATED SUPPLY CRATES (20% OFF · CREDITS ONLY)</h3>
+          <button id="btnQuickRestock" class="restock-btn" type="button">1-TAP RESTOCK BELT</button>
         </div>
         <div id="bundleGrid" class="upgrade-grid"></div>
-        <h3 class="section-lbl">SINGLE-RUN FIELD GEAR (BUY OR SELL +50%)</h3>
+        <h3 class="section-lbl">SINGLE-RUN FIELD GEAR (PACK INTO BELT · SELL +50%)</h3>
         <div id="consumableGrid" class="upgrade-grid"></div>
       </div>
 

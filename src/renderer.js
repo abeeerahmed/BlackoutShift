@@ -15,7 +15,7 @@ import {
   shouldRebuildStaticMapLayer,
   shouldReuseFlashlightCone,
 } from './renderPerf.js';
-import { computeWaveCrests } from './soundWaves.js';
+import { computeWaveCrests, getMonsterSoundRippleSpec } from './soundWaves.js';
 import { drawArticulatedMonster, drawArticulatedPlayer } from './spriteEngine.js';
 import {
   getBiomeTextures,
@@ -2723,11 +2723,35 @@ export class GameRenderer {
     for (const r of state.ripples) {
       if (!isInCameraBounds(r.x, r.y, (r.maxRadius || 160) + 16, camBounds)) continue;
       const waveView = computeWaveCrests(r, this.quality);
-      if (waveView.crests.length === 0 && !waveView.epicenter && !waveView.propagationRing) continue;
+      if (
+        waveView.crests.length === 0 &&
+        !waveView.epicenter &&
+        !waveView.propagationRing &&
+        !waveView.shockwaveFill
+      ) {
+        continue;
+      }
       ctx.save();
       ctx.strokeStyle = r.color;
       ctx.fillStyle = r.color;
       ctx.lineCap = 'round';
+
+      if (waveView.shockwaveFill) {
+        const sf = waveView.shockwaveFill;
+        const innerR = Math.max(2, sf.radius * sf.innerRatio);
+        const outerR = Math.max(innerR + 4, sf.radius);
+        const fillGrad = ctx.createRadialGradient(r.x, r.y, innerR, r.x, r.y, outerR);
+        fillGrad.addColorStop(0, 'rgba(0,0,0,0)');
+        fillGrad.addColorStop(0.74, r.color);
+        fillGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.save();
+        ctx.globalAlpha = sf.alpha;
+        ctx.fillStyle = fillGrad;
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, outerR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
 
       if (waveView.propagationRing) {
         const pb = waveView.propagationRing;
@@ -2760,8 +2784,8 @@ export class GameRenderer {
         const traceCrestPath = () => {
           ctx.beginPath();
           if (crest.wobble) {
-            const steps = 36;
-            const phase = waveView.progress * 9;
+            const steps = 44;
+            const phase = waveView.progress * 11 * (crest.wobble.phaseSign || 1);
             for (let s = 0; s <= steps; s++) {
               const ang = (s / steps) * Math.PI * 2;
               const mod = Math.sin(ang * crest.wobble.lobes + phase) * crest.wobble.amplitude;
@@ -2779,7 +2803,7 @@ export class GameRenderer {
 
         if (crest.glowAlpha > 0) {
           ctx.globalAlpha = crest.glowAlpha;
-          ctx.lineWidth = crest.lineWidth * 2.8;
+          ctx.lineWidth = crest.lineWidth * (r.waveform === 'roar' ? 3.4 : 2.8);
           ctx.strokeStyle = r.color;
           traceCrestPath();
           ctx.stroke();
@@ -2797,7 +2821,7 @@ export class GameRenderer {
         ctx.setLineDash([]);
         ctx.strokeStyle = r.accentColor || r.color;
         ctx.globalAlpha = ep.alpha;
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = ep.showBurst ? 1.8 : 1.5;
         ctx.beginPath();
         ctx.arc(r.x, r.y, ep.radius, 0, Math.PI * 2);
         ctx.stroke();
@@ -2812,6 +2836,20 @@ export class GameRenderer {
           ctx.lineTo(r.x, r.y - ep.radius * 0.55);
           ctx.moveTo(r.x, r.y + ep.radius * 0.55);
           ctx.lineTo(r.x, r.y + tick);
+          ctx.stroke();
+        }
+        if (ep.showBurst && this.quality !== 'low') {
+          ctx.strokeStyle = r.color;
+          ctx.lineWidth = 1.65;
+          ctx.globalAlpha = ep.alpha * 0.85;
+          const spokeInner = ep.radius + 2;
+          const spokeOuter = ep.radius + 9;
+          ctx.beginPath();
+          for (let k = 0; k < 8; k++) {
+            const a = (k / 8) * Math.PI * 2 + waveView.progress * 0.8;
+            ctx.moveTo(r.x + Math.cos(a) * spokeInner, r.y + Math.sin(a) * spokeInner);
+            ctx.lineTo(r.x + Math.cos(a) * spokeOuter, r.y + Math.sin(a) * spokeOuter);
+          }
           ctx.stroke();
         }
       }
@@ -2840,6 +2878,56 @@ export class GameRenderer {
         ctx.stroke();
       }
       ctx.restore();
+    }
+
+    // Live colored acoustic shockwave & cadence collars radiating from roaring or pursuing monsters
+    if (this.quality !== 'low' && state.monsters && state.monsters.length > 0) {
+      for (const m of state.monsters) {
+        if (m.stunTimer > 0 || m.frozen || m.disguised) continue;
+        const roaring = (m.roarTimer || 0) > 0;
+        const alerting = (m.alertCueTimer || 0) > 0.35;
+        const pursuing = m.state === 'CHASE' && Math.hypot(m.vx || 0, m.vy || 0) > 10;
+        if (!roaring && !alerting && !pursuing) continue;
+        const mx = m.renderX ?? m.x;
+        const my = m.renderY ?? m.y;
+        if (!isInCameraBounds(mx, my, 96, camBounds)) continue;
+
+        const mSpec = getMonsterSoundRippleSpec(m.type, roaring ? 'roar' : 'step', {
+          chasing: pursuing,
+          overdrive: Boolean(m.overdrive),
+          variantColor: m.variantRipple,
+        });
+        ctx.save();
+        const ringTotal = roaring ? 2 : 2;
+        const cycleSpeed = roaring ? 3.2 : 2.35;
+        const maxExpand = roaring ? 68 : 42;
+        for (let i = 0; i < ringTotal; i++) {
+          const phase = (state.time * cycleSpeed + i * 0.5) % 1;
+          const eased = 1 - Math.pow(1 - phase, 1.4);
+          const rad = 16 + eased * maxExpand;
+          ctx.globalAlpha = (1 - phase) * (roaring ? 0.62 : 0.4);
+          ctx.lineWidth = (roaring ? 2.4 : 1.75) - phase * 0.9;
+          ctx.strokeStyle = i === 0 ? mSpec.accentColor : mSpec.color;
+          ctx.beginPath();
+          if (roaring) {
+            const steps = 32;
+            const amp = 3.2 * (1 - phase * 0.6);
+            for (let s = 0; s <= steps; s++) {
+              const ang = (s / steps) * Math.PI * 2;
+              const rr = rad + Math.sin(ang * 10 + state.time * 14 + i * 2) * amp;
+              const wx = mx + Math.cos(ang) * rr;
+              const wy = my + Math.sin(ang) * rr;
+              if (s === 0) ctx.moveTo(wx, wy);
+              else ctx.lineTo(wx, wy);
+            }
+            ctx.closePath();
+          } else {
+            ctx.arc(mx, my, rad, 0, Math.PI * 2);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
     }
 
     for (const e of state.empRings) {

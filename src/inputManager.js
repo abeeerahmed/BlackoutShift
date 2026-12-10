@@ -89,9 +89,14 @@ export function createInputManager({
     touchState.aimId = null;
     touchState.aimAngle = null;
     touchState.sprintHold = false;
-    if (elements.joyMoveKnob) {
-      elements.joyMoveKnob.style.transform = 'translate(-50%, -50%)';
+    if (joyMoveKnob) joyMoveKnob.style.transform = 'translate(0px, 0px)';
+    if (joyMove) {
+      joyMove.classList.remove('floating', 'active');
+      joyMove.style.left = '';
+      joyMove.style.top = '';
     }
+    if (joyAimKnob) joyAimKnob.style.transform = 'translate(0px, 0px)';
+    if (joyAim) joyAim.classList.add('hidden');
   }
 
   function showJoy(el, x, y) {

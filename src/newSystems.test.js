@@ -87,6 +87,9 @@ test('breaching a secret wall opens the tile, bumps map.revision, and unlocks th
   for (const bat of foundMap.batteries) {
     if (Math.hypot(bat.x - state.player.x, bat.y - state.player.y) < 60) bat.collected = true;
   }
+  for (const node of foundMap.objectiveNodes || []) {
+    if (Math.hypot(node.x - state.player.x, node.y - state.player.y) < 60) node.completed = true;
+  }
 
   // Trigger interact to start breaching channel, then advance simulation past channel duration
   stepSimulation(state, NO_INPUT, 0.016);
@@ -134,6 +137,15 @@ test('Warden boss lockdown blocks lift until a Containment Pylon is armed and di
   const pylon = map.bossPylons[0];
   state.player.x = pylon.x;
   state.player.y = pylon.y;
+  for (const item of map.loot || []) {
+    if (Math.hypot(item.x - state.player.x, item.y - state.player.y) < 60) item.collected = true;
+  }
+  for (const bat of map.batteries || []) {
+    if (Math.hypot(bat.x - state.player.x, bat.y - state.player.y) < 60) bat.collected = true;
+  }
+  for (const node of map.objectiveNodes || []) {
+    if (Math.hypot(node.x - state.player.x, node.y - state.player.y) < 60) node.completed = true;
+  }
   stepSimulation(state, NO_INPUT, 0.016);
   performInteract(state);
   assert.equal(state.player.channel?.kind, 'boss_pylon');

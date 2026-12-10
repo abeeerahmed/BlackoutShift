@@ -1,4 +1,4 @@
-const CACHE_NAME = 'blackout-shift-v39';
+const CACHE_NAME = 'blackout-shift-v42';
 
 const PRECACHE_URLS = [
   './',
@@ -14,6 +14,7 @@ const PRECACHE_URLS = [
   './src/audioSynth.js',
   './src/audioVisualizer.js',
   './src/beamGlitch.js',
+  './src/blackMarket.js',
   './src/controlMode.js',
   './src/customization.js',
   './src/dailyQuests.js',

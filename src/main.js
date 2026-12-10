@@ -48,6 +48,7 @@ import {
   SHIFT_CONTRACTS,
   STORY_CHAPTER_DEFS,
   SUIT_DEFS,
+  advanceBlackMarketAfterShift,
   clearMidRun,
   calculateExtractionRewards,
   getCareerRank,
@@ -57,6 +58,7 @@ import {
   loadMidRun,
   loadSave,
   resetSave,
+  resolveDeathLoadoutStakes,
   saveMidRun,
   writeSave,
 } from './upgrades.js';
@@ -235,6 +237,9 @@ const tabShopGear = document.getElementById('tabShopGear');
 const shopSuitsPane = document.getElementById('shopSuitsPane');
 const shopUpgradesPane = document.getElementById('shopUpgradesPane');
 const shopGearPane = document.getElementById('shopGearPane');
+const shopBeltBar = document.getElementById('shopBeltBar');
+const btnRerollMarket = document.getElementById('btnRerollMarket');
+const blackMarketGrid = document.getElementById('blackMarketGrid');
 const btnQuickRestock = document.getElementById('btnQuickRestock');
 const suitGrid = document.getElementById('suitGrid');
 const upgradeGrid = document.getElementById('upgradeGrid');
@@ -788,6 +793,9 @@ const shopManager = createShopManager({
     shopSuitsPane,
     shopUpgradesPane,
     shopGearPane,
+    shopBeltBar,
+    btnRerollMarket,
+    blackMarketGrid,
     btnQuickRestock,
     suitGrid,
     upgradeGrid,
@@ -1457,13 +1465,18 @@ function handleEvents(events) {
         objectiveRewardCores: obj?.rewardCores || 0,
         rareEncounterBounty,
         bossLockdownBroken: Boolean(cfg.isBossSector && !runState.bossLockdown?.active),
+        activeBountyContract: prevSector > 0 ? save.activeBountyContract : null,
       });
       const {
         baseBag,
         surplus,
         surplusBonus,
+        overQuotaTier,
+        overQuotaLabel,
         contractBonus,
         contractName,
+        wagerResult,
+        wagerBonusCash,
         streakBonus,
         closeCallBonus,
         objectiveBonus,
@@ -1491,6 +1504,23 @@ function handleEvents(events) {
             showToast(`NEW STORY FILE UNLOCKED: ${unlockedCh.code} — ${unlockedCh.title}!`, 4.6);
           }
         }
+
+        // Resolve active High-Stakes Bounty Wager & rotate Black Market stock for next shift
+        if (wagerResult?.active) {
+          if (wagerResult.won) {
+            showToast(
+              `BOUNTY WAGER WON! +$${wagerResult.cashWon} & +${wagerResult.coresWon}◆`,
+              4.2
+            );
+          } else {
+            showToast(
+              `Bounty Wager missed (${wagerResult.contract?.shortRule || 'condition not met'}).`,
+              3.4
+            );
+          }
+        }
+        save.activeBountyContract = null;
+        advanceBlackMarketAfterShift(save);
       }
       save.relicCores = (save.relicCores || 0) + coresEarned;
 
@@ -1531,7 +1561,11 @@ function handleEvents(events) {
         contractName,
         baseBag,
         surplusBonus,
+        overQuotaTier,
+        overQuotaLabel,
         contractBonus,
+        wagerResult,
+        wagerBonusCash,
         streakBonus,
         closeCallBonus,
         objectiveBonus,
@@ -1588,6 +1622,10 @@ function handleEvents(events) {
     } else if (ev.type === 'dead') {
       clearMidRun();
       save.streak = 0;
+      const stakes = resolveDeathLoadoutStakes(save, currentSector === 0);
+      if (currentSector > 0) {
+        advanceBlackMarketAfterShift(save);
+      }
       ensureDailyMissions();
       recordSeenBestiary();
       if (!save.recoveredDocuments) save.recoveredDocuments = {};
@@ -1604,6 +1642,20 @@ function handleEvents(events) {
       const killerType = runState.killer?.type || 'stalker';
       if (save.bestiary[killerType]) {
         save.bestiary[killerType].deaths = (save.bestiary[killerType].deaths || 0) + 1;
+      }
+      const stakesNotes = [];
+      if (stakes.insuredSaved) {
+        stakesNotes.push(`Rig Insurance drone recovered ${stakes.preservedCount} belt item(s).`);
+      } else if (stakes.lostCount > 0) {
+        stakesNotes.push(`${stakes.lostCount} uninsured belt item(s) lost on KIA.`);
+      }
+      if (stakes.wagerForfeited) {
+        stakesNotes.push(`High-Stakes Wager (${stakes.wagerForfeited.name}) forfeited.`);
+      }
+      if (runState && stakesNotes.length > 0) {
+        const baseReason =
+          runState.deathReason || 'Killed in the dark. All unextracted bag loot was lost.';
+        runState.deathReason = `${baseReason} ${stakesNotes.join(' ')}`;
       }
       writeSave(save);
       lastReport = {
@@ -1973,6 +2025,9 @@ if (btnLobbySwitchOp) {
 }
 if (btnQuickRestock) {
   btnQuickRestock.addEventListener('click', () => shopManager.quickRestock());
+}
+if (btnRerollMarket) {
+  btnRerollMarket.addEventListener('click', () => shopManager.rerollMarket());
 }
 tabShopSuits.addEventListener('click', () => switchShopTab('suits'));
 tabShopUpgrades.addEventListener('click', () => switchShopTab('upgrades'));
