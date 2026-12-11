@@ -84,6 +84,52 @@ const server = http.createServer(async (req, res) => {
     }
     if (relPath === '/') relPath = '/index.html';
 
+    // One-click recovery for browsers stuck on a stale service worker. This
+    // clears Cache Storage and unregisters the worker, but leaves localStorage
+    // (saved progress) untouched before returning to the game.
+    if (relPath === '/repair' || relPath === '/repair/') {
+      const repairPage = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Repairing BLACKOUT SHIFT</title>
+<style>
+  html,body{margin:0;height:100%;background:#05070a;color:#f1f5f9;
+    font:600 16px/1.5 system-ui,sans-serif;display:grid;place-items:center}
+  main{text-align:center;padding:24px;max-width:520px}
+  h1{font-size:20px;letter-spacing:.12em;color:#f5b52e;margin:0 0 10px}
+  p{margin:0;color:#9fb0c3;font-weight:400}
+  a{color:#f5b52e}
+</style></head>
+<body><main>
+  <h1>REPAIRING GAME CACHE</h1>
+  <p id="status">Clearing stale service worker data…</p>
+  <p><a href="/">Continue to the game</a></p>
+</main>
+<script>
+(async function () {
+  try {
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map(function (r) { return r.unregister(); }));
+    }
+    if (window.caches) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map(function (k) { return caches.delete(k); }));
+    }
+  } catch (err) {}
+  location.replace('/?repaired=' + Date.now());
+})();
+</script></body></html>`;
+      res.writeHead(200, {
+        ...SECURITY_HEADERS,
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store, max-age=0',
+        'Clear-Site-Data': '"cache"',
+      });
+      res.end(repairPage);
+      return;
+    }
+
     if (!isAllowedPublicPath(relPath)) {
       res.writeHead(403, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Forbidden');

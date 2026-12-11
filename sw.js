@@ -1,4 +1,4 @@
-const CACHE_NAME = 'blackout-shift-v45';
+const CACHE_NAME = 'blackout-shift-v49';
 
 const PRECACHE_URLS = [
   './',
@@ -6,6 +6,16 @@ const PRECACHE_URLS = [
   './style.css',
   './manifest.json',
   './privacy-policy.html',
+  './assets/fonts/barlow-condensed-600.woff2',
+  './assets/fonts/barlow-condensed-700.woff2',
+  './assets/fonts/barlow-condensed-800.woff2',
+  './assets/fonts/jetbrains-mono-500.woff2',
+  './assets/fonts/jetbrains-mono-700.woff2',
+  './assets/fonts/jetbrains-mono-800.woff2',
+  './assets/fonts/plus-jakarta-sans-400.woff2',
+  './assets/fonts/plus-jakarta-sans-500.woff2',
+  './assets/fonts/plus-jakarta-sans-600.woff2',
+  './assets/fonts/plus-jakarta-sans-700.woff2',
   './src/androidBack.js',
   './src/animator.js',
   './src/armoryIcons.js',
@@ -138,6 +148,10 @@ const OPTIONAL_WARM_URLS = [
   './assets/player_specops_sheet.png',
 ];
 
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
+});
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
@@ -199,6 +213,18 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html')))
+      .catch(async () => {
+        // ignoreSearch lets cache-busted URLs fall back to the precached copy
+        // while offline.
+        const cached = await caches.match(req, { ignoreSearch: true });
+        if (cached) return cached;
+        // Only navigation requests may fall back to the app shell. Serving
+        // index.html for a .css/.js/font request would render the game as raw,
+        // unstyled HTML (the bug this guard prevents).
+        if (req.mode === 'navigate' || req.destination === 'document') {
+          return (await caches.match('./index.html', { ignoreSearch: true })) || Response.error();
+        }
+        return Response.error();
+      })
   );
 });

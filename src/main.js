@@ -522,7 +522,7 @@ function syncTouchModeUI() {
   document.body.classList.toggle('touch-mode', touchEnabled);
   setSegmentedValue(segTouchControls, pref);
   if (titleStats) {
-    titleStats.textContent = `Extractions: ${save.totalExtracts} • ${getLobbyControlsHint(touchEnabled)}`;
+    titleStats.textContent = `Extractions: ${save.totalExtracts} • Best S${String(save.bestSector || 1).padStart(2, '0')} • ${touchEnabled ? 'GUIDE shows full controls' : getLobbyControlsHint(false)}`;
   }
 }
 
@@ -1112,7 +1112,7 @@ function refreshTitleUI() {
   const today = getDailyDateKey();
   const dailyDone = save.dailyBest.dateKey === today && save.dailyBest.score > 0;
   btnDailyRun.textContent = dailyDone ? `DAILY ($${save.dailyBest.score})` : 'DAILY SHIFT';
-  titleStats.textContent = `Extractions: ${save.totalExtracts} • ${getLobbyControlsHint(touchEnabled)}`;
+  titleStats.textContent = `Extractions: ${save.totalExtracts} • Best S${String(save.bestSector || 1).padStart(2, '0')} • ${touchEnabled ? 'GUIDE shows full controls' : getLobbyControlsHint(false)}`;
   syncSettingsLabels();
   syncBodyState();
 }
@@ -2829,8 +2829,41 @@ btnShareExtract.addEventListener('click', () => shareReportCard(lastReport));
 btnShareDeath.addEventListener('click', () => shareReportCard(lastReport));
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  window.addEventListener('load', async () => {
+    try {
+      const hadController = !!navigator.serviceWorker.controller;
+      const registration = await navigator.serviceWorker.register('./sw.js', {
+        updateViaCache: 'none',
+      });
+
+      const activateWaiting = (worker) => {
+        if (worker && hadController) worker.postMessage({ type: 'SKIP_WAITING' });
+      };
+      activateWaiting(registration.waiting);
+
+      registration.addEventListener('updatefound', () => {
+        const worker = registration.installing;
+        if (!worker) return;
+        worker.addEventListener('statechange', () => {
+          if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+            worker.postMessage({ type: 'SKIP_WAITING' });
+          }
+        });
+      });
+
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController) return;
+        try {
+          if (sessionStorage.getItem('bs-sw-reloaded') === '1') return;
+          sessionStorage.setItem('bs-sw-reloaded', '1');
+        } catch (err) {
+          return;
+        }
+        location.reload();
+      });
+    } catch (err) {
+      // The game still runs from the bundled assets if registration fails.
+    }
   });
 }
 

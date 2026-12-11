@@ -460,7 +460,7 @@ export function createShopManager({
     const ownedCount = SUIT_DEFS.filter((s) => Boolean(save.ownedSuits?.[s.id])).length;
     rosterHead.append(
       createEl('span', 'arm-kicker', 'OPERATIVE ROSTER'),
-      createEl('strong', 'op-roster-count', `${ownedCount} / ${SUIT_DEFS.length} Unlocked`)
+      createEl('strong', 'op-roster-count', `${ownedCount}/${SUIT_DEFS.length} Unlocked`)
     );
     rosterCol.appendChild(rosterHead);
 
@@ -497,11 +497,10 @@ export function createShopManager({
         createEl('span', `arm-rarity-text is-${defTheme.rarityKey}`, defTheme.rarity)
       );
       const subRow = createEl('div', 'op-roster-sub');
-      subRow.textContent = isDefEquipped
-        ? `Equipped · Lv.${defLv.level}`
-        : isDefOwned
-          ? `${def.role} · Lv.${defLv.level}`
-          : `${def.role} · Locked`;
+      // Keep the compact roster readable on phone landscape: the lock badge
+      // already communicates locked state, and the full level/role is shown in
+      // the inspector when the operator is selected.
+      subRow.textContent = isDefEquipped ? `Equipped · Lv.${defLv.level}` : def.role;
       info.append(topRow, subRow);
 
       item.append(thumbWrap, info);
@@ -1831,6 +1830,7 @@ export function createShopManager({
       els.shopSummary.textContent = `Base $${lastReport?.baseBag || 0}${bonusLine} · Streak ${save.streak || 0}`;
       els.btnNextSector.textContent = `Deploy Sector ${String(currentSector).padStart(2, '0')}`;
       if (els.armoryDebriefStrip) {
+        els.armoryDebriefStrip.classList.remove('is-browse');
         els.armoryDebriefStrip.classList.add('is-extracted');
         els.armoryDebriefStrip.classList.remove('hidden');
       }
@@ -1842,6 +1842,7 @@ export function createShopManager({
       els.btnNextSector.textContent = `Play Sector ${String(currentSector).padStart(2, '0')}`;
       if (els.armoryDebriefStrip) {
         els.armoryDebriefStrip.classList.remove('is-extracted');
+        els.armoryDebriefStrip.classList.add('is-browse');
         els.armoryDebriefStrip.classList.toggle('hidden', shopActiveTab !== 'featured');
       }
     }

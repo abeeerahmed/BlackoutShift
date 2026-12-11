@@ -13,10 +13,10 @@
   <link rel="icon" type="image/png" href="./assets/icon-192.png" />
   <link rel="apple-touch-icon" href="./assets/icon-192.png" />
   <title>BLACKOUT SHIFT — Stealth-Horror Extraction</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
-  <link rel="stylesheet" href="./style.css?v=45" />
+  <!-- Fonts are self-hosted in assets/fonts/ and precached offline (see style.css). -->
+  <link rel="preload" href="./assets/fonts/barlow-condensed-800.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="./assets/fonts/plus-jakarta-sans-600.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
   <canvas id="gameCanvas"></canvas>
@@ -305,7 +305,7 @@
         </div>
       </div>
 
-      <p class="lobby-meta" id="titleStats">Extractions: 0 • Left Stick: Walk &amp; Auto-Aim Light • Tap SNEAK • Hold RUN</p>
+      <p class="lobby-meta" id="titleStats">Extractions: 0 • Best S01 • GUIDE shows full controls</p>
     </div>
   </section>
 
@@ -358,7 +358,7 @@
         </div>
       </header>
 
-      <div id="armoryDebriefStrip" class="armory-debrief-strip">
+      <div id="armoryDebriefStrip" class="armory-debrief-strip is-browse">
         <div class="armory-debrief-copy">
           <h2 id="shopSubhead" class="armory-debrief-title">ARMORY &amp; OPERATORS</h2>
           <p id="shopSummary" class="armory-debrief-sub"></p>
@@ -1221,6 +1221,56 @@
     <div class="shutter shutter-bot"></div>
   </div>
 
+  <script>
+    // Self-heal a stale service worker that serves HTML in place of the CSS.
+    // Only runs when the stylesheet is genuinely missing, and at most once per
+    // session so a real CSS bug can never cause an endless reload loop.
+    (function () {
+      function cssLoaded() {
+        var link = document.querySelector('link[rel="stylesheet"][href*="style.css"]');
+        if (!link) return false;
+        try {
+          return !!(link.sheet && link.sheet.cssRules && link.sheet.cssRules.length > 0);
+        } catch (err) {
+          return !!link.sheet;
+        }
+      }
+      function repair() {
+        if (!navigator.onLine) return;
+        try {
+          if (sessionStorage.getItem('bs-css-repair') === '1') return;
+          sessionStorage.setItem('bs-css-repair', '1');
+        } catch (err) {
+          return;
+        }
+        var jobs = [];
+        if ('serviceWorker' in navigator) {
+          jobs.push(
+            navigator.serviceWorker.getRegistrations().then(function (regs) {
+              return Promise.all(regs.map(function (reg) { return reg.unregister(); }));
+            })
+          );
+        }
+        if (window.caches) {
+          jobs.push(
+            caches.keys().then(function (keys) {
+              return Promise.all(keys.map(function (key) { return caches.delete(key); }));
+            })
+          );
+        }
+        Promise.all(jobs).catch(function () {}).then(function () {
+          location.replace(location.pathname + '?recovered=' + Date.now());
+        });
+      }
+      window.addEventListener('load', function () {
+        if (cssLoaded()) {
+          try { sessionStorage.removeItem('bs-css-repair'); } catch (err) {}
+          return;
+        }
+        setTimeout(repair, 300);
+      });
+    })();
+  </script>
   <script src="./assets/vendor/d3.min.js" defer></script>
   <script type="module" src="./src/main.js"></script>
 </body>
