@@ -20,6 +20,11 @@ import { maybeMutateMonsterVariant, RARE_RELIC_CATALOG } from './secretsEncounte
 import { revealFogOfWar } from './fogOfWar.js';
 import { getOverQuotaTier } from './upgrades.js';
 import { computeDirectiveModifiers } from './progressionSystems.js';
+import {
+  getActiveAnomalyModifiers,
+  pickMidShiftAnomaly,
+  stepBoltPhysics,
+} from './gameplayCraft.js';
 
 function lerpAngle(a, b, t) {
   let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -50,8 +55,9 @@ export function getBeamParams(state) {
   const multRange = mode === 'high' ? 1.32 : mode === 'stealth' ? 0.56 : 1.0;
   const multAngle = mode === 'high' ? 0.78 : mode === 'stealth' ? 0.86 : 1.0;
   const multDrain = mode === 'high' ? 1.85 : mode === 'stealth' ? 0.42 : 1.0;
+  const anomMods = getActiveAnomalyModifiers(state.envEvent);
   return {
-    range: state.stats.beamRange * multRange,
+    range: state.stats.beamRange * multRange * (anomMods.beamRangeMult || 1),
     halfAngle: state.stats.beamHalfAngle * multAngle,
     drainRate: state.stats.batteryDrainRate * multDrain,
     mode,
@@ -559,6 +565,7 @@ export function createRunState(map, sectorConfig, stats, inventory = {}, rng = M
     monsters,
     ripples: [],
     bolts: [],
+    lureBeacons: [],
     flares: [],
     sensors: [],
     smokes: [],
@@ -918,13 +925,19 @@ export function throwDecoyBolt(state) {
     return;
   }
   p.decoys -= 1;
-  const speed = 440;
+  const speed = 455;
   state.bolts.push({
     x: p.x + Math.cos(p.aimAngle) * 16,
     y: p.y + Math.sin(p.aimAngle) * 16,
     vx: Math.cos(p.aimAngle) * speed,
     vy: Math.sin(p.aimAngle) * speed,
-    life: 0.55,
+    life: 0.6,
+    maxLife: 0.6,
+    age: 0,
+    z: 6,
+    spin: 0,
+    bounces: 0,
+    trail: [],
   });
   emitRipple(state, p.x, p.y, 68, '#38bdf8', 'player', false, { subKind: 'decoy_thrown' });
   state.events.push({ type: 'click', on: true });
@@ -2070,7 +2083,7 @@ export function stepSimulation(state, input, dt) {
   if (!state.map.isTutorial && !state.extraction.active) {
     if (state.envEvent) {
       state.envEvent.remaining -= dt;
-      if (state.envEvent.kind === 'power_flicker') {
+      if (state.envEvent.kind === 'power_flicker' || state.envEvent.kind === 'blackout_flicker') {
         state.envBeamFlicker = 0.45 + 0.35 * Math.abs(Math.sin(state.time * 18));
       } else if (state.envEvent.kind === 'breaker_interference') {
         state.envBeamFlicker = 0.22;
@@ -2083,16 +2096,9 @@ export function stepSimulation(state, input, dt) {
       state.envEventCooldown = (state.envEventCooldown ?? 28) - dt;
       if (state.envEventCooldown <= 0) {
         const r = state.rng || Math.random;
-        const pool = [
-          { kind: 'power_flicker', duration: 7.5, label: 'POWER SURGE: Lights fluctuating across the deck' },
-          { kind: 'emergency_lights', duration: 9.0, label: 'BACKUP LAMPS ONLINE: Emergency lighting active' },
-          { kind: 'steam_surge', duration: 9.0, label: 'STEAM SURGE: Pressurized vents mask footsteps!' },
-          { kind: 'machinery_clank', duration: 5.0, label: 'HEAVY CLANG: Distant machinery drew nearby entities' },
-          { kind: 'breaker_interference', duration: 6.5, label: 'EM INTERFERENCE: Radio & optics experiencing static' },
-        ];
-        const chosen = pool[Math.floor(r() * pool.length)];
-        let ex = p.x;
-        let ey = p.y;
+        const chosen = pickMidShiftAnomaly(state.sectorConfig?.sector || 1, r, state.map, p);
+        let ex = chosen.targetX ?? p.x;
+        let ey = chosen.targetY ?? p.y;
         if (chosen.kind === 'machinery_clank' && state.map.rooms && state.map.rooms.length > 1) {
           const farRooms = state.map.rooms.filter(
             (rm) => Math.hypot((rm.cx + 0.5) * TILE - p.x, (rm.cy + 0.5) * TILE - p.y) >= TILE * 6
@@ -2105,10 +2111,8 @@ export function stepSimulation(state, input, dt) {
           emitRipple(state, ex, ey, 340, '#94a3b8', 'env_event', true, { subKind: 'machinery' });
         }
         state.envEvent = {
-          kind: chosen.kind,
+          ...chosen,
           remaining: chosen.duration,
-          duration: chosen.duration,
-          label: chosen.label,
           x: ex,
           y: ey,
         };
@@ -2175,8 +2179,15 @@ export function stepSimulation(state, input, dt) {
 
   const beamParams = getBeamParams(state);
 
-  // Flashlight battery drain (paused while Cell Mk.II / Supercharged zero-drain timer is active)
-  if (p.flashlightOn && !p.hidingLocker && (p.freeBeamTimer || 0) <= 0) {
+  // Movement & Stamina (Both Sprint AND moving Sneak cost stamina!)
+  const isMovingInput = Math.hypot(input.mx, input.my) > 0.08;
+  const tutorialReadingGrace = Boolean(
+    state.map.isTutorial && (state.tutorialStep || 0) === 0 && !isMovingInput
+  );
+
+  // Flashlight battery drain (paused while Cell Mk.II / Supercharged zero-drain timer is active,
+  // or on Tutorial Step 1 while the player is stationary reading the initial controls coach bar)
+  if (p.flashlightOn && !p.hidingLocker && (p.freeBeamTimer || 0) <= 0 && !tutorialReadingGrace) {
     p.battery = Math.max(0, p.battery - beamParams.drainRate * dt);
     if (p.battery <= 0) {
       p.flashlightOn = false;
@@ -2184,9 +2195,6 @@ export function stepSimulation(state, input, dt) {
       state.events.push({ type: 'toast', text: 'Battery dead! Flashlight shut off.' });
     }
   }
-
-  // Movement & Stamina (Both Sprint AND moving Sneak cost stamina!)
-  const isMovingInput = Math.hypot(input.mx, input.my) > 0.08;
   p.sneakCooldown = Math.max(0, (p.sneakCooldown || 0) - dt);
   if (p.sneakExhausted && p.sneakCooldown <= 0 && p.stamina >= p.maxStamina * 0.22) {
     p.sneakExhausted = false;
@@ -2328,7 +2336,8 @@ export function stepSimulation(state, input, dt) {
         const baseRadius = p.sprinting ? 225 : p.crouching ? 44 : 98;
         const weightNoise = 1 + p.carryWeight * 0.45;
         const steamMask = inActiveSteam ? 0.35 : 1;
-        const rippleRadius = baseRadius * stats.noiseScale * weightNoise * steamMask;
+        const anomNoise = getActiveAnomalyModifiers(state.envEvent).noiseMult || 1;
+        const rippleRadius = baseRadius * stats.noiseScale * weightNoise * steamMask * anomNoise;
         p.noiseMeter = Math.max(
           p.noiseMeter,
           Math.min(1, rippleRadius / 245)
@@ -2426,21 +2435,28 @@ export function stepSimulation(state, input, dt) {
     }
   }
 
-  // Update Decoy Bolts
+  // Update Decoy Bolts (3D parabolic flight + 1 wall ricochet spark bounce + lingering lure beacon)
+  if (!Array.isArray(state.lureBeacons)) state.lureBeacons = [];
+  for (let i = state.lureBeacons.length - 1; i >= 0; i--) {
+    state.lureBeacons[i].life -= dt;
+    if (state.lureBeacons[i].life <= 0) state.lureBeacons.splice(i, 1);
+  }
   for (let i = state.bolts.length - 1; i >= 0; i--) {
     const b = state.bolts[i];
-    const nextX = b.x + b.vx * dt;
-    const nextY = b.y + b.vy * dt;
-    const res = resolveCircleWorldCollision(state.map, nextX, nextY, 4);
-    const hitWall = Math.hypot(res.x - nextX, res.y - nextY) > 0.5;
-    b.x = res.x;
-    b.y = res.y;
-    b.life -= dt;
-    if (hitWall || b.life <= 0) {
-      emitRipple(state, b.x, b.y, 350, '#38bdf8', 'decoy', true, { subKind: 'decoy_impact' });
-      spawnParticles(state, b.x, b.y, '#38bdf8', 10);
+    const step = stepBoltPhysics(b, state.map, dt, resolveCircleWorldCollision);
+    if (step.ricocheted) {
+      emitRipple(state, b.x, b.y, 210, '#fde047', 'decoy', true, { subKind: 'decoy_impact' });
+      spawnParticles(state, b.x, b.y, '#fde047', 8);
+      spawnParticles(state, b.x, b.y, '#38bdf8', 5);
       const sp = computeSpatial(p.x, p.y, b.x, b.y);
-      state.events.push({ type: 'decoy_impact', ...sp });
+      state.events.push({ type: 'decoy_impact', x: b.x, y: b.y, ...sp });
+    } else if (step.landed) {
+      emitRipple(state, b.x, b.y, 365, '#38bdf8', 'decoy', true, { subKind: 'decoy_impact' });
+      spawnParticles(state, b.x, b.y, '#38bdf8', 12);
+      spawnParticles(state, b.x, b.y, '#fde047', 6);
+      state.lureBeacons.push({ x: b.x, y: b.y, life: 1.45, maxLife: 1.45 });
+      const sp = computeSpatial(p.x, p.y, b.x, b.y);
+      state.events.push({ type: 'decoy_impact', x: b.x, y: b.y, ...sp });
       state.bolts.splice(i, 1);
     }
   }

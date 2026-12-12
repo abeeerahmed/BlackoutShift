@@ -1,4 +1,4 @@
-const CACHE_NAME = 'blackout-shift-v49';
+const CACHE_NAME = 'blackout-shift-v51';
 
 const PRECACHE_URLS = [
   './',
@@ -35,6 +35,7 @@ const PRECACHE_URLS = [
   './src/facilityObjectives.js',
   './src/fogOfWar.js',
   './src/gameLoop.js',
+  './src/gameplayCraft.js',
   './src/gamepad.js',
   './src/hudFeedback.js',
   './src/hudManager.js',
@@ -65,6 +66,10 @@ const PRECACHE_URLS = [
   './assets/icon-192.png',
   './assets/icon-512.png',
   './assets/title_bg_v2.webp',
+  './assets/bg_armory_workbench.jpg',
+  './assets/bg_ops_table.jpg',
+  './assets/bg_saferoom_vault.jpg',
+  './assets/bg_sector_shaft.jpg',
   './assets/vendor/d3.min.js',
   './assets/props_sheet.png',
   './assets/items_sheet.png',
@@ -109,6 +114,7 @@ const PRECACHE_URLS = [
   './assets/market_scrap_lot.jpg',
   './assets/market_insurance.jpg',
   './assets/market_bounty.jpg',
+  './assets/market_contraband_case.jpg',
 ];
 
 const OPTIONAL_WARM_URLS = [

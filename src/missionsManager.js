@@ -10,7 +10,9 @@ import {
   rerollDailyQuest,
   syncDailyMissionState,
 } from './dailyQuests.js';
+import { createIconEl } from './armoryIcons.js';
 import { getDailyDateKey } from './rng.js';
+import { resolvePinnedMissionHud } from './tacticalPolish.js';
 import { writeSave } from './upgrades.js';
 import {
   MASTERY_CONTRACT_DEFS,
@@ -29,7 +31,7 @@ import {
   tryClaimWeeklySweep,
 } from './weeklyMastery.js';
 
-export function createMissionsManager({ els, audio, createEl, getSave, showToast }) {
+export function createMissionsManager({ els, audio, createEl, getSave, showToast, onPinnedChanged }) {
   let missionsTimerId = null;
   let activeOpsTab = 'daily';
 
@@ -369,8 +371,8 @@ export function createMissionsManager({ els, audio, createEl, getSave, showToast
     const save = getSave();
     ensureDailyMissions();
     els.missionsBank.textContent = `$${save.bankedCash}`;
-    if (els.missionsScrap) els.missionsScrap.textContent = `${save.salvageScrap || 0}⚙`;
-    if (els.missionsCores) els.missionsCores.textContent = `${save.relicCores || 0}◆`;
+    if (els.missionsScrap) els.missionsScrap.textContent = `${save.salvageScrap || 0}`;
+    if (els.missionsCores) els.missionsCores.textContent = `${save.relicCores || 0}`;
 
     // Update tab labels with claimable counts
     const dailyClaimable = getClaimableDailyCount(save.missions, getDailyDateKey());
@@ -421,16 +423,40 @@ export function createMissionsManager({ els, audio, createEl, getSave, showToast
       const claimed = Boolean(save.missions.claimed?.[m.id]);
       const ready = completed && !claimed;
       const pct = Math.round((val / m.goal) * 100);
-      const card = createEl('div', `mission-card${ready ? ' ready' : claimed ? ' claimed' : ''}`);
+      const isPinned = save.pinnedQuestId === m.id && !claimed;
+      const card = createEl(
+        'div',
+        `mission-card tier-card-${m.tier}${ready ? ' ready' : claimed ? ' claimed' : ''}${isPinned ? ' is-pinned' : ''}`
+      );
       const coreBonus = m.coreReward || 0;
       const rewardLabel = coreBonus > 0 ? `+$${m.reward} & +${coreBonus}◆` : `+$${m.reward}`;
 
       const body = createEl('div');
       const tierRow = createEl('div', 'quest-tier-row');
-      tierRow.append(
-        createEl('span', `quest-tier-tag tier-${m.tier}`, `${m.tier.toUpperCase()} QUEST`),
-        createEl('span', 'upgrade-lvl', rewardLabel)
-      );
+      const tierLeft = createEl('div', 'quest-tier-left');
+      tierLeft.appendChild(createEl('span', `quest-tier-tag tier-${m.tier}`, `${m.tier.toUpperCase()} QUEST`));
+      if (!claimed) {
+        const pinBtn = document.createElement('button');
+        pinBtn.type = 'button';
+        pinBtn.className = `mission-pin-btn${isPinned ? ' active' : ''}`;
+        pinBtn.setAttribute('aria-pressed', isPinned ? 'true' : 'false');
+        pinBtn.textContent = isPinned ? 'PINNED ✓' : 'PIN HUD';
+        pinBtn.title = isPinned ? 'Unpin from in-game HUD' : 'Pin this quest to track live during shifts';
+        pinBtn.addEventListener('click', () => {
+          audio.unlock();
+          save.pinnedQuestId = isPinned ? '' : m.id;
+          writeSave(save);
+          audio.playClick(!isPinned);
+          showToast(
+            isPinned ? 'Unpinned quest from HUD.' : `Pinned "${m.name}" to in-game HUD.`,
+            2.1
+          );
+          if (typeof onPinnedChanged === 'function') onPinnedChanged();
+          renderMissionsModal();
+        });
+        tierLeft.appendChild(pinBtn);
+      }
+      tierRow.append(tierLeft, createEl('span', 'upgrade-lvl', rewardLabel));
       const top = createEl('div', 'upgrade-top');
       top.append(createEl('span', 'upgrade-title', m.name));
       const unitPrefix = m.metric === 'bagValue' ? '$' : '';
@@ -460,9 +486,11 @@ export function createMissionsManager({ els, audio, createEl, getSave, showToast
           const res = claimDailyQuest(save.missions, m.id, getDailyDateKey());
           if (!res.ok) return;
           save.missions = res.missions;
+          if (save.pinnedQuestId === m.id) save.pinnedQuestId = '';
           save.bankedCash += res.reward;
           if (res.coreReward > 0) save.relicCores = (save.relicCores || 0) + res.coreReward;
           writeSave(save);
+          if (typeof onPinnedChanged === 'function') onPinnedChanged();
           audio.playExtractSuccess();
           showToast(
             res.coreReward > 0
@@ -482,15 +510,18 @@ export function createMissionsManager({ els, audio, createEl, getSave, showToast
         const rerollBtn = document.createElement('button');
         rerollBtn.type = 'button';
         rerollBtn.className = 'mission-reroll-btn';
-        rerollBtn.textContent = '↻ SWAP';
+        rerollBtn.append(createIconEl('reroll', 'mission-reroll-ico'), document.createTextNode('SWAP'));
         rerollBtn.title = rerollsLeft > 0 ? 'Swap for a different quest of the same tier (1/day)' : 'Daily reroll used';
         rerollBtn.disabled = rerollsLeft <= 0;
         rerollBtn.addEventListener('click', () => {
           audio.unlock();
+          const wasPinned = save.pinnedQuestId === m.id;
           const res = rerollDailyQuest(save.missions, slotIdx, getDailyDateKey());
           if (!res.ok) return;
           save.missions = res.missions;
+          if (wasPinned && res.quest?.id) save.pinnedQuestId = res.quest.id;
           writeSave(save);
+          if (typeof onPinnedChanged === 'function') onPinnedChanged();
           audio.playClick(true);
           showToast(`Quest swapped: ${res.quest.name} (+$${res.quest.reward})`, 2.4);
           renderMissionsModal();
@@ -526,6 +557,20 @@ export function createMissionsManager({ els, audio, createEl, getSave, showToast
         els.btnClaimDailySweep.textContent = `COMPLETE ALL 3 (${completedCount}/3)`;
         els.btnClaimDailySweep.disabled = true;
       }
+    }
+
+    const pinnedHud = resolvePinnedMissionHud(save);
+    if (els.opsBriefHeadline && els.opsBriefSub) {
+      if (pinnedHud) {
+        els.opsBriefHeadline.textContent = `TRACKING: ${pinnedHud.name.toUpperCase()} (${pinnedHud.statusText})`;
+        els.opsBriefSub.textContent = `${pinnedHud.desc} · Reward ${pinnedHud.rewardLabel}`;
+      } else {
+        els.opsBriefHeadline.textContent = 'Pin any Daily Quest to track live progress in your HUD';
+        els.opsBriefSub.textContent = 'Pinned contracts appear below your Sector Objective during shifts and auto-clear once claimed.';
+      }
+    }
+    if (els.opsBriefStrip) {
+      els.opsBriefStrip.classList.toggle('is-tracking', Boolean(pinnedHud));
     }
 
     renderWeeklyPane(save);

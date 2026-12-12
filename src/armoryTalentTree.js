@@ -3,6 +3,7 @@
 
 import { OPERATOR_THEME_META, createCurrencyChip, createIconEl } from './armoryIcons.js';
 import { OPERATOR_TALENT_TREES, TALENT_RESPEC_SCRAP_COST } from './progressionSystems.js';
+import { getOperatorPortraitUrl, getOperatorTalentPaths } from './tacticalPolish.js';
 import {
   SUIT_DEFS,
   getOperatorLevelInfo,
@@ -13,17 +14,17 @@ import {
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-// Coordinates inside the 560x420 schematic circuit canvas
+// Coordinates inside the 680x270 horizontal schematic circuit canvas (CORE -> LV.2 -> LV.5 -> LV.8)
+const GRAPH_W = 680;
+const GRAPH_H = 270;
 const NODE_POS = {
-  core: { x: 280, y: 58 },
-  '1a': { x: 154, y: 152 },
-  '1b': { x: 406, y: 152 },
-  j2: { x: 280, y: 208 },
-  '2a': { x: 118, y: 262 },
-  '2b': { x: 442, y: 262 },
-  j3: { x: 280, y: 312 },
-  '3a': { x: 164, y: 364 },
-  '3b': { x: 396, y: 364 },
+  core: { x: 60, y: 135 },
+  '1a': { x: 230, y: 60 },
+  '1b': { x: 230, y: 204 },
+  '2a': { x: 416, y: 60 },
+  '2b': { x: 416, y: 204 },
+  '3a': { x: 602, y: 60 },
+  '3b': { x: 602, y: 204 },
 };
 
 function addSvgPath(svg, d, cls) {
@@ -98,7 +99,7 @@ export function renderTalentStudio({
     btn.setAttribute('aria-pressed', isActiveOp ? 'true' : 'false');
 
     const img = createEl('img', 'talent-op-thumb');
-    img.src = `./assets/portrait_${def.id}.png`;
+    img.src = getOperatorPortraitUrl(def.id);
     img.alt = def.codename;
     img.referrerPolicy = 'no-referrer';
 
@@ -113,8 +114,8 @@ export function renderTalentStudio({
 
     const metaRow = createEl('div', 'talent-op-meta');
     metaRow.textContent = isOwned
-      ? `Lv.${opLv.level} · ${opPickedCount}/${opTree.length} Talents`
-      : `Locked · ${def.role}`;
+      ? `Lv.${opLv.level} · ${opPickedCount}/${opTree.length}`
+      : 'LOCKED';
 
     const pips = createEl('div', 'talent-mini-pips');
     for (const row of opTree) {
@@ -179,7 +180,7 @@ export function renderTalentStudio({
   const graphWrap = createEl('div', 'talent-graph-wrap');
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('class', 'talent-circuit-svg');
-  svg.setAttribute('viewBox', '0 0 560 420');
+  svg.setAttribute('viewBox', `0 0 ${GRAPH_W} ${GRAPH_H}`);
   svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
   svg.setAttribute('aria-hidden', 'true');
 
@@ -193,30 +194,30 @@ export function renderTalentStudio({
   const edgeClass = (active, available) =>
     `talent-edge${active ? ' is-active' : available ? ' is-available' : ' is-locked'}`;
 
-  // Core -> Tier 1 branches
-  addSvgPath(svg, 'M280 58 L280 104 L154 104 L154 152', edgeClass(t1Pick === 'a', t1Unlocked && !t1Pick));
-  addSvgPath(svg, 'M280 58 L280 104 L406 104 L406 152', edgeClass(t1Pick === 'b', t1Unlocked && !t1Pick));
+  // Core -> Junction 1 (LV.2) -> Tier 1 branches (Top / Bottom)
+  addSvgPath(svg, 'M60 135 L146 135 L146 60 L230 60', edgeClass(t1Pick === 'a', t1Unlocked && !t1Pick));
+  addSvgPath(svg, 'M60 135 L146 135 L146 204 L230 204', edgeClass(t1Pick === 'b', t1Unlocked && !t1Pick));
 
-  // Tier 1 -> Junction 2
-  addSvgPath(svg, 'M154 152 L154 208 L280 208', edgeClass(t1Pick === 'a' && (t2Unlocked || Boolean(t2Pick)), t1Pick === 'a'));
-  addSvgPath(svg, 'M406 152 L406 208 L280 208', edgeClass(t1Pick === 'b' && (t2Unlocked || Boolean(t2Pick)), t1Pick === 'b'));
+  // Tier 1 -> Junction 2 (LV.5)
+  addSvgPath(svg, 'M230 60 L324 60 L324 135', edgeClass(t1Pick === 'a' && (t2Unlocked || Boolean(t2Pick)), t1Pick === 'a'));
+  addSvgPath(svg, 'M230 204 L324 204 L324 135', edgeClass(t1Pick === 'b' && (t2Unlocked || Boolean(t2Pick)), t1Pick === 'b'));
 
   // Junction 2 -> Tier 2 branches
-  addSvgPath(svg, 'M280 208 L118 208 L118 262', edgeClass(t2Pick === 'a', t2Unlocked && !t2Pick));
-  addSvgPath(svg, 'M280 208 L442 208 L442 262', edgeClass(t2Pick === 'b', t2Unlocked && !t2Pick));
+  addSvgPath(svg, 'M324 135 L324 60 L416 60', edgeClass(t2Pick === 'a', t2Unlocked && !t2Pick));
+  addSvgPath(svg, 'M324 135 L324 204 L416 204', edgeClass(t2Pick === 'b', t2Unlocked && !t2Pick));
 
-  // Tier 2 -> Junction 3
-  addSvgPath(svg, 'M118 262 L118 312 L280 312', edgeClass(t2Pick === 'a' && (t3Unlocked || Boolean(t3Pick)), t2Pick === 'a'));
-  addSvgPath(svg, 'M442 262 L442 312 L280 312', edgeClass(t2Pick === 'b' && (t3Unlocked || Boolean(t3Pick)), t2Pick === 'b'));
+  // Tier 2 -> Junction 3 (LV.8)
+  addSvgPath(svg, 'M416 60 L510 60 L510 135', edgeClass(t2Pick === 'a' && (t3Unlocked || Boolean(t3Pick)), t2Pick === 'a'));
+  addSvgPath(svg, 'M416 204 L510 204 L510 135', edgeClass(t2Pick === 'b' && (t3Unlocked || Boolean(t3Pick)), t2Pick === 'b'));
 
   // Junction 3 -> Tier 3 Capstone branches
-  addSvgPath(svg, 'M280 312 L164 312 L164 364', edgeClass(t3Pick === 'a', t3Unlocked && !t3Pick));
-  addSvgPath(svg, 'M280 312 L396 312 L396 364', edgeClass(t3Pick === 'b', t3Unlocked && !t3Pick));
+  addSvgPath(svg, 'M510 135 L510 60 L602 60', edgeClass(t3Pick === 'a', t3Unlocked && !t3Pick));
+  addSvgPath(svg, 'M510 135 L510 204 L602 204', edgeClass(t3Pick === 'b', t3Unlocked && !t3Pick));
 
-  // Junction milestone sockets
-  addSvgCircle(svg, 280, 104, 5, `talent-junc${t1Unlocked ? ' is-lit' : ''}`);
-  addSvgCircle(svg, 280, 208, 6, `talent-junc${t2Unlocked ? ' is-lit' : ''}`);
-  addSvgCircle(svg, 280, 312, 6, `talent-junc${t3Unlocked ? ' is-lit' : ''}`);
+  // Junction milestone sockets along center bus
+  addSvgCircle(svg, 146, 135, 5, `talent-junc${t1Unlocked ? ' is-lit' : ''}`);
+  addSvgCircle(svg, 324, 135, 5, `talent-junc${t2Unlocked ? ' is-lit' : ''}`);
+  addSvgCircle(svg, 510, 135, 5, `talent-junc${t3Unlocked ? ' is-lit' : ''}`);
 
   graphWrap.appendChild(svg);
 
@@ -224,21 +225,26 @@ export function renderTalentStudio({
   const nodesLayer = createEl('div', 'talent-nodes-layer');
 
   const placeNode = (el, pos) => {
-    el.style.left = `${(pos.x / 560) * 100}%`;
-    el.style.top = `${(pos.y / 420) * 100}%`;
+    el.style.left = `${(pos.x / GRAPH_W) * 100}%`;
+    el.style.top = `${(pos.y / GRAPH_H) * 100}%`;
   };
 
-  // Tier milestone labels along the center spine
-  const makeSpineTag = (text, yPx, lit) => {
+  // Tier milestone labels along the center horizontal spine
+  const makeSpineTag = (text, xPx, lit) => {
     const tag = createEl('div', `talent-spine-tag${lit ? ' is-lit' : ''}`, text);
-    tag.style.left = '50%';
-    tag.style.top = `${(yPx / 420) * 100}%`;
+    tag.style.left = `${(xPx / GRAPH_W) * 100}%`;
+    tag.style.top = '50%';
     return tag;
   };
+  const branchPaths = getOperatorTalentPaths(opDef.id);
+  const topPathTag = createEl('div', 'talent-branch-banner is-top', `▲ ${branchPaths.top}`);
+  const botPathTag = createEl('div', 'talent-branch-banner is-bottom', `▼ ${branchPaths.bottom}`);
   nodesLayer.append(
-    makeSpineTag('LV.2', 104, t1Unlocked),
-    makeSpineTag('LV.5', 208, t2Unlocked),
-    makeSpineTag('LV.8', 312, t3Unlocked)
+    topPathTag,
+    botPathTag,
+    makeSpineTag('LV.2', 146, t1Unlocked),
+    makeSpineTag('LV.5', 324, t2Unlocked),
+    makeSpineTag('LV.8', 510, t3Unlocked)
   );
 
   // Core Operator Origin Node
@@ -323,13 +329,18 @@ export function renderTalentStudio({
   graphWrap.appendChild(nodesLayer);
   canvasCol.appendChild(graphWrap);
 
-  // Legend Strip under graph
+  // Legend Strip under graph with explicit color-coded status swatches
   const legend = createEl('div', 'talent-legend');
+  const makeLeg = (cls, label) => {
+    const item = createEl('span', `talent-leg-item ${cls}`);
+    item.append(createEl('i', cls), document.createTextNode(label));
+    return item;
+  };
   legend.append(
-    createEl('span', 'talent-leg-item is-selected', 'Active Talent'),
-    createEl('span', 'talent-leg-item is-available', 'Ready to Unlock'),
-    createEl('span', 'talent-leg-item is-locked', 'Level Locked'),
-    createEl('span', 'talent-leg-item is-alternate', 'Alternate Branch')
+    makeLeg('is-selected', 'Active Talent'),
+    makeLeg('is-available', 'Ready to Unlock'),
+    makeLeg('is-locked', 'Level Locked'),
+    makeLeg('is-alternate', 'Alternate Branch')
   );
   canvasCol.appendChild(legend);
 
@@ -410,7 +421,7 @@ export function renderTalentStudio({
       createEl(
         'div',
         'talent-insp-branch-note',
-        `Mutually exclusive with ${otherNode.name} (${branchKey === 'a' ? 'Right' : 'Left'} Branch).`
+        `Mutually exclusive with ${otherNode.name} (${branchKey === 'a' ? 'Bottom' : 'Top'} Branch).`
       )
     );
 

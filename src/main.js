@@ -8,6 +8,7 @@ import {
   normalizeTouchControlsPref,
   resolveTouchControlsActive,
 } from './controlMode.js';
+import { buildLobbyLoadoutSummary, computeCountUpValue } from './debriefJuice.js';
 import {
   createRunState,
   cycleBeamMode,
@@ -35,6 +36,7 @@ import { generateMap, generateTutorialMap } from './map.js';
 import { createMetaModalsManager } from './metaModalsManager.js';
 import { createMinimapOverlay } from './minimap.js';
 import { createMissionsManager } from './missionsManager.js';
+import { getOperatorPortraitUrl } from './tacticalPolish.js';
 import { createPerformanceMonitor } from './performanceMonitor.js';
 import { computeDeepShiftFloorPreview, getDeepShiftMultiplier } from './progressionSystems.js';
 import { GameRenderer } from './renderer.js';
@@ -64,6 +66,7 @@ import {
   writeSave,
 } from './upgrades.js';
 import { createWorldObjectsManager } from './worldObjectsManager.js';
+import { restockBeltFromStash } from './gameplayCraft.js';
 
 const canvas = document.getElementById('gameCanvas');
 const renderer = new GameRenderer(canvas);
@@ -74,12 +77,23 @@ const hudSectorChip = document.getElementById('hudSectorChip');
 const hudBag = document.getElementById('hudBag');
 const hudQuota = document.getElementById('hudQuota');
 const hudQuotaBar = document.getElementById('hudQuotaBar');
+const hudOverQuotaRow = document.getElementById('hudOverQuotaRow');
+const hudOverQuotaBadge = document.getElementById('hudOverQuotaBadge');
+const hudOverQuotaNext = document.getElementById('hudOverQuotaNext');
 const quotaPill = document.getElementById('quotaPill');
+const hudPerkBadge = document.getElementById('hudPerkBadge');
+const hudPerkKey = document.getElementById('hudPerkKey');
+const hudPerkEffect = document.getElementById('hudPerkEffect');
+const hudPerkStatus = document.getElementById('hudPerkStatus');
 const hudObjectiveCard = document.getElementById('hudObjectiveCard');
 const hudObjCode = document.getElementById('hudObjCode');
 const hudObjStatus = document.getElementById('hudObjStatus');
 const hudObjName = document.getElementById('hudObjName');
 const hudObjSub = document.getElementById('hudObjSub');
+const hudPinnedQuest = document.getElementById('hudPinnedQuest');
+const hudPinProgress = document.getElementById('hudPinProgress');
+const hudPinName = document.getElementById('hudPinName');
+const hudPinBar = document.getElementById('hudPinBar');
 const hudWeight = document.getElementById('hudWeight');
 const hudDecoys = document.getElementById('hudDecoys');
 const hudBatteryPct = document.getElementById('hudBatteryPct');
@@ -208,6 +222,7 @@ const lobbyOpLevel = document.getElementById('lobbyOpLevel');
 const lobbyOpName = document.getElementById('lobbyOpName');
 const lobbyOpPerk = document.getElementById('lobbyOpPerk');
 const lobbyOpXpBar = document.getElementById('lobbyOpXpBar');
+const lobbyLoadoutStrip = document.getElementById('lobbyLoadoutStrip');
 const btnQuickMale = document.getElementById('btnQuickMale');
 const btnQuickFemale = document.getElementById('btnQuickFemale');
 const btnLobbySwitchOp = document.getElementById('btnLobbySwitchOp');
@@ -239,9 +254,16 @@ const weeklySweepProgressText = document.getElementById('weeklySweepProgressText
 const weeklySweepBar = document.getElementById('weeklySweepBar');
 const btnClaimWeeklySweep = document.getElementById('btnClaimWeeklySweep');
 const masteryGrid = document.getElementById('masteryGrid');
+const opsBriefStrip = document.getElementById('opsBriefStrip');
+const opsBriefHeadline = document.getElementById('opsBriefHeadline');
+const opsBriefSub = document.getElementById('opsBriefSub');
+const btnOpsQuickDeploy = document.getElementById('btnOpsQuickDeploy');
+const btnMissionsDeploy = document.getElementById('btnMissionsDeploy');
 const btnCloseMissions = document.getElementById('btnCloseMissions');
 const btnOpenSectorMap = document.getElementById('btnOpenSectorMap');
 const sectorMapOverlay = document.getElementById('sectorMapOverlay');
+const sectorPayoutBadge = document.getElementById('sectorPayoutBadge');
+const sectorPayoutVal = document.getElementById('sectorPayoutVal');
 const sectorStarsTotal = document.getElementById('sectorStarsTotal');
 const threatTierBar = document.getElementById('threatTierBar');
 const directivesBar = document.getElementById('directivesBar');
@@ -297,6 +319,8 @@ const blueprintGrid = document.getElementById('blueprintGrid');
 const bundleGrid = document.getElementById('bundleGrid');
 const consumableGrid = document.getElementById('consumableGrid');
 const btnNextSector = document.getElementById('btnNextSector');
+const btnRestockRedeploy = document.getElementById('btnRestockRedeploy');
+const btnDeathRestock = document.getElementById('btnDeathRestock');
 const btnShareExtract = document.getElementById('btnShareExtract');
 
 const codexProgress = document.getElementById('codexProgress');
@@ -418,6 +442,7 @@ let isDailyMode = false;
 let runState = null;
 let lastReport = null;
 let deepShiftState = null;
+let lastDeployedKit = null;
 let abortConfirmPending = false;
 let lastTs = performance.now();
 let autosaveTimer = 0;
@@ -552,12 +577,24 @@ const hudManager = createHudManager({
     radioText,
     hudBag,
     hudQuotaBar,
+    hudOverQuotaRow,
+    hudOverQuotaBadge,
+    hudOverQuotaNext,
     quotaPill,
+    minimapHud,
+    hudPerkBadge,
+    hudPerkKey,
+    hudPerkEffect,
+    hudPerkStatus,
     hudObjectiveCard,
     hudObjCode,
     hudObjStatus,
     hudObjName,
     hudObjSub,
+    hudPinnedQuest,
+    hudPinProgress,
+    hudPinName,
+    hudPinBar,
     hudSectorChip,
     hudQuota,
     hudWeight,
@@ -857,11 +894,17 @@ const missionsManager = createMissionsManager({
     weeklySweepBar,
     btnClaimWeeklySweep,
     masteryGrid,
+    opsBriefStrip,
+    opsBriefHeadline,
+    opsBriefSub,
   },
   audio,
   createEl,
   getSave: () => save,
   showToast,
+  onPinnedChanged: () => {
+    if (runState) updateHUD();
+  },
 });
 
 const shopManager = createShopManager({
@@ -876,6 +919,7 @@ const shopManager = createShopManager({
     shopSummary,
     armoryDebriefStrip,
     btnNextSector,
+    btnRestockRedeploy,
     tabShopFeatured,
     tabShopSuits,
     tabShopTalents,
@@ -920,6 +964,8 @@ const shopManager = createShopManager({
 
 const metaModalsManager = createMetaModalsManager({
   els: {
+    sectorPayoutBadge,
+    sectorPayoutVal,
     sectorStarsTotal,
     threatTierBar,
     directivesBar,
@@ -1057,13 +1103,53 @@ function refreshTitleUI() {
   // Update Lobby Operator Showcase Card + Level & XP bar + Male/Female Instant Switcher
   const activeOp = SUIT_DEFS.find((s) => s.id === save.equippedSuit) || SUIT_DEFS[0];
   const lvInfo = getOperatorLevelInfo(save.operatorXp?.[activeOp.id] || 0);
-  if (lobbyOpPortrait) lobbyOpPortrait.src = `./assets/portrait_${activeOp.id}.png`;
+  if (lobbyOpPortrait) lobbyOpPortrait.src = getOperatorPortraitUrl(activeOp.id);
   if (lobbyOpLevel) lobbyOpLevel.textContent = `LV.${lvInfo.level}`;
   if (lobbyOpName) lobbyOpName.textContent = `${activeOp.codename} • ${activeOp.gender}`;
   if (lobbyOpPerk) lobbyOpPerk.textContent = activeOp.perk;
   if (lobbyOpXpBar) lobbyOpXpBar.style.width = `${lvInfo.pct}%`;
   if (btnQuickMale) btnQuickMale.classList.toggle('active', activeOp.id === 'scavenger');
   if (btnQuickFemale) btnQuickFemale.classList.toggle('active', activeOp.id === 'medic');
+
+  // Compact Pre-Run Belt Loadout Preview on Active Operator Card
+  if (lobbyLoadoutStrip) {
+    const kit = buildLobbyLoadoutSummary(save);
+    lobbyLoadoutStrip.replaceChildren();
+    lobbyLoadoutStrip.appendChild(
+      createEl('span', 'lobby-kit-lbl', `KIT ${kit.beltUsed}/${kit.beltCap}`)
+    );
+    const itemsWrap = createEl('div', 'lobby-kit-items');
+    if (kit.items.length === 0) {
+      itemsWrap.appendChild(createEl('span', 'lobby-kit-empty', 'No gadgets packed'));
+    } else {
+      for (const item of kit.items.slice(0, 4)) {
+        const chip = createEl('span', `lobby-kit-chip${item.hasFreeBonus ? ' has-perk' : ''}`);
+        chip.title = item.hasFreeBonus
+          ? `${item.label} ×${item.totalQty} (includes +1 Operator shift bonus)`
+          : `${item.label} ×${item.totalQty} packed on Belt`;
+        if (item.art) {
+          const ico = document.createElement('img');
+          ico.src = item.art;
+          ico.alt = '';
+          ico.className = 'lobby-kit-ico';
+          ico.draggable = false;
+          chip.appendChild(ico);
+        }
+        chip.appendChild(createEl('strong', '', `×${item.totalQty}`));
+        itemsWrap.appendChild(chip);
+      }
+    }
+    const packBtn = document.createElement('button');
+    packBtn.type = 'button';
+    packBtn.className = 'lobby-kit-edit';
+    packBtn.textContent = 'BELT ▸';
+    packBtn.addEventListener('click', () => {
+      audio.unlock();
+      audio.playClick(true);
+      renderShop('PREP', 'gear');
+    });
+    lobbyLoadoutStrip.append(itemsWrap, packBtn);
+  }
 
   // Highlight Interactive Tutorial for brand-new players
   if (btnTutorialRun) {
@@ -1161,6 +1247,9 @@ function startSector(sectorNum, daily = false, options = {}) {
     currentSector === 0
       ? generateTutorialMap(cfg)
       : generateMap(cfg, rng);
+  if (currentSector >= 1 && !options.deepChain) {
+    lastDeployedKit = { ...(save.inventory || {}) };
+  }
   const startInv =
     currentSector === 0
       ? { ...save.inventory, flare: Math.max(1, save.inventory.flare || 0), emp: Math.max(1, save.inventory.emp || 0) }
@@ -1273,15 +1362,30 @@ function showDeathScreen() {
   audio.setAmbient(false);
   setGameplayChromeVisible(false);
 
+  const lostAmount = runState ? Math.max(0, Math.round(runState.player.bagValue || 0)) : 0;
   deathBank.textContent = `$${save.bankedCash}`;
   deathSector.textContent = String(currentSector).padStart(2, '0');
-  deathLost.textContent = `$${runState ? runState.player.bagValue : 0}`;
+  deathLost.textContent = `$${lostAmount}`;
   deathCloseCalls.textContent = String(runState ? runState.closeCalls : 0);
   deathReason.textContent =
     (runState && runState.deathReason) ||
     'Killed in the dark. All unextracted bag loot was lost.';
   deathOverlay.classList.remove('hidden');
   syncBodyState();
+
+  const reduceMotion =
+    typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  if (lostAmount > 0 && !reduceMotion) {
+    const startTs = performance.now();
+    const durMs = 560;
+    const tickLoss = (now) => {
+      if (deathOverlay.classList.contains('hidden')) return;
+      const p = Math.min(1, (now - startTs) / durMs);
+      deathLost.textContent = `$${computeCountUpValue(lostAmount, p)}`;
+      if (p < 1) requestAnimationFrame(tickLoss);
+    };
+    requestAnimationFrame(tickLoss);
+  }
 }
 
 function updateHUD() {
@@ -1472,8 +1576,21 @@ function handleEvents(events) {
       if (currentSector > 0) advanceMissions({ decoysThrown: 1 });
     } else if (ev.type === 'close_call') {
       if (currentSector > 0) advanceMissions({ closeCalls: 1 });
+      if (runState) {
+        runState.shake = Math.max(runState.shake || 0, 5.2);
+        renderer.addFloatingText(runState.player.x, runState.player.y - 12, 'CLOSE CALL!', '#fbbf24');
+      }
+      vibrate([20, 25, 20]);
     } else if (ev.type === 'decoy_impact') {
       audio.playDecoyImpact(ev.pan, ev.distFactor);
+      if (runState && Number.isFinite(ev.x) && Number.isFinite(ev.y)) {
+        const lured = (runState.monsters || []).some(
+          (m) => Math.hypot(m.x - ev.x, m.y - ev.y) <= 360
+        );
+        if (lured) {
+          renderer.addFloatingText(ev.x, ev.y - 6, 'BOLT LURED!', '#38bdf8');
+        }
+      }
     } else if (ev.type === 'sonar') {
       audio.playSonar();
       vibrate(30);
@@ -1487,6 +1604,11 @@ function handleEvents(events) {
     } else if (ev.type === 'warden_roar') {
       audio.playWardenRoar(ev.pan, ev.distFactor, ev.occluded);
       vibrate([60, 40, 80]);
+      if (runState) {
+        runState.hitstopTimer = Math.max(runState.hitstopTimer || 0, 0.055);
+        runState.shake = Math.max(runState.shake || 0, 11);
+        renderer.addFloatingText(runState.player.x, runState.player.y - 14, 'WARDEN SHOCKWAVE!', '#f43f5e');
+      }
     } else if (ev.type === 'env_event') {
       if (ev.kind === 'steam_surge') {
         audio.playSmokeHiss();
@@ -2057,6 +2179,10 @@ function finalizeExtractionBatch(floors) {
     deepFloorsCleared: floors.length,
     earnedStars: lastFloor.rewards.earnedStars,
     xpGain: totalXp,
+    oldLevel: oldLv,
+    newLevel: newLv,
+    leveledUp: newLv > oldLv,
+    suitKey,
     isDaily: firstFloor.isDaily,
     cash: totalCash,
     closeCalls: totalCloseCalls,
@@ -2526,6 +2652,16 @@ if (btnCloseMissions) {
     titleOverlay.classList.remove('hidden');
   });
 }
+const deployFromOperations = () => {
+  audio.unlock();
+  audio.playClick(true);
+  hideAllOverlays();
+  const targetSec = Math.min(6, Math.max(1, save.bestSector || 1));
+  startSector(targetSec, false);
+};
+if (btnMissionsDeploy) btnMissionsDeploy.addEventListener('click', deployFromOperations);
+if (btnOpsQuickDeploy) btnOpsQuickDeploy.addEventListener('click', deployFromOperations);
+document.getElementById('btnCloseMissionsTop')?.addEventListener('click', () => btnCloseMissions?.click());
 if (btnOpenSectorMap) {
   btnOpenSectorMap.addEventListener('click', () => {
     audio.unlock();
@@ -2541,6 +2677,7 @@ if (btnCloseSectorMap) {
     titleOverlay.classList.remove('hidden');
   });
 }
+document.getElementById('btnCloseSectorMapTop')?.addEventListener('click', () => btnCloseSectorMap?.click());
 
 if (btnOpenStory) {
   btnOpenStory.addEventListener('click', () => {
@@ -2557,6 +2694,7 @@ if (btnCloseStory) {
     titleOverlay.classList.remove('hidden');
   });
 }
+document.getElementById('btnCloseStoryTop')?.addEventListener('click', () => btnCloseStory?.click());
 if (btnStoryBackList) {
   btnStoryBackList.addEventListener('click', () => renderStoryArchive());
 }
@@ -2577,6 +2715,7 @@ btnCloseCodex.addEventListener('click', () => {
   refreshTitleUI();
   titleOverlay.classList.remove('hidden');
 });
+document.getElementById('btnCloseCodexTop')?.addEventListener('click', () => btnCloseCodex?.click());
 
 function openSettingsModal(returnTo) {
   settingsReturnTo = returnTo;
@@ -2630,6 +2769,7 @@ btnCloseGuide.addEventListener('click', () => {
     titleOverlay.classList.remove('hidden');
   }
 });
+document.getElementById('btnCloseGuideTop')?.addEventListener('click', () => btnCloseGuide?.click());
 
 btnOpenSettings.addEventListener('click', () => openSettingsModal('title'));
 btnPauseSettings.addEventListener('click', () => openSettingsModal('pause'));
@@ -2799,7 +2939,23 @@ btnResetSave.addEventListener('click', () => {
 btnCloseSettings.addEventListener('click', closeSettingsModal);
 if (btnCloseSettingsTop) btnCloseSettingsTop.addEventListener('click', closeSettingsModal);
 
+function handleRestockAndRedeploy(targetSector, daily = false) {
+  audio.unlock();
+  const res = restockBeltFromStash(save, lastDeployedKit);
+  if (res.restocked > 0) {
+    writeSave(save);
+    audio.playPurchase();
+    showToast(`Restocked ${res.restocked} gadget${res.restocked === 1 ? '' : 's'} from Stash — Deploying!`, 2.0);
+  } else {
+    showToast('Belt ready — Deploying!', 1.5);
+  }
+  startSector(targetSector, daily);
+}
+
 btnNextSector.addEventListener('click', () => startSector(currentSector, false));
+if (btnRestockRedeploy) {
+  btnRestockRedeploy.addEventListener('click', () => handleRestockAndRedeploy(currentSector, false));
+}
 
 document.getElementById('btnBackTitle').addEventListener('click', () => {
   hideAllOverlays();
@@ -2810,6 +2966,11 @@ document.getElementById('btnBackTitle').addEventListener('click', () => {
 document.getElementById('btnRetryRun').addEventListener('click', () => {
   startSector(currentSector === 0 ? 0 : 1, isDailyMode);
 });
+if (btnDeathRestock) {
+  btnDeathRestock.addEventListener('click', () => {
+    handleRestockAndRedeploy(currentSector === 0 ? 0 : 1, isDailyMode);
+  });
+}
 
 document.getElementById('btnDeathLobby').addEventListener('click', () => {
   runState = null;

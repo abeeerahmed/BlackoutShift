@@ -5,122 +5,141 @@
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const ICON_PATHS = {
-  // Tiered Currencies
+  // Tiered Currencies — Faceted Metallic Game Tokens
   credit:
-    '<polygon points="12,2 21,7 21,17 12,22 3,17 3,7" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>' +
-    '<path d="M12 5.5v13M15 8.8c0-1.3-1.3-2.1-3-2.1s-3 .8-3 2c0 1.4 1.4 1.8 3 2.2 1.6.4 3 .9 3 2.3 0 1.3-1.3 2.1-3 2.1s-3-.8-3-2.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+    '<polygon points="12,1.8 21,6.9 21,17.1 12,22.2 3,17.1 3,6.9" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>' +
+    '<polygon points="12,4.4 18.6,8.2 18.6,15.8 12,19.6 5.4,15.8 5.4,8.2" fill="none" stroke="currentColor" stroke-opacity="0.45" stroke-width="1"/>' +
+    '<path d="M12 6v12M14.8 9c0-1.2-1.2-1.9-2.8-1.9S9.2 7.8 9.2 9c0 1.3 1.3 1.7 2.8 2.1 1.5.4 2.8.8 2.8 2.1 0 1.2-1.2 1.9-2.8 1.9s-2.8-.7-2.8-1.9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   scrap:
-    '<path d="M10.2 2.6h3.6l.6 2.5a7.3 7.3 0 0 1 1.9.8l2.2-1.3 2.5 2.5-1.3 2.2c.3.6.6 1.2.8 1.9l2.5.6v3.6l-2.5.6a7.3 7.3 0 0 1-.8 1.9l1.3 2.2-2.5 2.5-2.2-1.3a7.3 7.3 0 0 1-1.9.8l-.6 2.5h-3.6l-.6-2.5a7.3 7.3 0 0 1-1.9-.8l-2.2 1.3-2.5-2.5 1.3-2.2a7.3 7.3 0 0 1-.8-1.9L1 13.8v-3.6l2.5-.6c.2-.7.5-1.3.8-1.9L3 5.5 5.5 3l2.2 1.3c.6-.3 1.2-.6 1.9-.8l.6-2.5z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>' +
-    '<circle cx="12" cy="12" r="3.4" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+    '<path d="M9.8 2.2h4.4l.7 2.6a7.4 7.4 0 0 1 1.9.8l2.3-1.3 3.1 3.1-1.3 2.3c.3.6.6 1.2.8 1.9l2.1.6v4.4l-2.1.6a7.4 7.4 0 0 1-.8 1.9l1.3 2.3-3.1 3.1-2.3-1.3a7.4 7.4 0 0 1-1.9.8l-.7 2.6H9.8l-.7-2.6a7.4 7.4 0 0 1-1.9-.8l-2.3 1.3-3.1-3.1 1.3-2.3a7.4 7.4 0 0 1-.8-1.9L.2 16.6v-4.4l2.1-.6c.2-.7.5-1.3.8-1.9L1.8 7.4l3.1-3.1 2.3 1.3c.6-.3 1.2-.6 1.9-.8l.7-2.6z" transform="translate(0,-2.4) scale(0.92 0.92) translate(1.05,1.2)" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>' +
+    '<circle cx="12" cy="12" r="4.2" fill="#090c12" stroke="currentColor" stroke-width="1.8"/>' +
+    '<circle cx="12" cy="12" r="1.6" fill="currentColor"/>',
   core:
-    '<polygon points="12,2 20.5,12 12,22 3.5,12" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>' +
-    '<polygon points="12,6.5 16.5,12 12,17.5 7.5,12" fill="currentColor"/>',
+    '<polygon points="12,1.6 21,12 12,22.4 3,12" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>' +
+    '<polygon points="12,1.6 16.4,12 12,12" fill="currentColor" fill-opacity="0.45"/>' +
+    '<polygon points="12,6.2 16.8,12 12,17.8 7.2,12" fill="currentColor"/>' +
+    '<polygon points="12,8.8 14.4,12 12,15.2 9.6,12" fill="#0b1220" fill-opacity="0.55"/>',
 
-  // Primary Armory Navigation
+  // Primary Armory Navigation — Bold Architectural Tactical Emblems
   nav_featured:
-    '<path d="M12 2.5l2.6 5.4 6 .8-4.3 4.2 1 6-5.3-2.8-5.3 2.8 1-6L3.4 8.7l6-.8L12 2.5z" fill="currentColor" fill-opacity="0.15" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
+    '<polygon points="12,2 20,6.5 20,17.5 12,22 4,17.5 4,6.5" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>' +
+    '<polygon points="12,5.6 14,10 18.6,10.5 15.1,13.6 16.1,18.2 12,15.8 7.9,18.2 8.9,13.6 5.4,10.5 10,10" fill="currentColor"/>',
   nav_operators:
-    '<path d="M12 3a4.2 4.2 0 1 1 0 8.4A4.2 4.2 0 0 1 12 3zm-7.5 17.5c.6-3.9 3.6-6.3 7.5-6.3s6.9 2.4 7.5 6.3" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' +
-    '<path d="M9 7.2h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+    '<path d="M5 10.5C5 6.3 8.1 3 12 3s7 3.3 7 7.5v3.2l-2.4 2.8H7.4L5 13.7v-3.2z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>' +
+    '<path d="M7.5 10.2h9l-1 2.8h-7l-1-2.8z" fill="currentColor"/>' +
+    '<path d="M4.5 21c1-2.5 3.6-3.8 7.5-3.8s6.5 1.3 7.5 3.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   nav_talents:
-    '<circle cx="12" cy="12" r="3.2" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.8"/>' +
-    '<circle cx="5" cy="6" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/>' +
-    '<circle cx="19" cy="6" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/>' +
-    '<circle cx="5" cy="18" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/>' +
-    '<circle cx="19" cy="18" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/>' +
-    '<path d="M6.7 7.4l2.9 2.4M17.3 7.4l-2.9 2.4M6.7 16.6l2.9-2.4M17.3 16.6l-2.9-2.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+    '<polygon points="12,7.5 16,10 16,14 12,16.5 8,14 8,10" fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="1.8"/>' +
+    '<circle cx="12" cy="12" r="1.6" fill="currentColor"/>' +
+    '<rect x="3" y="3.5" width="4.2" height="4.2" rx="1" fill="currentColor"/>' +
+    '<rect x="16.8" y="3.5" width="4.2" height="4.2" rx="1" fill="currentColor"/>' +
+    '<rect x="3" y="16.3" width="4.2" height="4.2" rx="1" fill="currentColor"/>' +
+    '<rect x="16.8" y="16.3" width="4.2" height="4.2" rx="1" fill="currentColor"/>' +
+    '<path d="M7.2 7.2L9.2 9.2M16.8 7.2L14.8 9.2M7.2 16.8L9.2 14.8M16.8 16.8L14.8 14.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   nav_rigs:
-    '<path d="M7.5 3.5h9l3 4-2.5 2v10.5H7V9.5L4.5 7.5l3-4z" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>' +
-    '<path d="M9.5 11h5M9.5 15h5M12 3.5v4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+    '<path d="M7.5 3h9l2.8 3.6-2.3 2.4v11.5H7V9L4.7 6.6 7.5 3z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>' +
+    '<rect x="9" y="8.8" width="6" height="4" rx="0.8" fill="currentColor"/>' +
+    '<path d="M9.2 15.6h5.6M9.2 18h5.6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>',
   nav_market:
-    '<rect x="3" y="6.5" width="18" height="13.5" rx="2" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.7"/>' +
-    '<path d="M3 11h18M8 6.5V4.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M10 14.5h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+    '<rect x="2.5" y="6.5" width="19" height="14" rx="2.2" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.8"/>' +
+    '<path d="M8 6.5V4.5A1.5 1.5 0 0 1 9.5 3h5A1.5 1.5 0 0 1 16 4.5v2" fill="none" stroke="currentColor" stroke-width="1.9"/>' +
+    '<path d="M2.5 11.2h19" stroke="currentColor" stroke-width="1.7"/>' +
+    '<rect x="9.5" y="10" width="5" height="3.2" rx="0.8" fill="currentColor"/>' +
+    '<path d="M6.5 15.8h3M14.5 15.8h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
 
   // General Affordances & States
   lock:
-    '<rect x="5" y="10.5" width="14" height="10" rx="2" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8"/>' +
-    '<path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' +
-    '<circle cx="12" cy="15.3" r="1.4" fill="currentColor"/>',
+    '<rect x="4.5" y="10.2" width="15" height="10.8" rx="2" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.9"/>' +
+    '<path d="M8 10.2V7.2a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' +
+    '<circle cx="12" cy="14.8" r="1.6" fill="currentColor"/><path d="M12 16.2v2.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   check:
-    '<path d="M4.5 12.5l5 5 10-10.5" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>',
+    '<path d="M4 12.6l5.2 5.2L20 6.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>',
   reroll:
-    '<path d="M20 7.5A8.5 8.5 0 0 0 5.4 6.5M4 16.5A8.5 8.5 0 0 0 18.6 17.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' +
-    '<polyline points="20,3.5 20,7.8 15.8,7.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' +
-    '<polyline points="4,20.5 4,16.2 8.2,16.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+    '<path d="M20 7.5A8.5 8.5 0 0 0 5.4 6.5M4 16.5A8.5 8.5 0 0 0 18.6 17.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' +
+    '<polyline points="20,3.2 20,7.8 15.4,7.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<polyline points="4,20.8 4,16.2 8.6,16.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
   pack:
-    '<path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19h15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    '<path d="M12 3.5v11.5m0 0l-4.2-4.2M12 15l4.2-4.2M4 19.5h16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
   unpack:
-    '<path d="M12 16V5m0 0l-4 4m4-4l4 4M4.5 19h15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    '<path d="M12 16V4.5m0 0L7.8 8.7M12 4.5l4.2 4.2M4 19.5h16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
   dismantle:
-    '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3-3a5.5 5.5 0 0 1-7.4 7.4l-6.6 6.6a1.8 1.8 0 0 1-2.6-2.6l6.6-6.6a5.5 5.5 0 0 1 7.4-7.4l-3.4 2.6z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
+    '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3-3a5.5 5.5 0 0 1-7.4 7.4l-6.6 6.6a1.8 1.8 0 0 1-2.6-2.6l6.6-6.6a5.5 5.5 0 0 1 7.4-7.4l-3.4 2.6z" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
   sell:
-    '<path d="M3 12l7.8-7.8A2 2 0 0 1 12.2 3.6H19a1.5 1.5 0 0 1 1.5 1.5v6.8a2 2 0 0 1-.6 1.4L12 21.1a1.5 1.5 0 0 1-2.1 0L3 14.2a1.5 1.5 0 0 1 0-2.2z" fill="currentColor" fill-opacity="0.15" stroke="currentColor" stroke-width="1.7"/>' +
-    '<circle cx="15.8" cy="8.2" r="1.4" fill="currentColor"/>',
+    '<path d="M3 12l7.8-7.8A2 2 0 0 1 12.2 3.6H19a1.5 1.5 0 0 1 1.5 1.5v6.8a2 2 0 0 1-.6 1.4L12 21.1a1.5 1.5 0 0 1-2.1 0L3 14.2a1.5 1.5 0 0 1 0-2.2z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.8"/>' +
+    '<circle cx="15.8" cy="8.2" r="1.6" fill="currentColor"/>',
   shield:
-    '<path d="M12 2.5L4.5 5.8v5.5c0 5 3.3 8.8 7.5 10.2 4.2-1.4 7.5-5.2 7.5-10.2V5.8L12 2.5z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
+    '<path d="M12 2L4 5.5v6c0 5.2 3.4 9.1 8 10.5 4.6-1.4 8-5.3 8-10.5v-6L12 2z" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>' +
+    '<path d="M12 5.4v13.2" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4"/>',
   insurance:
-    '<path d="M12 2.5L4.5 5.8v5.5c0 5 3.3 8.8 7.5 10.2 4.2-1.4 7.5-5.2 7.5-10.2V5.8L12 2.5z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>' +
-    '<path d="M8.8 12.2l2.3 2.3 4.3-4.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    '<path d="M12 2L4 5.5v6c0 5.2 3.4 9.1 8 10.5 4.6-1.4 8-5.3 8-10.5v-6L12 2z" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>' +
+    '<path d="M8.5 12.2l2.5 2.5 4.8-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
   bounty:
-    '<circle cx="12" cy="12" r="8.5" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.7"/>' +
-    '<circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/>' +
-    '<path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+    '<circle cx="12" cy="12" r="8.5" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8"/>' +
+    '<circle cx="12" cy="12" r="3.6" fill="currentColor"/>' +
+    '<path d="M12 1.8v4.2M12 18v4.2M1.8 12H6M18 12h4.2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   crate:
-    '<path d="M3.5 7.5L12 3l8.5 4.5v9L12 21l-8.5-4.5v-9z" fill="currentColor" fill-opacity="0.15" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>' +
-    '<path d="M3.5 7.5L12 12l8.5-4.5M12 12v9M7.5 5.3l8.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+    '<path d="M3 7.5L12 2.8l9 4.7v9L12 21.2 3 16.5v-9z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>' +
+    '<path d="M3 7.5L12 12.2l9-4.7M12 12.2v9" fill="none" stroke="currentColor" stroke-width="1.8"/>' +
+    '<polygon points="12,12.2 21,7.5 21,16.5 12,21.2" fill="currentColor" fill-opacity="0.16"/>',
   scrap_lot:
-    '<polygon points="6,4 13,4 16,10 13,16 6,16 3,10" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>' +
-    '<circle cx="9.5" cy="10" r="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/>' +
-    '<polygon points="14,11 19,11 21,15.5 19,20 14,20 12,15.5" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>',
+    '<polygon points="6,3.5 13,3.5 16.2,9.8 13,16 6,16 2.8,9.8" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>' +
+    '<circle cx="9.5" cy="9.8" r="2.2" fill="#090c12" stroke="currentColor" stroke-width="1.6"/>' +
+    '<polygon points="14,11 19.2,11 21.4,15.6 19.2,20.2 14,20.2 11.8,15.6" fill="currentColor" fill-opacity="0.34" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
   male:
-    '<circle cx="10" cy="14" r="5" fill="none" stroke="currentColor" stroke-width="1.9"/>' +
-    '<path d="M13.6 10.4L19.5 4.5M15 4.5h4.5V9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>',
+    '<circle cx="10" cy="14" r="5" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="2"/>' +
+    '<path d="M13.6 10.4L19.5 4.5M14.8 4.5h4.7v4.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
   female:
-    '<circle cx="12" cy="9.2" r="5" fill="none" stroke="currentColor" stroke-width="1.9"/>' +
-    '<path d="M12 14.2V21M9 18h6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>',
+    '<circle cx="12" cy="9.2" r="5" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="2"/>' +
+    '<path d="M12 14.2V21M8.8 17.8h6.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   chevron_right:
-    '<polyline points="9,5 16,12 9,19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+    '<polyline points="9,5 16,12 9,19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
   warning:
-    '<path d="M12 3L2.5 20h19L12 3z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>' +
-    '<path d="M12 9.5v4.5M12 17h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+    '<path d="M12 2.8L2.2 20h19.6L12 2.8z" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>' +
+    '<path d="M12 9.2v4.8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="17" r="1.2" fill="currentColor"/>',
   blueprint:
-    '<rect x="3.5" y="4" width="17" height="16" rx="1.8" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.7"/>' +
-    '<path d="M7.5 4v16M3.5 9.5h17M11 14h6M11 17h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
+    '<rect x="3" y="3.5" width="18" height="17" rx="2" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.8"/>' +
+    '<path d="M7.5 3.5v17M3 9h18" stroke="currentColor" stroke-width="1.6"/>' +
+    '<rect x="10.5" y="12" width="7" height="5" rx="0.8" fill="currentColor" fill-opacity="0.6"/>',
 
-  // Operator Stats
+  // Operator Stats — Bold High-Contrast Tactical Indicators
   stat_speed:
-    '<path d="M13.5 2.5L4.5 13.5h6.5l-1 8 9.5-11.5h-6.5l.5-7.5z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
+    '<polygon points="13.8,2 4.2,13.5 10.6,13.5 9.6,22 19.8,10.2 13.2,10.2" fill="currentColor" fill-opacity="0.32" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
   stat_stealth:
-    '<path d="M2.5 12s3.8-6 9.5-6 9.5 6 9.5 6-3.8 6-9.5 6-9.5-6-9.5-6z" fill="currentColor" fill-opacity="0.12" stroke="currentColor" stroke-width="1.7"/>' +
-    '<circle cx="12" cy="12" r="2.8" fill="currentColor"/>' +
-    '<path d="M4 20L20 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+    '<path d="M2.2 12s3.8-6.2 9.8-6.2S21.8 12 21.8 12s-3.8 6.2-9.8 6.2S2.2 12 2.2 12z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.8"/>' +
+    '<circle cx="12" cy="12" r="3.1" fill="currentColor"/>' +
+    '<path d="M4.2 19.8L19.8 4.2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   stat_shield:
-    '<path d="M12 2.5L4.5 5.8v5.5c0 5 3.3 8.8 7.5 10.2 4.2-1.4 7.5-5.2 7.5-10.2V5.8L12 2.5z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
+    '<path d="M12 2L4 5.5v6c0 5.2 3.4 9.1 8 10.5 4.6-1.4 8-5.3 8-10.5v-6L12 2z" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>' +
+    '<path d="M8.5 11l3.5-2.6L15.5 11v3.4L12 16.5l-3.5-2.1V11z" fill="currentColor"/>',
   stat_battery:
-    '<rect x="4" y="6.5" width="14.5" height="11" rx="2" fill="currentColor" fill-opacity="0.15" stroke="currentColor" stroke-width="1.7"/>' +
-    '<path d="M20.5 10v4M11.8 9.2L9.5 12.2h3l-1.3 2.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+    '<rect x="3" y="6" width="15.5" height="12" rx="2" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.8"/>' +
+    '<rect x="19.5" y="9.5" width="2.2" height="5" rx="0.8" fill="currentColor"/>' +
+    '<rect x="5.8" y="8.8" width="2.8" height="6.4" rx="0.5" fill="currentColor"/>' +
+    '<rect x="9.8" y="8.8" width="2.8" height="6.4" rx="0.5" fill="currentColor"/>' +
+    '<rect x="13.8" y="8.8" width="2.4" height="6.4" rx="0.5" fill="currentColor" fill-opacity="0.55"/>',
 
-  // 6 Operator Class Crests
+  // 6 Operator Class Crests — Military Patch Insignia
   op_scavenger:
-    '<path d="M7 9.5h10v9.5a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V9.5z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.7"/>' +
-    '<path d="M9.5 9.5V6.5a2.5 2.5 0 0 1 5 0v3M12 13v4M10 15h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+    '<path d="M6.5 8.5h11v10.5a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2V8.5z" fill="currentColor" fill-opacity="0.26" stroke="currentColor" stroke-width="1.8"/>' +
+    '<path d="M9.2 8.5V5.8a2.8 2.8 0 0 1 5.6 0v2.7" fill="none" stroke="currentColor" stroke-width="1.9"/>' +
+    '<rect x="9" y="12" width="6" height="5" rx="1" fill="currentColor"/>',
   op_medic:
-    '<path d="M12 2.5L4.5 5.8v5.5c0 5 3.3 8.8 7.5 10.2 4.2-1.4 7.5-5.2 7.5-10.2V5.8L12 2.5z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.7"/>' +
-    '<path d="M12 8v8M8 12h8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
+    '<path d="M12 2L4 5.5v6c0 5.2 3.4 9.1 8 10.5 4.6-1.4 8-5.3 8-10.5v-6L12 2z" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>' +
+    '<path d="M10.4 7.5h3.2v3h3v3.2h-3v3h-3.2v-3h-3v-3.2h3v-3z" fill="currentColor"/>',
   op_engineer:
-    '<polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.7"/>' +
-    '<circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/>' +
-    '<path d="M12 6.5V9M12 15v2.5M6.5 12H9M15 12h2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+    '<polygon points="12,2.4 20.4,7.2 20.4,16.8 12,21.6 3.6,16.8 3.6,7.2" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.8"/>' +
+    '<circle cx="12" cy="12" r="3.4" fill="currentColor"/>' +
+    '<path d="M12 5.5v3M12 15.5v3M5.5 12h3M15.5 12h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   op_hazmat:
-    '<circle cx="12" cy="12" r="8.5" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.7"/>' +
-    '<path d="M12 12l-4-6.5M12 12l4-6.5M12 12v7.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' +
-    '<circle cx="12" cy="12" r="2.4" fill="currentColor"/>',
+    '<circle cx="12" cy="12" r="8.8" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.8"/>' +
+    '<path d="M12 12L7.6 5.4M12 12l4.4-6.6M12 12v8.2" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>' +
+    '<circle cx="12" cy="12" r="3" fill="currentColor"/>',
   op_ghost:
-    '<path d="M5 12c0-4.4 3.1-8 7-8s7 3.6 7 8v8l-3.5-2.2L12 20l-3.5-2.2L5 20v-8z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>' +
-    '<path d="M8.5 11.5h2.5M13 11.5h2.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>',
+    '<path d="M4.8 11.8c0-4.6 3.2-8.2 7.2-8.2s7.2 3.6 7.2 8.2v8.4l-3.6-2.3-3.6 2.3-3.6-2.3-3.6 2.3v-8.4z" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>' +
+    '<path d="M7.6 10.6h3.2l-.6 2.2H8.2l-.6-2.2zM13.2 10.6h3.2l-.6 2.2h-2l-.6-2.2z" fill="currentColor"/>',
   op_specops:
-    '<polygon points="12,2.5 21,9 17.5,20.5 6.5,20.5 3,9" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>' +
-    '<path d="M8 11l4-3.5L16 11M8 15l4-3.5L16 15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>',
+    '<polygon points="12,2 21.2,8.8 17.8,20.8 6.2,20.8 2.8,8.8" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>' +
+    '<path d="M7.4 11.2L12 7.4l4.6 3.8M7.4 15.6L12 11.8l4.6 3.8" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>',
 
   // 36 Unique Operator Talent Ability Icons
   // VEX (Scavenger)
@@ -286,6 +305,7 @@ export const MARKET_ART_MAP = {
   scrap_lot: './assets/market_scrap_lot.jpg',
   insurance: './assets/market_insurance.jpg',
   bounty: './assets/market_bounty.jpg',
+  contraband_case: './assets/market_contraband_case.jpg',
 };
 
 export const OPERATOR_THEME_META = {

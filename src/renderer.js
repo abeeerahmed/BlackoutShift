@@ -23,6 +23,8 @@ import {
   getHazardChevronPattern,
 } from './textures.js';
 import { getCustomizationVisuals } from './customization.js';
+import { computeExtractionTensionFx } from './tacticalPolish.js';
+import { computeDirectionalThreatCues, getActiveAnomalyModifiers } from './gameplayCraft.js';
 
 export class GameRenderer {
   constructor(canvas) {
@@ -253,7 +255,71 @@ export class GameRenderer {
         if (!wallN && !wallE && ty > 0 && tx < gw - 1 && map.grid[ty - 1][tx + 1] === 1) drawCornerAo(x + TILE, y);
         if (!wallS && !wallW && ty < gh - 1 && tx > 0 && map.grid[ty + 1][tx - 1] === 1) drawCornerAo(x, y + TILE);
         if (!wallS && !wallE && ty < gh - 1 && tx < gw - 1 && map.grid[ty + 1][tx + 1] === 1) drawCornerAo(x + TILE, y + TILE);
+
+        // Architectural Floor Detailing: bolted decking seams, corridor guide stripes, recessed grates
+        const tileHash = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
+        fctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+        fctx.fillRect(x, y, TILE, 1);
+        fctx.fillRect(x, y, 1, TILE);
+        fctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+        fctx.fillRect(x + 1, y + 1, TILE - 2, 1);
+
+        // Corridor safety guide dashes (horizontal or vertical hallways)
+        const stripeCol =
+          biome.id === 'hospital'
+            ? 'rgba(56, 189, 248, 0.16)'
+            : biome.id === 'reactor'
+              ? 'rgba(52, 211, 153, 0.17)'
+              : biome.id === 'subway'
+                ? 'rgba(165, 180, 252, 0.17)'
+                : 'rgba(245, 158, 11, 0.17)';
+        if (wallN && wallS && !wallW && !wallE && tx % 2 === 0) {
+          fctx.fillStyle = stripeCol;
+          fctx.fillRect(x + 6, y + TILE * 0.5 - 1.5, TILE - 12, 3);
+        } else if (wallW && wallE && !wallN && !wallS && ty % 2 === 0) {
+          fctx.fillStyle = stripeCol;
+          fctx.fillRect(x + TILE * 0.5 - 1.5, y + 6, 3, TILE - 12);
+        } else if (!wallN && !wallS && !wallW && !wallE && (tileHash % 19 === 0)) {
+          // Recessed metallic floor drain grate
+          fctx.fillStyle = 'rgba(2, 6, 12, 0.52)';
+          fctx.fillRect(x + 12, y + 12, 24, 24);
+          fctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+          fctx.lineWidth = 1;
+          fctx.strokeRect(x + 12.5, y + 12.5, 23, 23);
+          fctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+          for (let g = 0; g < 4; g++) {
+            fctx.fillRect(x + 15, y + 15 + g * 5, 18, 2);
+          }
+        } else if (!wallN && !wallS && !wallW && !wallE && (tileHash % 23 === 0)) {
+          // Subtle bolted access hatch plate
+          fctx.strokeStyle = 'rgba(255, 255, 255, 0.065)';
+          fctx.lineWidth = 1;
+          fctx.strokeRect(x + 8.5, y + 8.5, TILE - 17, TILE - 17);
+          fctx.fillStyle = 'rgba(203, 213, 225, 0.16)';
+          fctx.fillRect(x + 10, y + 10, 2, 2);
+          fctx.fillRect(x + TILE - 12, y + 10, 2, 2);
+          fctx.fillRect(x + 10, y + TILE - 12, 2, 2);
+          fctx.fillRect(x + TILE - 12, y + TILE - 12, 2, 2);
+        }
       }
+    }
+
+    // Subtle industrial room zone floor stencils (LIFT BAY / WING A..F)
+    if (Array.isArray(map.rooms) && map.rooms.length > 0) {
+      fctx.save();
+      fctx.font = '800 9px Consolas, monospace';
+      fctx.textAlign = 'center';
+      fctx.textBaseline = 'middle';
+      for (let idx = 0; idx < map.rooms.length; idx++) {
+        const rm = map.rooms[idx];
+        if (!rm || rm.w < 4 || rm.h < 4) continue;
+        const rx = (rm.cx + 0.5) * TILE;
+        const ry = (rm.cy + 0.5) * TILE;
+        const tag = idx === 0 ? 'BAY-01 // LIFT' : `ZONE-${String.fromCharCode(65 + (idx % 26))}${idx}`;
+        fctx.fillStyle = 'rgba(226, 232, 240, 0.09)';
+        fctx.fillText(tag, rx, ry + 18);
+      }
+      fctx.restore();
     }
 
     if (map.decals) {
@@ -332,15 +398,44 @@ export class GameRenderer {
               TILE,
               wallFrontDrawH
             );
-            // Depth gradient down the front bulkhead face + crisp top lip highlight
-            const fg = wctx.createLinearGradient(x, y + TILE - wallFrontDrawH, x, y + TILE);
-            fg.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
-            fg.addColorStop(0.55, 'rgba(0, 0, 0, 0.06)');
-            fg.addColorStop(1, 'rgba(0, 0, 0, 0.36)');
+            // Depth gradient down the front bulkhead face + industrial trim stripe + steel seams
+            const frontY = y + TILE - wallFrontDrawH;
+            const fg = wctx.createLinearGradient(x, frontY, x, y + TILE);
+            fg.addColorStop(0, 'rgba(255, 255, 255, 0.11)');
+            fg.addColorStop(0.5, 'rgba(0, 0, 0, 0.08)');
+            fg.addColorStop(1, 'rgba(0, 0, 0, 0.44)');
             wctx.fillStyle = fg;
-            wctx.fillRect(x, y + TILE - wallFrontDrawH, TILE, wallFrontDrawH);
+            wctx.fillRect(x, frontY, TILE, wallFrontDrawH);
+
+            // Biome safety conduit trim band + bottom steel kickplate
+            const trimColor =
+              biome.id === 'hospital'
+                ? 'rgba(56, 189, 248, 0.28)'
+                : biome.id === 'reactor'
+                  ? 'rgba(52, 211, 153, 0.28)'
+                  : biome.id === 'subway'
+                    ? 'rgba(129, 140, 248, 0.26)'
+                    : 'rgba(245, 158, 11, 0.26)';
+            wctx.fillStyle = trimColor;
+            wctx.fillRect(x, frontY + 11, TILE, 2.5);
+            wctx.fillStyle = 'rgba(2, 6, 12, 0.56)';
+            wctx.fillRect(x, y + TILE - 3, TILE, 3);
+            // Vertical structural panel seam + rivets
+            wctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+            wctx.fillRect(x, frontY, 1.5, wallFrontDrawH);
+            wctx.fillStyle = 'rgba(255, 255, 255, 0.11)';
+            wctx.fillRect(x + 3, frontY + 4, 2, 2);
+            wctx.fillRect(x + TILE - 5, frontY + 4, 2, 2);
+            // Subtle wall-mounted industrial sconce LED every 5th bulkhead tile
+            if (((tx * 7 + ty * 3) & 7) === 0) {
+              wctx.fillStyle = 'rgba(9, 13, 20, 0.85)';
+              wctx.fillRect(x + TILE * 0.5 - 4, frontY + 4, 8, 4);
+              wctx.fillStyle = biome.id === 'hospital' ? '#7dd3fc' : '#fbbf24';
+              wctx.fillRect(x + TILE * 0.5 - 1.5, frontY + 5, 3, 2);
+            }
+            // Crisp beveled upper bulkhead lip
             wctx.fillStyle = rimTint;
-            wctx.fillRect(x, y + TILE - wallFrontDrawH, TILE, 1.5);
+            wctx.fillRect(x, frontY, TILE, 1.8);
           }
         } else if (procTex) {
           wctx.drawImage(procTex.wall, x, y);
@@ -348,11 +443,16 @@ export class GameRenderer {
             wctx.drawImage(procTex.wallFront, x, y + TILE - 16);
           }
         }
-        // Subtle architectural rim bevel on exposed edges facing corridors
+        // Subtle architectural rim bevel + crisp dark outer shadow on exposed edges facing corridors
         wctx.fillStyle = rimTint;
-        if (hasFloorAbove) wctx.fillRect(x, y, TILE, 1.2);
-        if (hasFloorLeft) wctx.fillRect(x, y, 1.2, hasFloorBelow ? TILE - wallFrontDrawH : TILE);
-        if (hasFloorRight) wctx.fillRect(x + TILE - 1.2, y, 1.2, hasFloorBelow ? TILE - wallFrontDrawH : TILE);
+        if (hasFloorAbove) {
+          wctx.fillRect(x, y, TILE, 1.6);
+          wctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+          wctx.fillRect(x, y + 1.6, TILE, 1.2);
+          wctx.fillStyle = rimTint;
+        }
+        if (hasFloorLeft) wctx.fillRect(x, y, 1.6, hasFloorBelow ? TILE - wallFrontDrawH : TILE);
+        if (hasFloorRight) wctx.fillRect(x + TILE - 1.6, y, 1.6, hasFloorBelow ? TILE - wallFrontDrawH : TILE);
       }
     }
 
@@ -1681,12 +1781,15 @@ export class GameRenderer {
     const flickerNoise = beamGlitch.active ? beamGlitch.flickerGain : 1;
 
     const beamParams = getBeamParams(state);
-    const beamActive = p.flashlightOn && !p.hidingLocker && p.battery > 0;
-    const effectiveRange = beamParams.range * (beamGlitch.active ? beamGlitch.rangeScale : 1);
-    const effectiveHalfAngle = beamParams.halfAngle;
+    const isLockerPeek = Boolean(p.hidingLocker);
+    const beamActive = (p.flashlightOn && !p.hidingLocker && p.battery > 0) || isLockerPeek;
+    const effectiveRange = isLockerPeek
+      ? 188
+      : beamParams.range * (beamGlitch.active ? beamGlitch.rangeScale : 1);
+    const effectiveHalfAngle = isLockerPeek ? 0.33 : beamParams.halfAngle;
     const pMoveSpd = Math.hypot(p.vx || 0, p.vy || 0);
     const beamSway = pMoveSpd > 12 && !p.crouching ? Math.sin(p.walkPhase) * (p.sprinting ? 0.026 : 0.014) : 0;
-    const coneAngle = pAim + beamSway + (beamGlitch.active ? beamGlitch.angleJitter : 0);
+    const coneAngle = pAim + beamSway + (beamGlitch.active && !isLockerPeek ? beamGlitch.angleJitter : 0);
     let coneVerts = null;
     if (beamActive) {
       if (
@@ -2211,7 +2314,7 @@ export class GameRenderer {
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.darkCanvas, 0, 0, this.viewW, this.viewH);
 
-    // Unified Single-Source Volumetric Flashlight Beam + Wall-Bounce Rim Glow + Dust Motes
+    // Unified Multi-Layer Volumetric Flashlight Beam + Core Shaft + Dual-Pass Wall-Bounce Glow + Dust Motes
     if (coneVerts && coneVerts.length > 2) {
       ctx.save();
       ctx.scale(this.zoom, this.zoom);
@@ -2224,48 +2327,107 @@ export class GameRenderer {
 
       ctx.globalCompositeOperation = 'lighter';
       const beamSkin = custVis.beam;
-      const modeAlpha = beamParams.mode === 'high' ? 1.18 : beamParams.mode === 'stealth' ? 0.56 : 0.92;
+      const isPowerSurge = state.envEvent?.kind === 'power_surge';
+      const modeAlpha = isLockerPeek
+        ? 0.44
+        : beamParams.mode === 'high'
+          ? 1.22
+          : beamParams.mode === 'stealth'
+            ? 0.56
+            : 0.94;
       ctx.globalAlpha = Math.min(1, modeAlpha * flickerNoise);
-      // Single seamless radial gradient anchored to the exact raycast cone origin (px, py)
+
+      // 1. Wide volumetric atmospheric cone gradient
       const tint = ctx.createRadialGradient(px, py, 6, px, py, effectiveRange);
-      tint.addColorStop(0, beamSkin.innerRgba);
-      tint.addColorStop(0.45, beamSkin.midRgba);
-      tint.addColorStop(1, beamSkin.outerRgba);
+      if (beamParams.mode === 'stealth' && !isLockerPeek) {
+        tint.addColorStop(0, 'rgba(186, 230, 253, 0.24)');
+        tint.addColorStop(0.5, 'rgba(148, 163, 184, 0.11)');
+        tint.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      } else {
+        tint.addColorStop(0, beamSkin.innerRgba);
+        tint.addColorStop(0.45, beamSkin.midRgba);
+        tint.addColorStop(1, beamSkin.outerRgba);
+      }
       ctx.fillStyle = tint;
       ctx.fillRect(px - effectiveRange, py - effectiveRange, effectiveRange * 2, effectiveRange * 2);
 
-      // Subtle light-bounce rim highlight where flashlight rays terminate on walls
+      // 2. Focused hot inner beam shaft (authentic tactical flashlight hotspot)
+      if (!isLockerPeek && this.quality !== 'low') {
+        const coreHalf = effectiveHalfAngle * (beamParams.mode === 'high' ? 0.54 : 0.44);
+        const coreRange = effectiveRange * (beamParams.mode === 'high' ? 0.92 : 0.78);
+        const coreGrad = ctx.createRadialGradient(px, py, 4, px, py, coreRange);
+        coreGrad.addColorStop(
+          0,
+          isPowerSurge
+            ? 'rgba(224, 242, 254, 0.34)'
+            : beamParams.mode === 'high'
+              ? 'rgba(255, 253, 240, 0.32)'
+              : 'rgba(254, 243, 199, 0.18)'
+        );
+        coreGrad.addColorStop(0.65, isPowerSurge ? 'rgba(56, 189, 248, 0.10)' : 'rgba(254, 243, 199, 0.06)');
+        coreGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = coreGrad;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.arc(px, py, coreRange, coneAngle - coreHalf, coneAngle + coreHalf);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle hot lens emitter bloom at torch head
+        const emitX = px + Math.cos(coneAngle) * 10;
+        const emitY = py + Math.sin(coneAngle) * 10;
+        const lensGrad = ctx.createRadialGradient(emitX, emitY, 1, emitX, emitY, beamParams.mode === 'high' ? 28 : 18);
+        lensGrad.addColorStop(0, 'rgba(255, 255, 255, 0.42)');
+        lensGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = lensGrad;
+        ctx.beginPath();
+        ctx.arc(emitX, emitY, beamParams.mode === 'high' ? 28 : 18, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 3. Dual-pass wall-hit specular bounce rim glow where flashlight rays terminate on bulkheads
       if (this.quality !== 'low') {
         const wallThreshold = effectiveRange * 0.94;
-        ctx.strokeStyle = beamSkin.dustColor || 'rgba(254, 243, 199, 0.48)';
-        ctx.lineWidth = 2.4;
-        ctx.globalAlpha = 0.26 * modeAlpha * flickerNoise;
-        ctx.beginPath();
-        let penDown = false;
-        for (let i = 1; i < coneVerts.length; i++) {
-          const v = coneVerts[i];
-          const prev = coneVerts[i - 1];
-          const dCur = Math.hypot(v.x - px, v.y - py);
-          const dPrev = Math.hypot(prev.x - px, prev.y - py);
-          const segGap = Math.hypot(v.x - prev.x, v.y - prev.y);
-          if (i > 1 && dCur < wallThreshold && dPrev < wallThreshold && segGap < 44) {
-            if (!penDown) {
-              ctx.moveTo(prev.x, prev.y);
-              penDown = true;
+        const traceWallHits = () => {
+          ctx.beginPath();
+          let penDown = false;
+          for (let i = 1; i < coneVerts.length; i++) {
+            const v = coneVerts[i];
+            const prev = coneVerts[i - 1];
+            const dCur = Math.hypot(v.x - px, v.y - py);
+            const dPrev = Math.hypot(prev.x - px, prev.y - py);
+            const segGap = Math.hypot(v.x - prev.x, v.y - prev.y);
+            if (i > 1 && dCur < wallThreshold && dPrev < wallThreshold && segGap < 44) {
+              if (!penDown) {
+                ctx.moveTo(prev.x, prev.y);
+                penDown = true;
+              }
+              ctx.lineTo(v.x, v.y);
+            } else {
+              penDown = false;
             }
-            ctx.lineTo(v.x, v.y);
-          } else {
-            penDown = false;
           }
-        }
+        };
+        ctx.strokeStyle = isPowerSurge ? 'rgba(125, 211, 252, 0.72)' : (beamSkin.dustColor || 'rgba(254, 243, 199, 0.62)');
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 7.5;
+        ctx.globalAlpha = 0.16 * modeAlpha * flickerNoise;
+        traceWallHits();
+        ctx.stroke();
+
+        ctx.lineWidth = 2.2;
+        ctx.globalAlpha = 0.38 * modeAlpha * flickerNoise;
+        traceWallHits();
         ctx.stroke();
       }
 
-      ctx.fillStyle = beamSkin.dustColor || 'rgba(254, 243, 199, 0.55)';
+      // 4. Sparkling airborne dust motes inside the live light cone
+      ctx.fillStyle = isPowerSurge ? 'rgba(186, 230, 253, 0.75)' : (beamSkin.dustColor || 'rgba(254, 243, 199, 0.62)');
       for (const m of this.dustMotes) {
         const mx = px + (((m.dx + state.time * m.vx) % 600 + 600) % 600) - 300;
         const my = py + (((m.dy + state.time * m.vy) % 600 + 600) % 600) - 300;
-        ctx.globalAlpha = m.a * flickerNoise;
+        const twinkle = 0.7 + 0.3 * Math.sin(state.time * 4.5 + m.dx);
+        ctx.globalAlpha = m.a * twinkle * flickerNoise;
         ctx.beginPath();
         ctx.arc(mx, my, m.r, 0, Math.PI * 2);
         ctx.fill();
@@ -2495,26 +2657,42 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // Floating World-Space Action & Loot Popups
+    // Floating World-Space Action & Loot Popups (Tactical Badge with Pop-in Scale)
     if (this.floatingTexts.length > 0) {
       ctx.save();
-      ctx.font = '800 11px Consolas, monospace';
+      ctx.font = '800 11px Consolas, "JetBrains Mono", monospace';
       ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
       for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
         const ft = this.floatingTexts[i];
         ft.life -= dt;
-        ft.y -= 28 * dt;
+        const elapsed = ft.maxLife - ft.life;
+        ft.y -= (elapsed < 0.18 ? 38 : 22) * dt;
         if (ft.life <= 0) {
           this.floatingTexts.splice(i, 1);
           continue;
         }
-        const a = Math.min(1, (ft.life / ft.maxLife) * 1.6);
+        const a = Math.min(1, (ft.life / ft.maxLife) * 1.65);
+        const pop = elapsed < 0.12 ? 0.86 + (elapsed / 0.12) * 0.2 : Math.max(1, 1.06 - ((elapsed - 0.12) / 0.14) * 0.06);
+        const tw = ctx.measureText(ft.text).width;
+        const bw = tw + 12;
+        const bh = 16;
+        ctx.save();
         ctx.globalAlpha = a;
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = 'rgba(4, 7, 12, 0.9)';
-        ctx.strokeText(ft.text, ft.x, ft.y);
+        ctx.translate(ft.x, ft.y);
+        ctx.scale(pop, pop);
+        ctx.fillStyle = 'rgba(6, 9, 14, 0.84)';
+        ctx.strokeStyle = ft.color || '#fbbf24';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.rect(-bw * 0.5, -bh * 0.5, bw, bh);
+        ctx.fill();
+        ctx.globalAlpha = a * 0.6;
+        ctx.stroke();
+        ctx.globalAlpha = a;
         ctx.fillStyle = ft.color;
-        ctx.fillText(ft.text, ft.x, ft.y);
+        ctx.fillText(ft.text, 0, 0.5);
+        ctx.restore();
       }
       ctx.restore();
     }
@@ -2984,22 +3162,158 @@ export class GameRenderer {
       ctx.restore();
     }
 
+    // Emergency Lockdown Sweeping Crimson Strobe Beacons (when Lift is inbound)
+    if (state.extraction?.active && this.quality !== 'low') {
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      const strobePhase = reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(state.time * 7.2);
+      const liftX = map.lift.x;
+      const liftY = map.lift.y;
+      if (isInCameraBounds(liftX, liftY, 240, camBounds)) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const rot = reducedMotion ? 0.4 : state.time * 3.4;
+        for (let b = 0; b < 2; b++) {
+          const ang = rot + b * Math.PI;
+          const sg = ctx.createRadialGradient(liftX, liftY, 8, liftX, liftY, 210);
+          sg.addColorStop(0, `rgba(239, 68, 68, ${(0.24 + strobePhase * 0.16).toFixed(3)})`);
+          sg.addColorStop(1, 'rgba(239, 68, 68, 0)');
+          ctx.fillStyle = sg;
+          ctx.beginPath();
+          ctx.moveTo(liftX, liftY);
+          ctx.arc(liftX, liftY, 210, ang - 0.36, ang + 0.36);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+      if (map.ceilingLights) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (const cl of map.ceilingLights) {
+          if (!isInCameraBounds(cl.x, cl.y, 130, camBounds)) continue;
+          const clTx = Math.floor(cl.x / TILE);
+          const clTy = Math.floor(cl.y / TILE);
+          if (!map.explored[clTy * gw + clTx]) continue;
+          const localPulse = reducedMotion ? 0.35 : 0.5 + 0.5 * Math.sin(state.time * 6.5 + cl.phase);
+          if (localPulse < 0.25) continue;
+          const rg = ctx.createRadialGradient(cl.x, cl.y, 4, cl.x, cl.y, 118);
+          rg.addColorStop(0, `rgba(239, 68, 68, ${(localPulse * 0.2).toFixed(3)})`);
+          rg.addColorStop(1, 'rgba(239, 68, 68, 0)');
+          ctx.fillStyle = rg;
+          ctx.beginPath();
+          ctx.arc(cl.x, cl.y, 118, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+
+    // Power Surge salvage glints & Vault Override golden world marker
+    const activeAnomMods = getActiveAnomalyModifiers(state.envEvent);
+    if (activeAnomMods.revealLootGlints && Array.isArray(map.loot)) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const item of map.loot) {
+        if (item.collected || item.inSecretRoom || (item.value || 0) < 55) continue;
+        if (!isInCameraBounds(item.x, item.y, 24, camBounds)) continue;
+        const gl = 0.45 + 0.55 * Math.sin(state.time * 9 + item.x * 0.1);
+        ctx.strokeStyle = `rgba(253, 224, 71, ${(gl * 0.85).toFixed(2)})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(item.x - 9, item.y);
+        ctx.lineTo(item.x + 9, item.y);
+        ctx.moveTo(item.x, item.y - 9);
+        ctx.lineTo(item.x, item.y + 9);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if (activeAnomMods.vaultMarker) {
+      const vm = activeAnomMods.vaultMarker;
+      if (isInCameraBounds(vm.x, vm.y, 40, camBounds)) {
+        const vp = 0.55 + 0.45 * Math.sin(state.time * 7);
+        ctx.save();
+        ctx.strokeStyle = `rgba(251, 191, 36, ${vp.toFixed(2)})`;
+        ctx.lineWidth = 2;
+        ctx.translate(vm.x, vm.y);
+        ctx.rotate(Math.PI / 4);
+        ctx.strokeRect(-11, -11, 22, 22);
+        ctx.restore();
+      }
+    }
+
+    // Active Decoy Lure Beacons (lingering landing marker showing Stalker bait point)
+    if (Array.isArray(state.lureBeacons)) {
+      for (const lb of state.lureBeacons) {
+        if (!isInCameraBounds(lb.x, lb.y, 44, camBounds)) continue;
+        const frac = Math.max(0, Math.min(1, lb.life / Math.max(0.1, lb.maxLife)));
+        const pulse = (state.time * 2.8) % 1;
+        ctx.save();
+        ctx.strokeStyle = `rgba(56, 189, 248, ${(frac * 0.88).toFixed(2)})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(lb.x, lb.y, 6 + pulse * 22, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = `rgba(253, 224, 71, ${(frac * 0.92).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(lb.x, lb.y, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // Tactile Parabolic Decoy Bolts with Ground Shadow, Ribbon Trail & Spinning Metallic Nut
     for (const b of state.bolts) {
       const bx = b.renderX ?? b.x;
       const by = b.renderY ?? b.y;
-      if (!isInCameraBounds(bx, by, 24, camBounds)) continue;
+      const bz = b.z || 0;
+      if (!isInCameraBounds(bx, by, 36, camBounds)) continue;
       const ang = Math.atan2(b.vy || 0, b.vx || 1);
       ctx.save();
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
-      ctx.lineWidth = 3;
+
+      // 1. Grounded drop shadow showing airborne arc height
+      const shadowScale = Math.max(0.45, 1 - bz / 34);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
       ctx.beginPath();
-      ctx.moveTo(bx - Math.cos(ang) * 16, by - Math.sin(ang) * 16);
-      ctx.lineTo(bx, by);
-      ctx.stroke();
-      ctx.fillStyle = '#bae6fd';
-      ctx.beginPath();
-      ctx.arc(bx, by, 3.8, 0, Math.PI * 2);
+      ctx.ellipse(bx, by + 3, 5.2 * shadowScale, 2.8 * shadowScale, 0, 0, Math.PI * 2);
       ctx.fill();
+
+      // 2. Glowing parabolic flight ribbon trail
+      if (Array.isArray(b.trail) && b.trail.length > 1) {
+        ctx.lineCap = 'round';
+        for (let ti = 1; ti < b.trail.length; ti++) {
+          const prev = b.trail[ti - 1];
+          const cur = b.trail[ti];
+          const segFrac = ti / b.trail.length;
+          ctx.strokeStyle = b.bounces > 0 ? 'rgba(253, 224, 71, 0.72)' : 'rgba(56, 189, 248, 0.72)';
+          ctx.globalAlpha = segFrac * 0.72;
+          ctx.lineWidth = 1.4 + segFrac * 2.4;
+          ctx.beginPath();
+          ctx.moveTo(prev.x, prev.y - (prev.z || 0));
+          ctx.lineTo(cur.x, cur.y - (cur.z || 0));
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      } else {
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.moveTo(bx - Math.cos(ang) * 18, by - bz - Math.sin(ang) * 18);
+        ctx.lineTo(bx, by - bz);
+        ctx.stroke();
+      }
+
+      // 3. Spinning steel hex-bolt silhouette + bright glint core
+      ctx.translate(bx, by - bz);
+      ctx.rotate(b.spin || ang);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(-5.5, -3.2, 11, 6.4);
+      ctx.fillStyle = b.bounces > 0 ? '#fde047' : '#bae6fd';
+      ctx.fillRect(-4.2, -2.1, 8.4, 4.2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-1.6, -1.2, 3.2, 2.4);
       ctx.restore();
     }
 
@@ -3053,24 +3367,29 @@ export class GameRenderer {
     }
 
     if (p.hidingLocker) {
-      const slitGap = 64;
+      const slitGap = 62;
+      const nearThreat = Math.max(0, Math.min(1, 1 - (state.closestMonsterDist || 999) / 260));
       for (let y = 0; y < this.viewH; y += slitGap) {
-        ctx.fillStyle = 'rgba(2, 4, 8, 0.84)';
-        ctx.fillRect(0, y, this.viewW, slitGap - 18);
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.12)';
-        ctx.fillRect(0, y + slitGap - 20, this.viewW, 2);
+        // Leave central peek-slit slightly wider so player can read the corridor through louvers
+        const isCenterSlit = Math.abs(y - this.viewH * 0.48) < slitGap * 1.1;
+        const barH = isCenterSlit ? slitGap - 26 : slitGap - 16;
+        ctx.fillStyle = 'rgba(2, 4, 8, 0.86)';
+        ctx.fillRect(0, y, this.viewW, barH);
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
+        ctx.fillRect(0, y + barH - 2, this.viewW, 2);
       }
-      const breathAlpha = 0.05 + 0.05 * Math.sin(state.time * 2.4);
+      const hbSpeed = 2.6 + nearThreat * 7.5;
+      const breathAlpha = 0.05 + (0.06 + nearThreat * 0.12) * Math.sin(state.time * hbSpeed);
       const bg = ctx.createRadialGradient(
         this.viewW * 0.5,
-        this.viewH * 0.6,
-        20,
+        this.viewH * 0.55,
+        24,
         this.viewW * 0.5,
-        this.viewH * 0.6,
-        240
+        this.viewH * 0.55,
+        Math.max(this.viewW, this.viewH) * 0.52
       );
-      bg.addColorStop(0, `rgba(226, 232, 240, ${breathAlpha})`);
-      bg.addColorStop(1, 'rgba(226, 232, 240, 0)');
+      bg.addColorStop(0, `rgba(226, 232, 240, ${Math.max(0.02, breathAlpha).toFixed(3)})`);
+      bg.addColorStop(1, `rgba(${nearThreat > 0.25 ? '220, 38, 38' : '2, 6, 12'}, ${(0.22 + nearThreat * 0.28).toFixed(3)})`);
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, this.viewW, this.viewH);
     }
@@ -3127,8 +3446,80 @@ export class GameRenderer {
       ctx.fillRect(0, 0, this.viewW, this.viewH);
     }
 
+    // Final-10-second Extraction Lift crimson perimeter urgency & subtle radio-static scanlines
+    if (state.phase === 'PLAYING' && state.extraction?.active) {
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      const fx = computeExtractionTensionFx(state.extraction, state.time, reducedMotion);
+      if (fx.finalTenSec && fx.edgeAlpha > 0) {
+        const exGrad = ctx.createRadialGradient(
+          this.viewW * 0.5,
+          this.viewH * 0.5,
+          Math.min(this.viewW, this.viewH) * 0.32,
+          this.viewW * 0.5,
+          this.viewH * 0.5,
+          Math.max(this.viewW, this.viewH) * 0.72
+        );
+        exGrad.addColorStop(0, 'rgba(220, 38, 38, 0)');
+        exGrad.addColorStop(1, `rgba(220, 38, 38, ${fx.edgeAlpha})`);
+        ctx.fillStyle = exGrad;
+        ctx.fillRect(0, 0, this.viewW, this.viewH);
+
+        if (fx.scanlineAlpha > 0.005) {
+          ctx.save();
+          ctx.fillStyle = `rgba(255, 210, 210, ${fx.scanlineAlpha})`;
+          const bandY = ((state.time * 240) % (this.viewH + 36)) - 18;
+          ctx.fillRect(0, bandY, this.viewW, 2);
+          ctx.fillRect(0, (bandY + this.viewH * 0.43) % this.viewH, this.viewW, 1);
+          ctx.restore();
+        }
+      }
+    }
+
     if (!this.useExternalMinimap) {
       this._drawMinimap(ctx, state);
+    }
+
+    // Archetype-Coded Peripheral Directional Threat Arcs (fair, tense off-screen spatial radar cues)
+    if (state.phase === 'PLAYING') {
+      const threatCues = computeDirectionalThreatCues(
+        state,
+        this.viewW,
+        this.viewH,
+        this.camX,
+        this.camY,
+        this.zoom
+      );
+      if (threatCues.length > 0) {
+        const cx = this.viewW * 0.5;
+        const cy = this.viewH * 0.5;
+        const rx = Math.max(120, this.viewW * 0.43);
+        const ry = Math.max(96, this.viewH * 0.41);
+        for (const cue of threatCues) {
+          const pulse = 0.62 + 0.38 * Math.sin(state.time * cue.pulseSpeed);
+          const alpha = Math.min(0.86, (0.22 + cue.urgency * 0.58) * pulse);
+          const halfSpan = cue.arcSpan * 0.5;
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.scale(1, ry / rx);
+          // Outer soft glow arc
+          ctx.strokeStyle = `rgba(${cue.rgb}, ${(alpha * 0.34).toFixed(3)})`;
+          ctx.lineWidth = cue.isChasing ? 12 : 8;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.arc(0, 0, rx, cue.angle - halfSpan, cue.angle + halfSpan);
+          ctx.stroke();
+          // Crisp inner directional needle arc
+          ctx.strokeStyle = cue.color;
+          ctx.globalAlpha = alpha;
+          ctx.lineWidth = cue.isChasing ? 3.2 : 2.2;
+          ctx.beginPath();
+          ctx.arc(0, 0, rx, cue.angle - halfSpan * 0.72, cue.angle + halfSpan * 0.72);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
     }
 
     // Off-screen directional threat chevrons (alerted Stalker / Watcher / door bash)

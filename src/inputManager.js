@@ -53,6 +53,9 @@ export function createInputManager({
   };
 
   let selectedSlotTimer = null;
+  let lightHoldTimer = null;
+  let lightLongPressed = false;
+  let lightPointerId = null;
   const maxJoyR = 48;
 
   function highlightHotbarSlot(slotEl) {
@@ -83,6 +86,12 @@ export function createInputManager({
 
   function clearKeys() {
     keys.clear();
+    if (lightHoldTimer) {
+      clearTimeout(lightHoldTimer);
+      lightHoldTimer = null;
+    }
+    lightLongPressed = false;
+    lightPointerId = null;
     touchState.moveId = null;
     touchState.moveDx = 0;
     touchState.moveDy = 0;
@@ -486,12 +495,44 @@ export function createInputManager({
       });
     }
     if (btnTouchLight) {
+      const cancelLightHold = () => {
+        if (lightHoldTimer) {
+          clearTimeout(lightHoldTimer);
+          lightHoldTimer = null;
+        }
+        lightPointerId = null;
+        lightLongPressed = false;
+      };
       btnTouchLight.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         actions.unlockAudio();
         const runState = getRunState();
-        if (runState && !runState.paused) actions.triggerFlashlight(runState);
+        if (!runState || runState.paused) return;
+        cancelLightHold();
+        lightPointerId = e.pointerId;
+        lightLongPressed = false;
+        lightHoldTimer = setTimeout(() => {
+          lightHoldTimer = null;
+          lightLongPressed = true;
+          const activeRun = getRunState();
+          if (activeRun && activeRun.phase === 'PLAYING' && !activeRun.paused) {
+            actions.cycleBeamMode(activeRun);
+            actions.vibrate(18);
+          }
+        }, 320);
       });
+      btnTouchLight.addEventListener('pointerup', (e) => {
+        if (e.pointerId !== lightPointerId) return;
+        e.preventDefault();
+        const didLongPress = lightLongPressed;
+        cancelLightHold();
+        if (!didLongPress) {
+          const runState = getRunState();
+          if (runState && !runState.paused) actions.triggerFlashlight(runState);
+        }
+      });
+      btnTouchLight.addEventListener('pointercancel', cancelLightHold);
+      btnTouchLight.addEventListener('pointerleave', cancelLightHold);
     }
     if (btnTouchDecoy) {
       btnTouchDecoy.addEventListener('pointerdown', (e) => {

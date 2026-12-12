@@ -320,7 +320,7 @@ export function createSafeRoomManager({
     if (els.relicAugmentSlotsBar) {
       els.relicAugmentSlotsBar.replaceChildren();
       const head = createEl('div', 'bay-panel-head');
-      const titleGrp = createEl('div');
+      const titleGrp = createEl('div', 'sr-sockets-title-group');
       titleGrp.append(
         createEl('span', 'arm-kicker', 'ACTIVE RIG AUGMENT SOCKETS'),
         createEl('strong', 'bay-panel-title', `${equipped.length} / ${maxSlots} Sockets Equipped`)

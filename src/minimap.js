@@ -7,6 +7,7 @@ import {
   getTileFogState,
   isFogFrontierTile,
 } from './fogOfWar.js';
+import { getActiveAnomalyModifiers } from './gameplayCraft.js';
 
 export const MINIMAP_RADAR_RADIUS_TILES = 4.2;
 export const MINIMAP_CHASE_RADIUS_TILES = 11.5;
@@ -716,6 +717,51 @@ export function createMinimapOverlay({
     ctx.arc(plX, plY, radarPx, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
+
+    // Player's live flashlight FOV wedge on radar for instant corridor orientation
+    if (player && !player.hidingLocker) {
+      const aim = Number.isFinite(player.visualAngle) ? player.visualAngle : (player.aimAngle || 0);
+      const fovLen = Math.max(12, radarPx * (player.flashlightOn ? 1.08 : 0.45));
+      const fovHalf = player.flashlightOn ? 0.48 : 0.34;
+      const fovGrad = ctx.createRadialGradient(plX, plY, 2, plX, plY, fovLen);
+      fovGrad.addColorStop(0, player.flashlightOn ? 'rgba(254, 240, 138, 0.32)' : 'rgba(148, 163, 184, 0.16)');
+      fovGrad.addColorStop(1, 'rgba(254, 240, 138, 0)');
+      ctx.fillStyle = fovGrad;
+      ctx.beginPath();
+      ctx.moveTo(plX, plY);
+      ctx.arc(plX, plY, fovLen, aim - fovHalf, aim + fovHalf);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Active Decoy Bolt lure beacons on radar
+    if (Array.isArray(state.lureBeacons) && state.lureBeacons.length > 0) {
+      for (const lb of state.lureBeacons) {
+        const lbx = toX(lb.x / TILE);
+        const lby = toY(lb.y / TILE);
+        const frac = Math.max(0, Math.min(1, lb.life / Math.max(0.1, lb.maxLife)));
+        ctx.strokeStyle = `rgba(56, 189, 248, ${(frac * 0.92).toFixed(2)})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(lbx, lby, 2.5 + (1 - frac) * 7.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // Vault Override Mid-Shift Anomaly golden cache beacon
+    const anomMods = getActiveAnomalyModifiers(state.envEvent);
+    if (anomMods.vaultMarker) {
+      const vx = toX(anomMods.vaultMarker.x / TILE);
+      const vy = toY(anomMods.vaultMarker.y / TILE);
+      const vp = 0.5 + 0.5 * Math.sin(nowSec * 7.5);
+      ctx.strokeStyle = `rgba(251, 191, 36, ${(0.55 + vp * 0.45).toFixed(2)})`;
+      ctx.fillStyle = '#fde047';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(vx, vy, 3.2 + vp * 3.8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillRect(vx - 1.8, vy - 1.8, 3.6, 3.6);
+    }
 
     // Tapered radial phosphor trail + crisp rotating radar arm inside proximity ring
     const sweepAngle = sweep.radialAngle;

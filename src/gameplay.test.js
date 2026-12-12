@@ -282,3 +282,27 @@ test('moving and roaring monsters radiate colored monster_step and roar soundwav
   assert.ok(sawStepRipple.shockwaveFillAlpha > 0);
 });
 
+test('tutorial step 1 pauses flashlight battery drain while idle and resumes when moving', () => {
+  const cfg = getSectorConfig(1);
+  const map = generateTutorialMap(cfg);
+  const save = sanitizeSave({});
+  const state = createRunState(map, cfg, getPlayerStats(save), save.inventory, createRng('tut-bat'));
+
+  assert.equal(state.tutorialStep, 0);
+  const initialBat = state.player.battery;
+
+  // Standing still reading Tutorial Step 1 coach bar should not drain flashlight battery
+  for (let i = 0; i < 60; i++) {
+    stepSimulation(state, IDLE_INPUT, 1 / 20);
+  }
+  assert.equal(state.player.battery, initialBat);
+
+  // Moving in tutorial resumes normal battery drain
+  const moveInput = { mx: 1, my: 0, aimAngle: 0, crouch: false, sprint: false };
+  for (let i = 0; i < 30; i++) {
+    stepSimulation(state, moveInput, 1 / 20);
+  }
+  assert.ok(state.player.battery < initialBat, 'battery should drain once player moves in tutorial');
+});
+
+

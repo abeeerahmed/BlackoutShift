@@ -11,6 +11,9 @@ import {
 import { renderTalentStudio } from './armoryTalentTree.js';
 import { loadOperatorSuitAsset } from './assets.js';
 import { CONTRACT_BY_ID, getBlackMarketOffers } from './blackMarket.js';
+import { buildExtractionDebriefModel, computeCountUpValue } from './debriefJuice.js';
+import { BELT_PRESET_DEFS, applyBeltPreset } from './gameplayCraft.js';
+import { getOperatorPortraitUrl } from './tacticalPolish.js';
 import {
   GADGET_BLUEPRINT_DEFS,
   OPERATOR_TALENT_TREES,
@@ -97,6 +100,8 @@ export function createShopManager({
   let inspectedEquipment = { kind: 'rig', id: 'lens' };
   let marketSectionFilter = 'all'; // 'all' | 'black' | 'bundles' | 'gear'
   let gearCategoryFilter = 'all'; // 'all' | 'tactical' | 'stealth' | 'utility'
+  let debriefAnimRaf = null;
+  let lastAnimatedReportRef = null;
 
   function switchShopTab(tab) {
     const valid = ['featured', 'suits', 'talents', 'upgrades', 'gear'];
@@ -203,7 +208,7 @@ export function createShopManager({
     const heroScrim = createEl('div', 'armory-hero-scrim');
 
     const heroArtCol = createEl('div', 'armory-hero-art-col');
-    heroArtCol.appendChild(makeImg(`./assets/portrait_${spotlightOp.id}.png`, spotlightOp.codename, 'armory-hero-portrait'));
+    heroArtCol.appendChild(makeImg(getOperatorPortraitUrl(spotlightOp.id), spotlightOp.codename, 'armory-hero-portrait'));
 
     const heroCopyCol = createEl('div', 'armory-hero-copy');
     const heroKicker = createEl('div', 'armory-hero-kicker');
@@ -307,10 +312,9 @@ export function createShopManager({
     }
 
     hero.append(heroBg, heroScrim, heroArtCol, heroCopyCol);
-    els.armoryFeaturedRoot.appendChild(hero);
 
-    // 2. Rotating Daily Deals & Black Market Showcase Row
-    const dealsSection = createEl('section', 'armory-catalog-block');
+    // 2. Rotating Daily Deals & Black Market Showcase Row (paired side-by-side in Bento Hero)
+    const dealsSection = createEl('section', 'armory-catalog-block armory-bento-deals');
     const dealsHead = createEl('div', 'armory-section-head');
     const dealsTitleWrap = createEl('div');
     dealsTitleWrap.append(
@@ -336,7 +340,10 @@ export function createShopManager({
       buildBountyCard(save, offers.bountyContract, mode)
     );
     dealsSection.append(dealsHead, dealsGrid);
-    els.armoryFeaturedRoot.appendChild(dealsSection);
+
+    const bentoHero = createEl('div', 'armory-bento-hero');
+    bentoHero.append(hero, dealsSection);
+    els.armoryFeaturedRoot.appendChild(bentoHero);
 
     // 3. Featured Supply Bundles + Armory Progression Shortcuts
     const lowerGrid = createEl('div', 'armory-featured-lower');
@@ -394,7 +401,7 @@ export function createShopManager({
       {
         title: 'Operators & Talent Trees',
         sub: `${ownedOps} / ${SUIT_DEFS.length} Recruited · ${totalTalents} / 18 Talents Active`,
-        art: `./assets/portrait_${save.equippedSuit || 'scavenger'}.png`,
+        art: getOperatorPortraitUrl(save.equippedSuit || 'scavenger'),
         tab: 'talents',
         onOpen: () => {
           talentOpId = save.equippedSuit || 'scavenger';
@@ -479,7 +486,7 @@ export function createShopManager({
       item.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
 
       const thumbWrap = createEl('div', 'op-roster-thumb-wrap');
-      thumbWrap.appendChild(makeImg(`./assets/portrait_${def.id}.png`, def.codename, 'op-roster-thumb'));
+      thumbWrap.appendChild(makeImg(getOperatorPortraitUrl(def.id), def.codename, 'op-roster-thumb'));
       if (!isDefOwned) {
         const lockOverlay = createEl('span', 'op-roster-lock');
         lockOverlay.appendChild(createIconEl('lock'));
@@ -494,13 +501,12 @@ export function createShopManager({
       const topRow = createEl('div', 'op-roster-top');
       topRow.append(
         createEl('strong', 'op-roster-code', def.codename),
-        createEl('span', `arm-rarity-text is-${defTheme.rarityKey}`, defTheme.rarity)
+        isDefEquipped
+          ? createEl('span', 'op-roster-lv-tag', `ACTIVE · LV.${defLv.level}`)
+          : createEl('span', `arm-rarity-text is-${defTheme.rarityKey}`, defTheme.rarity === 'LEGENDARY' ? 'LEGEND' : defTheme.rarity)
       );
       const subRow = createEl('div', 'op-roster-sub');
-      // Keep the compact roster readable on phone landscape: the lock badge
-      // already communicates locked state, and the full level/role is shown in
-      // the inspector when the operator is selected.
-      subRow.textContent = isDefEquipped ? `Equipped · Lv.${defLv.level}` : def.role;
+      subRow.textContent = def.role;
       info.append(topRow, subRow);
 
       item.append(thumbWrap, info);
@@ -540,7 +546,7 @@ export function createShopManager({
     );
 
     const portraitFrame = createEl('div', 'op-stage-portrait-wrap');
-    portraitFrame.appendChild(makeImg(`./assets/portrait_${activeOp.id}.png`, activeOp.name, 'op-stage-portrait'));
+    portraitFrame.appendChild(makeImg(getOperatorPortraitUrl(activeOp.id), activeOp.name, 'op-stage-portrait'));
 
     const stageFooter = createEl('div', 'op-stage-bio');
     const xpLine = createEl('div', 'op-stage-xp');
@@ -1009,13 +1015,29 @@ export function createShopManager({
           : def.reqClearedSector[t] > 0
             ? `S0${def.reqClearedSector[t]}`
             : 'Open';
-      row.append(
-        createEl('strong', 'insp-road-lv', tierTag),
-        createEl('span', 'insp-road-gate', done ? 'Installed' : gateStr),
-        done
-          ? createIconEl('check', 'arm-mini-ico is-done')
-          : createTriCostRow(def.costs[t], def.scrapCosts[t] || 0, def.coreCosts[t] || 0, 'is-compact')
-      );
+
+      const head = createEl('div', 'insp-road-head');
+      const lvEl = createEl('strong', 'insp-road-lv', tierTag);
+      if (t === 4) lvEl.classList.add('is-apex');
+      else if (t === 3) lvEl.classList.add('is-masterwork');
+
+      const gateEl = createEl('span', `insp-road-gate${done ? ' is-installed' : ''}`);
+      if (done) {
+        gateEl.append(createIconEl('check', 'arm-mini-ico is-done'), document.createTextNode('Installed'));
+      } else {
+        gateEl.textContent = gateStr;
+      }
+      head.append(lvEl, gateEl);
+      row.appendChild(head);
+
+      if (!done) {
+        const costWrap = createEl('div', 'insp-road-cost');
+        costWrap.appendChild(
+          createTriCostRow(def.costs[t], def.scrapCosts[t] || 0, def.coreCosts[t] || 0, 'is-compact')
+        );
+        row.appendChild(costWrap);
+      }
+
       roadmap.appendChild(row);
     }
 
@@ -1068,9 +1090,10 @@ export function createShopManager({
   function buildContrabandCard(save, cg, mode) {
     const cgStash = save.stash?.[cg.itemId] || 0;
     const card = createEl('article', 'arm-market-card is-contraband');
-    const artStage = createEl('div', 'arm-market-art');
+    const artStage = createEl('div', 'arm-market-art is-photo is-contraband-stage');
     artStage.append(
-      makeImg(GADGET_ART_MAP[cg.itemId], cg.name, 'arm-market-img'),
+      makeImg(MARKET_ART_MAP.contraband_case, 'Contraband Smuggling Case', 'arm-market-cover arm-contraband-bg'),
+      makeImg(GADGET_ART_MAP[cg.itemId], cg.name, 'arm-market-img arm-contraband-item'),
       createEl('span', 'arm-deal-tag is-red', `-${cg.discountPct}% OFF`)
     );
 
@@ -1269,31 +1292,46 @@ export function createShopManager({
     const quote = getBundleQuote(save, b.id, { target: 'stash' });
     const card = createEl('article', 'arm-bundle-card');
 
+    const head = createEl('div', 'arm-bundle-head');
+    const titleWrap = createEl('div', 'arm-bundle-title-wrap');
+    titleWrap.append(
+      createEl('span', 'arm-kicker', 'TACTICAL SUPPLY CRATE'),
+      createEl('strong', 'arm-card-title', b.name)
+    );
+    const badgeTxt =
+      quote && quote.reason === 'ok'
+        ? `SAVE $${quote.savings}${quote.isPartial ? ` · ${quote.totalCount}× FIT` : ''}`
+        : b.saveText;
+    head.append(titleWrap, createEl('span', 'arm-deal-tag is-gold', badgeTxt));
+
+    const SHORT_GADGET_LABELS = {
+      flare: 'FLARE',
+      emp: 'EMP',
+      cell: 'SPARE CELL',
+      battery: 'SPARE CELL',
+      smoke: 'SMOKE',
+      sensor: 'SENSOR',
+      adrenaline: 'ADRENALINE',
+    };
     const previewStrip = createEl('div', 'arm-bundle-items');
     for (const [itemId, qty] of Object.entries(b.items)) {
+      const def = CONSUMABLE_DEFS.find((c) => c.id === itemId);
+      const shortName = SHORT_GADGET_LABELS[itemId] || (def ? def.name.split(' ')[0] : itemId);
       const slot = createEl('div', 'arm-bundle-slot');
       slot.append(
-        makeImg(GADGET_ART_MAP[itemId], itemId, 'arm-bundle-img'),
+        makeImg(GADGET_ART_MAP[itemId], def ? def.name : itemId, 'arm-bundle-img'),
+        createEl('span', 'arm-bundle-slot-name', shortName),
         createEl('span', 'arm-bundle-qty', `×${qty}`)
       );
       previewStrip.appendChild(slot);
     }
 
     const body = createEl('div', 'arm-bundle-body');
-    const head = createEl('div', 'arm-bundle-head');
-    const badgeTxt =
-      quote && quote.reason === 'ok'
-        ? `SAVE $${quote.savings}${quote.isPartial ? ` · ${quote.totalCount}× FIT` : ''}`
-        : b.saveText;
-    head.append(
-      createEl('strong', 'arm-card-title', b.name),
-      createEl('span', 'arm-deal-tag is-gold', badgeTxt)
-    );
     const detailLine =
       quote && quote.isPartial
         ? `Fits Safe Room Stash: ${quote.fittingItems.map((it) => `${it.qty}× ${it.name}`).join(' + ')} (pro-rated).`
         : `${b.desc}`;
-    body.append(head, createEl('p', 'arm-card-desc', detailLine));
+    body.append(createEl('p', 'arm-card-desc', detailLine));
 
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -1322,7 +1360,7 @@ export function createShopManager({
       });
     }
 
-    card.append(previewStrip, body, btn);
+    card.append(head, previewStrip, body, btn);
     return card;
   }
 
@@ -1338,7 +1376,7 @@ export function createShopManager({
     if (els.shopBeltBar) {
       els.shopBeltBar.replaceChildren();
       const head = createEl('div', 'bay-panel-head');
-      const titleGrp = createEl('div');
+      const titleGrp = createEl('div', 'bay-panel-heading');
       titleGrp.append(
         createEl('span', 'arm-kicker', 'ACTIVE FIELD BELT · RISKED ON KIA'),
         createEl('strong', 'bay-panel-title', `${beltUsed} / ${beltCap} Tactical Slots Packed`)
@@ -1368,6 +1406,15 @@ export function createShopManager({
         }
       }
 
+      const BELT_SHORT_LABELS = {
+        flare: 'FLARE',
+        emp: 'EMP',
+        cell: 'CELL',
+        adrenaline: 'ADREN',
+        sensor: 'RADAR',
+        smoke: 'SMOKE',
+      };
+
       const slotsRow = createEl('div', 'belt-visual-slots');
       for (let i = 0; i < beltCap; i++) {
         const unit = packedUnits[i] || null;
@@ -1377,9 +1424,9 @@ export function createShopManager({
           slotBtn.className = `belt-socket is-filled${save.gadgetBlueprints?.[unit.id] ? ' is-mk2' : ''}`;
           slotBtn.title = `Click to move 1× ${unit.name} back to Safe Room Stash`;
           slotBtn.append(
+            createEl('span', 'belt-socket-hint', '×'),
             makeImg(GADGET_ART_MAP[unit.id], unit.name, 'belt-socket-img'),
-            createEl('span', 'belt-socket-name', unit.name.split(' ')[0]),
-            createEl('span', 'belt-socket-hint', 'UNPACK')
+            createEl('span', 'belt-socket-name', BELT_SHORT_LABELS[unit.id] || unit.name.split(' ')[0])
           );
           slotBtn.addEventListener('click', () => {
             audio.unlock();
@@ -1405,14 +1452,45 @@ export function createShopManager({
         }
       }
 
-      els.shopBeltBar.append(head, slotsRow);
+      const presetsBar = createEl('div', 'belt-presets-bar');
+      presetsBar.appendChild(createEl('span', 'belt-presets-lbl', '1-TAP PRESETS'));
+      const presetBtns = createEl('div', 'belt-presets-btns');
+      for (const preset of BELT_PRESET_DEFS) {
+        const pBtn = document.createElement('button');
+        pBtn.type = 'button';
+        pBtn.className = 'belt-preset-btn';
+        pBtn.dataset.preset = preset.id;
+        pBtn.title = `${preset.name}: ${preset.desc} (packs from owned Stash)`;
+        pBtn.append(
+          createEl('strong', 'belt-preset-name', preset.name),
+          createEl('span', 'belt-preset-sub', preset.desc)
+        );
+        pBtn.addEventListener('click', () => {
+          audio.unlock();
+          const res = applyBeltPreset(save, preset.id);
+          if (!res.ok) return;
+          writeSave(save);
+          audio.playClick(true);
+          showToast(
+            res.beltUsed > 0
+              ? `${preset.name} kit loaded (${res.beltUsed}/${res.beltCap} slots).`
+              : `No matching gadgets in Stash for ${preset.name}.`,
+            2.1
+          );
+          renderShop(mode, 'gear');
+        });
+        presetBtns.appendChild(pBtn);
+      }
+      presetsBar.appendChild(presetBtns);
+
+      els.shopBeltBar.append(head, slotsRow, presetsBar);
     }
 
     // Safe Room Stash Staging Dock
     if (els.shopStashDeck) {
       els.shopStashDeck.replaceChildren();
       const head = createEl('div', 'bay-panel-head');
-      const titleGrp = createEl('div');
+      const titleGrp = createEl('div', 'bay-panel-heading');
       titleGrp.append(
         createEl('span', 'arm-kicker', 'SAFE ROOM STASH · 100% PROTECTED'),
         createEl('strong', 'bay-panel-title', `${stashTotal} Stored Gadget${stashTotal === 1 ? '' : 's'}`)
@@ -1829,10 +1907,91 @@ export function createShopManager({
       const bonusLine = extras.length > 0 ? ` · ${extras.join(' · ')}` : '';
       els.shopSummary.textContent = `Base $${lastReport?.baseBag || 0}${bonusLine} · Streak ${save.streak || 0}`;
       els.btnNextSector.textContent = `Deploy Sector ${String(currentSector).padStart(2, '0')}`;
+      if (els.btnRestockRedeploy) {
+        const canQuickRestock = getBeltUsed(save) < getBeltCapacity(save) && getStashUsed(save) > 0;
+        els.btnRestockRedeploy.classList.toggle('hidden', !canQuickRestock);
+      }
       if (els.armoryDebriefStrip) {
         els.armoryDebriefStrip.classList.remove('is-browse');
         els.armoryDebriefStrip.classList.add('is-extracted');
         els.armoryDebriefStrip.classList.remove('hidden');
+      }
+
+      const juiceHost = els.armoryDebriefStrip?.querySelector('#armoryDebriefJuice');
+      if (juiceHost) {
+        if (debriefAnimRaf) {
+          cancelAnimationFrame(debriefAnimRaf);
+          debriefAnimRaf = null;
+        }
+        const model = buildExtractionDebriefModel(lastReport, save);
+        juiceHost.replaceChildren();
+        juiceHost.classList.remove('hidden');
+
+        // 1. Stamped Sector Mastery Stars (non-tutorial runs)
+        if (!model.isTutorial && model.stars > 0) {
+          const starsWrap = createEl('div', 'debrief-stars-stamp');
+          starsWrap.setAttribute('aria-label', `${model.stars} of 3 Mastery Stars Earned`);
+          for (let i = 1; i <= 3; i++) {
+            const star = createEl('span', `debrief-star${i <= model.stars ? ' is-earned' : ''}`, '★');
+            star.style.setProperty('--star-idx', String(i - 1));
+            starsWrap.appendChild(star);
+          }
+          juiceHost.appendChild(starsWrap);
+        }
+
+        // 2. Animated Tally Counter Chips (Credits, Scrap, Cores, Operator XP)
+        const talliesRow = createEl('div', 'debrief-tallies-row');
+        const counters = [];
+        for (const m of model.metrics) {
+          const chip = createEl('div', `debrief-tally-chip is-${m.accent}`);
+          const lbl = createEl('span', 'debrief-tally-lbl', m.label);
+          const valEl = createEl('strong', 'debrief-tally-val', `${m.prefix}${m.target.toLocaleString('en-US')}${m.suffix}`);
+          chip.append(lbl, valEl);
+          talliesRow.appendChild(chip);
+          counters.push({ el: valEl, metric: m });
+        }
+        juiceHost.appendChild(talliesRow);
+
+        // 3. Operator Level-Up Stamp Badge (clickable jump straight to Talents)
+        if (model.leveledUp) {
+          const lvBtn = document.createElement('button');
+          lvBtn.type = 'button';
+          lvBtn.className = 'debrief-lvup-stamp';
+          lvBtn.textContent = model.talentReady
+            ? `${model.operatorCodename} LV.${model.newLevel} · TALENT READY ▸`
+            : `${model.operatorCodename} LEVEL UP · LV.${model.newLevel}`;
+          lvBtn.addEventListener('click', () => {
+            audio.unlock();
+            audio.playClick(true);
+            talentOpId = model.suitKey;
+            renderShop(mode, 'talents');
+          });
+          juiceHost.appendChild(lvBtn);
+        }
+
+        // Smooth 650ms ease-out count-up animation once per extraction report
+        const shouldAnimate =
+          lastReport &&
+          lastAnimatedReportRef !== lastReport &&
+          !(typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+        if (shouldAnimate) {
+          lastAnimatedReportRef = lastReport;
+          const startTs = performance.now();
+          const durMs = 680;
+          const stepTally = (now) => {
+            const p = Math.min(1, (now - startTs) / durMs);
+            for (const c of counters) {
+              const cur = computeCountUpValue(c.metric.target, p);
+              c.el.textContent = `${c.metric.prefix}${cur.toLocaleString('en-US')}${c.metric.suffix}`;
+            }
+            if (p < 1) {
+              debriefAnimRaf = requestAnimationFrame(stepTally);
+            } else {
+              debriefAnimRaf = null;
+            }
+          };
+          debriefAnimRaf = requestAnimationFrame(stepTally);
+        }
       }
     } else {
       els.shopHeadline.textContent = 'SITE-09 ARMORY';
@@ -1840,10 +1999,23 @@ export function createShopManager({
       els.shopSummary.textContent =
         'Credits fund gear, crates & insurance · Salvage Scrap crafts Rigs & Mk.II Blueprints · Relic Cores unlock Specialists & Masterwork Tiers';
       els.btnNextSector.textContent = `Play Sector ${String(currentSector).padStart(2, '0')}`;
+      if (els.btnRestockRedeploy) {
+        const canQuickRestock = getBeltUsed(save) < getBeltCapacity(save) && getStashUsed(save) > 0;
+        els.btnRestockRedeploy.classList.toggle('hidden', !canQuickRestock);
+      }
       if (els.armoryDebriefStrip) {
         els.armoryDebriefStrip.classList.remove('is-extracted');
         els.armoryDebriefStrip.classList.add('is-browse');
         els.armoryDebriefStrip.classList.toggle('hidden', shopActiveTab !== 'featured');
+      }
+      const juiceHost = els.armoryDebriefStrip?.querySelector('#armoryDebriefJuice');
+      if (juiceHost) {
+        if (debriefAnimRaf) {
+          cancelAnimationFrame(debriefAnimRaf);
+          debriefAnimRaf = null;
+        }
+        juiceHost.replaceChildren();
+        juiceHost.classList.add('hidden');
       }
     }
 
