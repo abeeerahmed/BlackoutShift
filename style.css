@@ -2835,6 +2835,23 @@ kbd {
   margin-bottom: 8px;
 }
 
+/* Destructive "start fresh" secondary action — deliberately quieter than the
+   gold primary CTA so abandoning a saved run is never a stray tap. */
+.cta-resume.cta-fresh {
+  margin-bottom: 0;
+  border-color: rgba(248, 113, 113, 0.5);
+  background: rgba(69, 10, 10, 0.42);
+  color: #fca5a5;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.cta-resume.cta-fresh:hover {
+  border-color: rgba(248, 113, 113, 0.85);
+  background: rgba(127, 29, 29, 0.55);
+  color: #fecaca;
+}
+
 .tab-row {
   display: flex;
   gap: 8px;
@@ -5510,6 +5527,7 @@ body.rig-crit .crt-vignette {
 }
 
 .minimap-panel {
+  position: relative;
   width: 100%;
   background: rgba(7, 11, 17, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -5570,15 +5588,20 @@ body.rig-crit .crt-vignette {
 }
 
 .minimap-explored {
+  position: absolute;
+  right: 9px;
+  bottom: 9px;
+  z-index: 2;
   font-size: 9.5px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  color: rgba(148, 197, 238, 0.78);
-  padding: 0 3px;
+  color: rgba(148, 197, 238, 0.9);
+  padding: 1px 4px;
   border-radius: 3px;
-  background: rgba(56, 189, 248, 0.1);
-  border: 1px solid rgba(56, 189, 248, 0.22);
+  background: rgba(6, 10, 16, 0.82);
+  border: 1px solid rgba(56, 189, 248, 0.32);
   flex-shrink: 0;
+  pointer-events: none;
 }
 
 .minimap-hud[data-threat-level="ping"] .minimap-status {
@@ -5602,15 +5625,15 @@ body.rig-crit .crt-vignette {
 }
 
 .minimap-ctrl-btn {
-  width: 22px;
-  height: 18px;
+  width: 24px;
+  height: 20px;
   padding: 0;
   border-radius: 4px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(15, 23, 42, 0.85);
   color: #cbd5e1;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 800;
   line-height: 1;
   cursor: pointer;
@@ -12417,7 +12440,8 @@ body[data-beam-glitch="low_battery"] #hudBatteryPct:not(.critical) {
     inset: -10px -6px;
   }
 
-  /* Minimap: eliminate 'RADAR C...' truncation & enlarge 1x / - tap hitboxes */
+  /* Minimap: keep the threat word readable. The exploration chip floats over
+     the radar canvas on short screens so it can't squeeze the status text. */
   .minimap-title {
     display: none;
   }
@@ -12429,9 +12453,9 @@ body[data-beam-glitch="low_battery"] #hudBatteryPct:not(.critical) {
 
   .minimap-ctrl-btn {
     position: relative;
-    min-width: 28px;
-    height: 24px;
-    font-size: 10.5px;
+    min-width: 30px;
+    height: 26px;
+    font-size: 11px;
   }
 
   .minimap-ctrl-btn::after {
@@ -18534,10 +18558,14 @@ svg.codex-ach-svg {
 #suitGrid.op-showcase-shell .op-roster-sub,
 .op-roster-sub {
   font-size: 10px;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  white-space: normal;
   overflow: hidden;
-  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
 }
 
 /* Circuit-Board Talent Tree: Named Build Paths & Color-Coded Legend Swatches */

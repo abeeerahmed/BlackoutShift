@@ -701,7 +701,7 @@ const inputManager = createInputManager({
     },
     onTitleStart: () => {
       if (!titleOverlay.classList.contains('hidden')) {
-        startSector(1, false);
+        activatePrimaryShift();
       }
     },
     onEscape: () => {
@@ -1089,16 +1089,11 @@ function refreshTitleUI() {
   setLabeledStrong(titleBestPill, 'BEST', `S${String(save.bestSector).padStart(2, '0')}`);
   setLabeledStrong(titleRankPill, 'RANK', getCareerRank(save.totalExtracts));
   setLabeledStrong(titleStreakPill, 'STREAK', String(save.streak || 0));
-
-  // Update Play CTA with active Threat Tier / Directives if configured
-  if (btnStartRun) {
-    const tTier = save.selectedThreatTier || 1;
-    const dirCount = Array.isArray(save.activeDirectives) ? save.activeDirectives.length : 0;
-    const mods = [];
-    if (tTier > 1) mods.push(`T${tTier}`);
-    if (dirCount > 0) mods.push(`${dirCount} DIR`);
-    btnStartRun.textContent = mods.length > 0 ? `PLAY SECTOR 01 · ${mods.join(' · ')}` : 'PLAY SECTOR 01';
-  }
+  // Progressive disclosure: hide career-only stats until the first extraction so
+  // the fresh lobby isn't a wall of zeroed counters.
+  const hasRunHistory = (save.totalExtracts || 0) > 0;
+  titleRankPill?.classList.toggle('hidden', !hasRunHistory);
+  titleStreakPill?.classList.toggle('hidden', !hasRunHistory);
 
   // Update Lobby Operator Showcase Card + Level & XP bar + Male/Female Instant Switcher
   const activeOp = SUIT_DEFS.find((s) => s.id === save.equippedSuit) || SUIT_DEFS[0];
@@ -1151,10 +1146,11 @@ function refreshTitleUI() {
     lobbyLoadoutStrip.append(itemsWrap, packBtn);
   }
 
-  // Highlight Interactive Tutorial for brand-new players
+  // Tutorial stays available as a replay entry point. The primary CTA already
+  // routes brand-new players into it, so no second pulsing button competes.
   if (btnTutorialRun) {
-    btnTutorialRun.textContent = save.tutorialDone ? 'TUTORIAL' : 'START TUTORIAL';
-    btnTutorialRun.classList.toggle('dock-pulse', !save.tutorialDone);
+    btnTutorialRun.textContent = 'TUTORIAL';
+    btnTutorialRun.classList.remove('dock-pulse');
   }
 
   // Operations claimable badge (Daily + Weekly + Mastery)
@@ -1187,12 +1183,42 @@ function refreshTitleUI() {
     storyBadge.classList.toggle('hidden', unreadStory <= 0);
   }
 
+  // One adaptive primary CTA: resume a saved shift, onboard new players with the
+  // tutorial, or deploy normally. The primary button never silently discards a run.
   const mid = loadMidRun();
-  if (mid && mid.sector > 0) {
-    btnResumeRun.classList.remove('hidden');
-    btnResumeRun.textContent = `RESUME S${String(mid.sector).padStart(2, '0')} ($${mid.player?.bagValue || 0})`;
-  } else {
-    btnResumeRun.classList.add('hidden');
+  const hasSavedRun = Boolean(mid && mid.sector > 0);
+  if (btnStartRun) {
+    const tTier = save.selectedThreatTier || 1;
+    const dirCount = Array.isArray(save.activeDirectives) ? save.activeDirectives.length : 0;
+    const mods = [];
+    if (tTier > 1) mods.push(`T${tTier}`);
+    if (dirCount > 0) mods.push(`${dirCount} DIR`);
+
+    if (hasSavedRun) {
+      btnStartRun.dataset.startMode = 'resume';
+      btnStartRun.textContent = `RESUME S${String(mid.sector).padStart(2, '0')} · $${mid.player?.bagValue || 0}`;
+    } else if (!save.tutorialDone) {
+      btnStartRun.dataset.startMode = 'tutorial';
+      btnStartRun.textContent = 'START TRAINING';
+    } else {
+      btnStartRun.dataset.startMode = 'sector';
+      btnStartRun.textContent = mods.length > 0 ? `PLAY SECTOR 01 · ${mods.join(' · ')}` : 'PLAY SECTOR 01';
+    }
+  }
+
+  // Secondary action is only offered when there is a saved run to abandon, so
+  // "PLAY" and "RESUME" never compete for the same tap.
+  if (btnResumeRun) {
+    if (hasSavedRun) {
+      btnResumeRun.classList.remove('hidden');
+      btnResumeRun.classList.add('cta-fresh');
+      btnResumeRun.dataset.action = 'fresh';
+      btnResumeRun.textContent = `START FRESH S01 · DISCARD S$${mid.player?.bagValue || 0} RUN`;
+    } else {
+      btnResumeRun.classList.add('hidden');
+      btnResumeRun.classList.remove('cta-fresh');
+      btnResumeRun.dataset.action = '';
+    }
   }
 
   const today = getDailyDateKey();
@@ -1315,6 +1341,35 @@ function startSector(sectorNum, daily = false, options = {}) {
     }
   }
   audio.setLobbyMusic(false);
+}
+
+// Big lobby CTA: resumes a saved shift, runs the tutorial for first-timers, or
+// deploys to Sector 01. This keeps new-player onboarding and run safety intact.
+function activatePrimaryShift() {
+  let mode =
+    btnStartRun?.dataset.startMode || (save.tutorialDone ? 'sector' : 'tutorial');
+  // Guard against a stale label if the saved snapshot was cleared elsewhere.
+  if (mode === 'resume' && !loadMidRun()) {
+    mode = save.tutorialDone ? 'sector' : 'tutorial';
+  }
+  audio.unlock();
+  if (mode === 'resume') {
+    resumeSavedShift();
+  } else if (mode === 'tutorial') {
+    startSector(0, false);
+  } else {
+    startSector(1, false);
+  }
+}
+
+// Secondary lobby action: "START FRESH" discards a saved run on purpose.
+function activateSecondaryShift() {
+  if (btnResumeRun?.dataset.action === 'fresh') {
+    audio.unlock();
+    startSector(1, false);
+  } else {
+    resumeSavedShift();
+  }
 }
 
 function resumeSavedShift() {
@@ -2551,8 +2606,8 @@ if (btnDeepDescend) {
   });
 }
 
-btnResumeRun.addEventListener('click', () => resumeSavedShift());
-if (btnStartRun) btnStartRun.addEventListener('click', () => startSector(1, false));
+if (btnResumeRun) btnResumeRun.addEventListener('click', activateSecondaryShift);
+if (btnStartRun) btnStartRun.addEventListener('click', activatePrimaryShift);
 if (btnOpenSafeRoom) {
   btnOpenSafeRoom.addEventListener('click', () => {
     audio.unlock();

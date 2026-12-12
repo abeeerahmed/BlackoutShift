@@ -471,7 +471,7 @@ export function createMinimapOverlay({
           container.dataset.exploredPct = String(lastExploredPct);
         }
         if (exploredEl) {
-          exploredEl.textContent = `${lastExploredPct}%`;
+          exploredEl.textContent = `MAP ${lastExploredPct}%`;
         }
       }
     }

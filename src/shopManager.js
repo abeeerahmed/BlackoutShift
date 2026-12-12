@@ -507,6 +507,7 @@ export function createShopManager({
       );
       const subRow = createEl('div', 'op-roster-sub');
       subRow.textContent = def.role;
+      subRow.title = def.role;
       info.append(topRow, subRow);
 
       item.append(thumbWrap, info);
